@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.log
+node_modules/
+build/
+dist/
+DerivedData/
+.DS_Store
+.idea/
+.vscode/
+workspaces/
+artifacts/
+__pycache__/

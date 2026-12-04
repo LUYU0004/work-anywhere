@@ -1,0 +1,16 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const html=fs.readFileSync('apps/mobile/index.html','utf8');
+let code=html.split('<script>')[1].split('</script>')[0];
+code=code.replace(/  loadProjects\(\)\.then\(.*\);\n/, '').replace(/  startEvents\(\);\s*$/, '');
+const nodes=new Map();const node=()=>({disabled:false,value:'',textContent:'',children:[],classList:{add(){},remove(){},toggle(){},contains(){return true}},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},add(){},addEventListener(){}});
+const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)||null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
+const ctx=vm.createContext({console,document:{getElementById:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)},createElement:node,addEventListener(){}},window:{addEventListener(){}},sessionStorage:storage(),localStorage:storage(),setTimeout:()=>1,setInterval:()=>1,clearInterval(){},alert(){throw Error('unexpected alert')}});
+vm.runInContext(code,ctx);
+async function run(s){return vm.runInContext('(async()=>{'+s+'})()',ctx)}
+(async()=>{
+await run(`renderSidebar=()=>{};renderActivity=()=>{};renderQuestions=()=>{};showThread=async()=>{};loadProjects=async()=>{};startEvents=()=>{};queueSync=()=>{};bubble=()=>{};projects=[{id:'p',threads:[{id:'a',title:'A'},{id:'b',title:'B'}]}];jobId='old';jobIsNew=true;selectedThread=null;await pollJob();if(jobId!==null||!trackedJobs.old||$('newButton').disabled)throw Error('legacy lock');await openThread(projects[0],projects[0].threads[1]);api=async()=>({thread_id:'a',status:'completed'});await pollTrackedJobs();if(selectedThread.id!=='b'||trackedJobs.old)throw Error('background stole navigation');`);
+await run(`selectedThread=null;trackedJobs.newjob={isNew:true};pendingNewJobId='newjob';api=async()=>({thread_id:'a',status:'running'});await pollTrackedJobs();if(selectedThread.id!=='a')throw Error('new thread not opened');`);
+await run(`api=async()=>{const e=new Error('gone');e.status=404;throw e};await pollTrackedJobs();if(Object.keys(trackedJobs).length)throw Error('404 left stale tracking');trackedJobs.retry={threadId:'a'};api=async()=>{throw Error('offline')};await pollTrackedJobs();if(!trackedJobs.retry)throw Error('transient failure lost tracking');`);
+await run(`jobId='active';$('back').onclick();await openThread(projects[0],projects[0].threads[1]);if(selectedThread.id!=='b')throw Error('navigation blocked');`);
+console.log('PASS: stale job recovery, background completion, new thread follow, 404 cleanup, offline retry, navigation while running');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,0 +1,24 @@
+[Unit]
+Description=996 mobile project workbench
+After=network.target
+
+[Service]
+User=voiceide
+Group=voiceide
+WorkingDirectory=/opt/voice-ide
+Environment=HOME=/var/lib/voiceide
+Environment=CODEX_HOME=/var/lib/voiceide/.codex
+Environment=VOICEIDE_REGISTRY=/var/lib/voiceide/registry.json
+Environment=VOICEIDE_RUNTIME=/var/lib/voiceide/runtime
+Environment=VOICEIDE_CONTAINER_RUNTIME_DIR=/var/lib/voiceide/run
+Environment=VOICEIDE_BRIDGE_TOKEN_FILE=/etc/voiceide-bridge-token
+ExecStart=/usr/bin/python3 -B /opt/voice-ide/services/api/app.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+MemoryMax=900M
+CPUQuota=100%
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

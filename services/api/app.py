@@ -1,0 +1,349 @@
+"""Private mobile workbench API. Nginx must authenticate every request."""
+
+import json
+import html
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "runner"))
+from codex_runner import MAX_TASK_BYTES, read_project  # noqa: E402
+
+REGISTRY = Path(os.environ.get("VOICEIDE_REGISTRY", "/var/lib/voiceide/registry.json"))
+RUNTIME = Path(os.environ.get("VOICEIDE_RUNTIME", "/var/lib/voiceide/runtime"))
+RUNNER = ROOT / "services" / "runner" / "codex_runner.py"
+CODEX_BINARY = os.environ.get("VOICEIDE_CODEX_BINARY", "/var/lib/voiceide/bin/codex")
+CONTAINER_IMAGE = os.environ.get("VOICEIDE_CONTAINER_IMAGE", "docker.io/library/ubuntu:24.04")
+CONTAINER_RUNTIME_DIR = os.environ.get("VOICEIDE_CONTAINER_RUNTIME_DIR", "/var/lib/voiceide/run")
+HOST = os.environ.get("VOICEIDE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("VOICEIDE_PORT", "18996"))
+BRIDGE_TOKEN_FILE = Path(os.environ.get("VOICEIDE_BRIDGE_TOKEN_FILE", "/etc/voiceide-bridge-token"))
+BRIDGE_BASE = "http://127.0.0.1:18997"
+WORKSPACES = Path(os.environ.get("VOICEIDE_WORKSPACES", "/etc/voiceide-workspaces.json"))
+OWNER_USER = "lipengwan267"
+TASK_ID = re.compile(r"^[0-9a-f]{32}$")
+LAUNCH_LOCK = threading.Lock()
+
+
+def bridge_request(path: str, payload: dict | None = None, *, base: str, token_file: Path) -> tuple[int, dict]:
+    try:
+        token = token_file.read_text(encoding="ascii").strip()
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        headers = {"X-Voiceide-Bridge-Token": token}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(base + path, data=body, headers=headers)
+        with urllib.request.urlopen(request, timeout=25) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+    except (OSError, ValueError, urllib.error.URLError):
+        return 503, {"error": "本机 Codex 未连接", "online": False}
+
+
+def known_task(task_id: str) -> bool:
+    return bool(TASK_ID.fullmatch(task_id)) and (
+        (RUNTIME / "requests" / f"{task_id}.txt").exists()
+        or (RUNTIME / "artifacts" / task_id / "status.json").exists()
+    )
+
+
+class Handler(BaseHTTPRequestHandler):
+    def workspace(self):
+        # Nginx overwrites this header after Basic Auth. The API stays loopback-only.
+        raw = self.headers.get("X-WorkAnywhere-User", "")
+        try:
+            user = raw.encode("latin-1").decode("utf-8")
+            entries = json.loads(WORKSPACES.read_text(encoding="utf-8"))
+            entry = entries.get(user)
+            if not isinstance(entry, dict):
+                return None
+            return user, entry
+        except (OSError, ValueError, UnicodeError):
+            return None
+
+    def bridge_target(self):
+        workspace = self.workspace()
+        if not workspace:
+            return None
+        entry = workspace[1]
+        port = entry.get("bridge_port")
+        token = entry.get("bridge_token_file")
+        if type(port) is not int or not 1024 <= port <= 65535 or not isinstance(token, str):
+            return None
+        return f"http://127.0.0.1:{port}", Path(token)
+
+    def bridge_request(self, path, payload=None):
+        target = self.bridge_target()
+        if not target:
+            return 503, {"error": "此工作区尚未绑定电脑", "online": False}
+        return bridge_request(path, payload, base=target[0], token_file=target[1])
+
+    def allow_request(self, path):
+        workspace = self.workspace()
+        if not workspace:
+            self.send_json(401, {"error": "Authentication required"})
+            return False
+        if workspace[0] != OWNER_USER and (path.startswith('/api/tasks') or path.startswith('/api/projects') or path.startswith('/downloads/')):
+            self.send_json(403, {"error": "Workspace access denied"})
+            return False
+        return True
+
+    def send_json(self, status: int, data: object) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, path: Path, content_type: str, download_name: str | None = None) -> None:
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if download_name:
+            self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        url = urlsplit(self.path)
+        path = url.path
+        if not self.allow_request(path):
+            return
+        if path == '/api/codex/events':
+            target = self.bridge_target()
+            if not target:
+                return self.send_json(503, {"error": "此工作区尚未绑定电脑", "online": False})
+            thread_id = parse_qs(url.query).get('thread', [''])[0]
+            if thread_id and not re.fullmatch(r'[0-9a-f-]{36}', thread_id):
+                return self.send_json(400, {'error': 'Invalid thread'})
+            request = urllib.request.Request(target[0] + '/events?' + urlencode({'thread': thread_id}),
+                headers={'X-Voiceide-Bridge-Token': target[1].read_text(encoding='ascii').strip()})
+            try:
+                upstream = urllib.request.urlopen(request, timeout=25)
+            except (OSError, urllib.error.URLError):
+                return self.send_json(503, {'error': '本机 Codex 未连接'})
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.end_headers()
+            try:
+                with upstream:
+                    for line in upstream:
+                        self.wfile.write(line)
+                        self.wfile.flush()
+            except (OSError, ConnectionError):
+                pass
+            finally:
+                self.close_connection = True
+            return
+        if path == "/api/codex/usage":
+            code, data = self.bridge_request("/usage")
+            return self.send_json(code, data)
+        if path == "/api/codex/models":
+            code, data = self.bridge_request("/models")
+            return self.send_json(code, data)
+        if path == "/api/codex/projects":
+            code, data = self.bridge_request("/projects")
+            return self.send_json(code, data)
+        match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})", path)
+        if match:
+            cursor = parse_qs(url.query).get("cursor", [None])[0]
+            limit = parse_qs(url.query).get("limit", ["20"])[0]
+            if not limit.isdecimal() or not 1 <= int(limit) <= 20:
+                return self.send_json(400, {"error": "Invalid limit"})
+            query = "?" + urlencode({"limit": limit, **({"cursor": cursor} if cursor else {})})
+            code, data = self.bridge_request("/threads/" + match.group(1) + query)
+            return self.send_json(code, data)
+        match = re.fullmatch(r"/api/codex/jobs/([0-9a-f]{32})", path)
+        if match:
+            after = parse_qs(url.query).get("after", ["0"])[0]
+            if not after.isdecimal() or len(after) > 8:
+                return self.send_json(400, {"error": "Invalid cursor"})
+            code, data = self.bridge_request("/jobs/" + match.group(1) + "?after=" + after)
+            return self.send_json(code, data)
+        if path == "/assets/markdown-it.min.js":
+            return self.send_file(ROOT / "apps" / "mobile" / "vendor" / "markdown-it.min.js", "application/javascript; charset=utf-8")
+        if path == "/" and not self.bridge_target():
+            name = html.escape(self.workspace()[0])
+            body = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+                    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                    '<title>Work Anywhere</title><body style="font-family:system-ui;padding:32px">'
+                    '<h1>Work Anywhere</h1><h2>' + name + ' 的工作区</h2>'
+                    '<p>账号已开通，等待绑定你的电脑。</p>'
+                    '<p>绑定后，这里会显示你自己的项目和会话。</p></body></html>').encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/":
+            return self.send_file(ROOT / "apps" / "mobile" / "index.html", "text/html; charset=utf-8")
+        if path in ("/downloads/WorkAnywhere-iOS.zip", "/downloads/Working996-iOS.zip"):
+            archive = Path("/var/lib/voiceide/downloads/WorkAnywhere-iOS.zip")
+            return (self.send_file(archive, "application/zip", "WorkAnywhere-iOS.zip") if archive.is_file()
+                    else self.send_json(404, {"error": "Not found"}))
+        if path == "/api/health":
+            return self.send_json(200, {"ok": True})
+        if path == "/api/projects":
+            projects = []
+            for project_id in json.loads(REGISTRY.read_text(encoding="utf-8")):
+                try:
+                    repo = read_project(REGISTRY, project_id)
+                    branch = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"],
+                                            capture_output=True, text=True, check=True).stdout.strip()
+                    projects.append({"id": project_id, "name": project_id, "branch": branch})
+                except (OSError, ValueError, subprocess.CalledProcessError):
+                    continue
+            return self.send_json(200, {"projects": projects})
+        match = re.fullmatch(r"/api/projects/([a-z0-9_-]{1,64})/files", path)
+        if match:
+            try:
+                repo = read_project(REGISTRY, match.group(1))
+                output = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only", "HEAD"],
+                                        capture_output=True, text=True, check=True).stdout
+                return self.send_json(200, {"files": output.splitlines()[:500]})
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+                return self.send_json(404, {"error": "Project unavailable"})
+        if path == "/api/tasks":
+            tasks = []
+            for status_file in sorted((RUNTIME / "artifacts").glob("*/status.json"),
+                                      key=lambda p: p.stat().st_mtime, reverse=True)[:20]:
+                try:
+                    status = json.loads(status_file.read_text(encoding="utf-8"))
+                    tasks.append({k: status.get(k) for k in ("task_id", "project_id", "status", "started_at")})
+                except (OSError, ValueError):
+                    continue
+            return self.send_json(200, {"tasks": tasks})
+        match = re.fullmatch(r"/api/tasks/([0-9a-f]{32})(?:/(events|diff))?", path)
+        if not match or not known_task(match.group(1)):
+            return self.send_json(404, {"error": "Not found"})
+        task_id, detail = match.groups()
+        artifact = RUNTIME / "artifacts" / task_id
+        status_file = artifact / "status.json"
+        if detail == "events":
+            after = parse_qs(url.query).get("after", ["0"])[0]
+            if not after.isdecimal() or len(after) > 8:
+                return self.send_json(400, {"error": "Invalid cursor"})
+            lines = (artifact / "events.jsonl").read_text(encoding="utf-8").splitlines() if (
+                artifact / "events.jsonl").exists() else []
+            offset = min(int(after), len(lines))
+            return self.send_json(200, {"events": [json.loads(line) for line in lines[offset:offset + 100]],
+                                        "next": offset + min(100, len(lines) - offset)})
+        if not status_file.exists():
+            request_file = RUNTIME / "requests" / f"{task_id}.txt"
+            pending = time.time() - request_file.stat().st_mtime < 60
+            return self.send_json(200, {"task_id": task_id,
+                                        "status": "queued" if pending else "failed"})
+        status = json.loads(status_file.read_text(encoding="utf-8"))
+        if detail == "diff":
+            worktree = Path(status["worktree"])
+            if worktree.parent != RUNTIME / "workspaces" or not worktree.exists():
+                return self.send_json(409, {"error": "Workspace unavailable"})
+            files = subprocess.run(["git", "-C", str(worktree), "status", "--short"],
+                                   capture_output=True, text=True, check=True).stdout
+            diff = subprocess.run(["git", "-C", str(worktree), "diff", "--no-ext-diff", "--"],
+                                  capture_output=True, text=True, check=True).stdout
+            return self.send_json(200, {"files": files[:20000], "diff": diff[:200000]})
+        return self.send_json(200, status)
+
+    def do_POST(self) -> None:
+        if not self.allow_request(urlsplit(self.path).path):
+            return
+        new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", self.path)
+        match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", self.path)
+        if match or new_match:
+            if self.headers.get("Origin") not in (None, "https://996.oridock.com"):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1 or length > 34000:
+                    raise ValueError("Invalid length")
+                payload = json.loads(self.rfile.read(length))
+                if payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
+                    raise ValueError("Confirmation required")
+            except (ValueError, TypeError):
+                return self.send_json(400, {"error": "Invalid task"})
+            bridge_path = ("/threads/" + match.group(1) + "/turns" if match else
+                           "/projects/" + new_match.group(1) + "/threads")
+            code, data = self.bridge_request(bridge_path, payload)
+            return self.send_json(code, data)
+        if self.path != "/api/tasks":
+            return self.send_json(404, {"error": "Not found"})
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.send_json(415, {"error": "JSON required"})
+        origin = self.headers.get("Origin")
+        if origin and origin != "https://996.oridock.com":
+            return self.send_json(403, {"error": "Invalid origin"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self.send_json(400, {"error": "Invalid length"})
+        if length < 1 or length > MAX_TASK_BYTES + 1000:
+            return self.send_json(413, {"error": "Task too large"})
+        try:
+            payload = json.loads(self.rfile.read(length))
+            project_id = payload["project_id"]
+            task = payload["task"]
+            if payload.get("confirmed") is not True or not isinstance(task, str):
+                raise ValueError("Task must be confirmed")
+            if not task.strip() or len(task.encode("utf-8")) > MAX_TASK_BYTES:
+                raise ValueError("Invalid task length")
+            read_project(REGISTRY, project_id)
+        except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError):
+            return self.send_json(400, {"error": "Invalid project or task"})
+        with LAUNCH_LOCK:
+            for request_file in (RUNTIME / "requests").glob("*.txt"):
+                if (not (RUNTIME / "artifacts" / request_file.stem / "status.json").exists()
+                    and time.time() - request_file.stat().st_mtime < 60):
+                    return self.send_json(409, {"error": "Another task is starting"})
+            for status_file in (RUNTIME / "artifacts").glob("*/status.json"):
+                try:
+                    if json.loads(status_file.read_text(encoding="utf-8")).get("status") == "running":
+                        return self.send_json(409, {"error": "Another task is running"})
+                except (OSError, ValueError):
+                    continue
+            task_id = uuid.uuid4().hex
+            request_dir = RUNTIME / "requests"
+            request_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            task_file = request_dir / f"{task_id}.txt"
+            task_file.write_text(task, encoding="utf-8")
+            task_file.chmod(0o600)
+            log_file = request_dir / f"{task_id}.log"
+            cmd = [sys.executable, str(RUNNER), "--registry", str(REGISTRY),
+                   "--project", project_id, "--task-file", str(task_file),
+                   "--task-id", task_id, "--runtime", str(RUNTIME),
+                   "--codex-binary", CODEX_BINARY, "--container-image", CONTAINER_IMAGE,
+                   "--container-runtime-dir", CONTAINER_RUNTIME_DIR, "--confirmed"]
+            try:
+                with log_file.open("w", encoding="utf-8") as log:
+                    subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL,
+                                     stdout=log, stderr=log, start_new_session=True)
+            except OSError:
+                task_file.unlink(missing_ok=True)
+                return self.send_json(503, {"error": "Runner unavailable"})
+            return self.send_json(202, {"task_id": task_id, "status": "queued"})
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
