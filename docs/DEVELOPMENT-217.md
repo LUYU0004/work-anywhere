@@ -126,3 +126,19 @@ git -c core.whitespace=cr-at-eol diff --check
 - 本机：将 `services/bridge/claude_bridge.py`、`services/bridge/claude_account.py` 发布到 `~/.local/share/workanywhere/`，在无运行或排队任务时重启 `workanywhere-claude.service`（服务为 `KillMode=control-group`，重启会结束桥接启动的全部 AI 进程）。
 - 云端：无改动。
 - 部署后在手机上发送一条 Gemini 消息确认；开发环境的自动模式不允许带 `--dangerously-skip-permissions` 实测，完整命令尚未在真实 `agy` 上端到端运行。
+
+## 2026-12-04 Claude 额度接口限流后自动放慢
+
+部署上一项修复时，Claude 额度接口 `/api/oauth/usage` 返回 HTTP 429 约两分钟，之后自行恢复。该接口也被本机 Claude Code 会话自己调用；桥接每分钟查询、重启时立即查询，再加上同账号其他会话的查询，短时间内请求过多会被临时限流。具体限流规则未公开。
+
+`services/bridge/claude_account.py` 的处理：
+
+- 收到 429 后暂停查询 5 分钟；连续 429 时暂停时间翻倍（5、10、20 分钟），最长 30 分钟。
+- 响应带有数字形式的 `Retry-After` 且更长时，按其等待（最多 1 小时）。
+- 读取成功后恢复每分钟一次，暂停时间重置。
+- 其他失败（网络、登录、格式异常）不受影响，仍在一分钟后重试。
+- 限流期间保留上次结果并标注过期，错误说明为“Claude 额度接口限流，N 分钟后重试”。
+
+验证：在仅包含本次改动的干净副本（已提交版本 + `claude_account.py` 及其测试）中运行 `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'`，48 项通过，新增 4 项（429 后暂停 5 分钟、连续限流翻倍且封顶并在成功后重置、遵守更长的 `Retry-After`、其他失败仍一分钟重试）。新增测试先确认在修改前失败；去掉翻倍、成功重置或 `Retry-After` 任一处理都会使测试失败。runner 测试 1 项通过，`git diff --check` 无告警。
+
+部署要求：只需将 `services/bridge/claude_account.py` 发布到 `~/.local/share/workanywhere/`，在无运行或排队任务时重启 `workanywhere-claude.service`。云端无改动。

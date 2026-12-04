@@ -1,3 +1,4 @@
+import email.message
 import io
 import json
 import os
@@ -7,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 import unittest
+import urllib.error
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
 import claude_account
@@ -75,6 +77,92 @@ class AccountRefreshFailureTests(unittest.TestCase):
         self.assertTrue(account.usage['stale'])
         with self.assertRaises(ProcessLookupError):
             os.kill(int(pid_file.read_text()), 0)
+
+
+class FakeClock:
+    def __init__(self, now):
+        self.now = now
+
+    def time(self):
+        return self.now
+
+
+class ClaudeRateLimitTests(unittest.TestCase):
+    """The usage endpoint is shared with Claude Code itself; back off when it throttles."""
+
+    def setUp(self):
+        self.clock = FakeClock(1_000_000.0)
+        self.responses = []
+        self.requests = []
+        credentials = json.dumps({'claudeAiOauth': {'accessToken': 'token'}})
+        def urlopen(request, timeout):
+            self.requests.append(self.clock.now)
+            response = self.responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return io.BytesIO(json.dumps(response).encode())
+        self.patches = [patch.object(claude_account, 'time', self.clock),
+                        patch.object(claude_account.Path, 'read_text', return_value=credentials),
+                        patch.object(claude_account.urllib.request, 'urlopen', side_effect=urlopen)]
+        for item in self.patches:
+            item.start()
+        self.account = ClaudeAccount('claude', '/tmp')
+        self.account.models_at = float('inf')  # never run the model probe in these tests
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+
+    @staticmethod
+    def throttled(retry_after='0'):
+        headers = email.message.Message()
+        headers['Retry-After'] = retry_after
+        return urllib.error.HTTPError('https://api.anthropic.com/api/oauth/usage', 429, 'Too Many Requests', headers, None)
+
+    def refresh_at(self, offset):
+        self.clock.now = 1_000_000.0 + offset
+        self.account.refresh()
+
+    def test_rate_limit_pauses_usage_requests_for_five_minutes(self):
+        self.responses = [self.throttled(), {'five_hour': {'utilization': 9}}]
+        self.refresh_at(0)
+        self.assertTrue(self.account.usage['stale'])
+        for offset in (60, 120, 299):
+            self.refresh_at(offset)
+        self.assertEqual(self.requests, [1_000_000.0])
+        self.refresh_at(300)
+        self.assertEqual(len(self.requests), 2)
+        self.assertFalse(self.account.usage['stale'])
+
+    def test_repeated_rate_limits_double_the_pause_up_to_thirty_minutes_and_success_resets_it(self):
+        # Pauses: 300, 600, 1200, 1800 (cap), 1800; then a success, then 300 again.
+        self.responses = [self.throttled()] * 5 + [{'five_hour': {'utilization': 9}}, self.throttled(), {'five_hour': {'utilization': 9}}]
+        self.refresh_at(0)
+        for offset in (300, 900, 2100, 3900, 5700):
+            self.refresh_at(offset - 1)  # one second early: still paused
+            self.refresh_at(offset)
+        self.assertEqual([t - 1_000_000.0 for t in self.requests], [0, 300, 900, 2100, 3900, 5700])
+        self.assertFalse(self.account.usage['stale'])
+        self.refresh_at(5760)  # normal one-minute cadence after a success
+        self.refresh_at(6059)
+        self.refresh_at(6060)
+        self.assertEqual([t - 1_000_000.0 for t in self.requests][-2:], [5760, 6060])
+
+    def test_server_retry_after_longer_than_the_pause_is_honoured(self):
+        self.responses = [self.throttled('1200'), {'five_hour': {'utilization': 9}}]
+        self.refresh_at(0)
+        self.refresh_at(300)
+        self.refresh_at(1199)
+        self.assertEqual(len(self.requests), 1)
+        self.refresh_at(1200)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_other_failures_keep_the_one_minute_retry(self):
+        self.responses = [urllib.error.URLError('network down'), {'five_hour': {'utilization': 9}}]
+        self.refresh_at(0)
+        self.refresh_at(60)
+        self.assertEqual(len(self.requests), 2)
+        self.assertFalse(self.account.usage['stale'])
 
 
 class AccountTests(unittest.TestCase):

@@ -5,6 +5,7 @@ import queue
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 
@@ -190,12 +191,26 @@ class CodexAccount:
                     process.wait()
 
 
+RATE_LIMIT_PAUSE = 300
+RATE_LIMIT_MAX_PAUSE = 1800
+
+
+def retry_after_seconds(headers):
+    """Seconds from a numeric Retry-After header, capped at one hour; 0 when absent or unparsable."""
+    try:
+        return max(0, min(3600, int((headers or {}).get('Retry-After') or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 class ClaudeAccount:
     def __init__(self, binary, cwd):
         self.binary, self.cwd = binary, cwd
         self.models = []
         self.usage = {'rateLimitsByLimitId': {}, 'error': 'Claude 额度正在读取'}
         self.models_at = self.usage_at = 0
+        self.usage_paused_until = 0
+        self.rate_limit_pause = 0
 
     def refresh(self):
         now = time.time()
@@ -216,7 +231,7 @@ class ClaudeAccount:
                             self.models = normalize_models(rows)
             except Exception:  # keep the last model list; retry soon, then refresh usage below
                 self.models_at = now - 840
-        if now - self.usage_at >= 60:
+        if now - self.usage_at >= 60 and now >= self.usage_paused_until:
             self.usage_at = now
             try:
                 credentials = json.loads((Path.home() / '.claude/.credentials.json').read_text())
@@ -225,5 +240,15 @@ class ClaudeAccount:
                     'Authorization': 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'workanywhere'})
                 with urllib.request.urlopen(request, timeout=8) as response:
                     self.usage = {**normalize_usage(json.load(response)), 'checkedAt': time.time(), 'stale': False}
+                self.rate_limit_pause = 0
+            except urllib.error.HTTPError as exc:
+                if exc.code != 429:
+                    self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}
+                    return
+                # Claude Code polls the same endpoint; when it throttles, wait longer each time.
+                self.rate_limit_pause = min(RATE_LIMIT_MAX_PAUSE, self.rate_limit_pause * 2 or RATE_LIMIT_PAUSE)
+                self.usage_paused_until = now + max(self.rate_limit_pause, retry_after_seconds(exc.headers))
+                self.usage = {**self.usage, 'stale': True,
+                              'error': 'Claude 额度接口限流，%d 分钟后重试' % round((self.usage_paused_until - now) / 60)}
             except Exception:  # an unexpected response shape must not stop later refreshes
                 self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}
