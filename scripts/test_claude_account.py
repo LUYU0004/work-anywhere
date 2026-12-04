@@ -1,8 +1,80 @@
+import io
+import json
+import os
+import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
-from claude_account import normalize_gemini_usage, normalize_models, normalize_usage
+import claude_account
+from claude_account import (ClaudeAccount, CodexAccount, GeminiAccount, normalize_gemini_usage,
+                            normalize_models, normalize_usage)
+
+LAST_GOOD = {'0': {'limitName': 'Claude', 'primary': {'usedPercent': 40, 'windowDurationMins': 300, 'resetsAt': None}}}
+
+
+class AccountRefreshFailureTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fake_codex(self, body):
+        path = Path(self.tmp.name) / 'codex'
+        path.write_text('#!/bin/sh\n' + body + '\n')
+        path.chmod(0o755)
+        return str(path)
+
+    def test_claude_usage_with_unexpected_payload_keeps_last_result_and_marks_stale(self):
+        account = ClaudeAccount('claude', self.tmp.name)
+        account.models_at = time.time()  # skip the model probe
+        account.usage = {'rateLimitsByLimitId': LAST_GOOD, 'checkedAt': 1, 'stale': False}
+        credentials = json.dumps({'claudeAiOauth': {'accessToken': 'token'}})
+        with patch.object(claude_account.Path, 'read_text', return_value=credentials), \
+             patch.object(claude_account.urllib.request, 'urlopen', return_value=io.BytesIO(b'[]')):
+            account.refresh()
+        self.assertTrue(account.usage['stale'])
+        self.assertEqual(account.usage['rateLimitsByLimitId'], LAST_GOOD)
+
+    def test_malformed_model_list_does_not_skip_the_usage_refresh(self):
+        account = ClaudeAccount('claude', self.tmp.name)
+        probe = json.dumps({'type': 'control_response', 'response': {'response': {
+            'models': [{'value': 'opus', 'resolvedModel': 'claude-opus-5-5'}]}}})  # no displayName
+        done = subprocess.CompletedProcess(['claude'], 0, stdout=probe + '\n', stderr='')
+        credentials = json.dumps({'claudeAiOauth': {'accessToken': 'token'}})
+        usage = json.dumps({'five_hour': {'utilization': 7, 'resets_at': None}}).encode()
+        with patch.object(claude_account.subprocess, 'run', return_value=done), \
+             patch.object(claude_account.Path, 'read_text', return_value=credentials), \
+             patch.object(claude_account.urllib.request, 'urlopen', return_value=io.BytesIO(usage)):
+            account.refresh()
+        self.assertFalse(account.usage['stale'])
+        self.assertEqual(account.usage['rateLimitsByLimitId']['0']['primary']['usedPercent'], 7)
+
+    def test_gemini_usage_with_unexpected_payload_marks_stale(self):
+        account = GeminiAccount('agy', self.tmp.name)
+        done = subprocess.CompletedProcess(['agy', 'usage', '--json'], 0, stdout='[]', stderr='')
+        with patch.object(claude_account.subprocess, 'run', return_value=done):
+            account.refresh()
+        self.assertTrue(account.usage['stale'])
+
+    def test_codex_usage_with_unexpected_message_marks_stale(self):
+        account = CodexAccount(lambda: self.fake_codex("echo '[1]'"))
+        account.refresh()
+        self.assertTrue(account.usage['stale'])
+
+    def test_codex_usage_gives_up_on_a_silent_app_server(self):
+        pid_file = Path(self.tmp.name) / 'pid'
+        account = CodexAccount(lambda: self.fake_codex(f'echo $$ > {pid_file}\nexec sleep 30'), timeout=1)
+        started = time.monotonic()
+        account.refresh()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(account.usage['stale'])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
 
 
 class AccountTests(unittest.TestCase):

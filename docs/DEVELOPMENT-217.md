@@ -105,3 +105,24 @@ git -c core.whitespace=cr-at-eol diff --check
 - **网页端（`apps/mobile/index.html`）**：
   - 修复桌面端切换 AI 工具时右侧仍残留旧工具聊天内容和旧 SSE 订阅的问题；SSE 重连后立刻恢复标题栏同步状态。
   - 输入框支持自动换行与多行自增高（最高 132px），支持 `Ctrl/Cmd+Enter` 快捷提交与确认。
+
+## 2026-12-04 续聊误拒、额度同步与 Gemini 提问可见性修复
+
+全仓检查中复现并修复三个问题（仅改动 `services/bridge/claude_bridge.py`、`services/bridge/claude_account.py` 及对应测试）：
+
+- **Claude 刚回复完立即续聊被拒绝**：原生会话发现以“会话文件 12 秒内被修改”判断 Claude 正在本机其他程序中运行，而桥接自己执行的一轮也会写这个文件。结果一轮结束后的约 12 秒内，侧边栏重新显示“运行中”，立即执行和排队执行都返回 409“这条会话正在本机工具中运行”。现在桥接在每轮结束时记录 `bridge_finished_at`，早于该时间的文件改动不再算作外部运行。此规则只用于 Claude 的文件时间推断；Codex 和 Gemini 自身上报的运行状态照常生效，避免与其他客户端同时写同一会话。
+- **额度同步线程可能停止或卡死**：后台额度循环没有异常保护，任一来源返回意外格式（如 JSON 数组）就会让线程退出，之后三家额度都不再更新，也不会标注过期。读取 Codex 额度时 15 秒超时只在收到输出时才检查，`app-server` 不输出时会无限等待。现在循环按来源分别捕获异常；三家额度刷新遇到任何异常都保留上次结果并标注过期；Codex 改为后台读取加真正的截止时间，超时立即结束进程；Claude 模型列表格式异常不再跳过随后的额度刷新。
+- **Gemini 提问出现在进程命令行**：原先以 `agy -p <提问>` 传入，217 为多人共用机器且 `/proc` 未隐藏其他用户进程，任何本机用户都能用 `ps` 看到完整提问；以 `-` 开头的提问还会被 `agy` 当作参数拒绝。现改为 `--input-format stream-json`，从标准输入发送 `{"event":"user","message":{"role":"user","content":...}}`。已用本机 `agy` 实测新建与 `--conversation` 续聊，输出事件与原来一致。
+
+验证结果：
+
+- `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'`（44 项通过，新增 10 项：桥接执行结束后的状态、外部运行仍拦截、Codex 显式运行状态不被忽略、Gemini 提问走标准输入、额度循环异常后继续、三家额度异常标注过期、Codex 无响应超时退出并结束进程、模型列表异常不影响额度刷新）。新增测试均先确认在修复前失败。
+- `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'`（1 项通过）
+- `git -c core.whitespace=cr-at-eol diff --check` 无告警
+- 本次未改动网页端，浏览器测试沿用上次结果。注意：在 217 上运行浏览器测试需设置 `PLAYWRIGHT_MODULE`（如 `/tmp/workanywhere-browser-check/node_modules/playwright`）和 `CHROME_PATH`（如 `~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome`），否则默认指向 Windows 路径而无法启动。
+
+部署要求：
+
+- 本机：将 `services/bridge/claude_bridge.py`、`services/bridge/claude_account.py` 发布到 `~/.local/share/workanywhere/`，在无运行或排队任务时重启 `workanywhere-claude.service`（服务为 `KillMode=control-group`，重启会结束桥接启动的全部 AI 进程）。
+- 云端：无改动。
+- 部署后在手机上发送一条 Gemini 消息确认；开发环境的自动模式不允许带 `--dangerously-skip-permissions` 实测，完整命令尚未在真实 `agy` 上端到端运行。

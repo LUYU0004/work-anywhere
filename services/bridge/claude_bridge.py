@@ -245,7 +245,12 @@ def refresh_native():
                 active = any(j['thread_id'] == item['id'] and j['status'] == 'running' for j in STATE['jobs'].values())
                 for field in ['native_path', 'cwd', 'archived', 'external_active'] + (['updated_at', 'title', 'model'] if item.get('imported') and not active else []):
                     value = source[field]
-                    if field == 'external_active' and active:
+                    # Claude activity is inferred from a recent session-file write, and the
+                    # bridge's own turn writes that file. Only a write after the turn ended
+                    # means another local process. Codex and Gemini report explicit status.
+                    if field == 'external_active' and value and (active or (
+                            source['provider'] == 'claude'
+                            and source['updated_at'] <= item.get('bridge_finished_at', 0) + 1)):
                         value = False
                     if item.get(field) != value:
                         item[field] = value
@@ -265,11 +270,14 @@ def native_monitor():
 
 def account_monitor():
     while True:
-        ACCOUNT.refresh()
-        if GEMINI_ACCOUNT is not None:
-            GEMINI_ACCOUNT.refresh()
-        if CODEX_ACCOUNT is not None:
-            CODEX_ACCOUNT.refresh()
+        # One provider's failure must not stop usage updates for the others.
+        for account in (ACCOUNT, GEMINI_ACCOUNT, CODEX_ACCOUNT):
+            if account is None:
+                continue
+            try:
+                account.refresh()
+            except Exception as exc:
+                print('Usage refresh failed:', type(exc).__name__, flush=True)
         time.sleep(10)
 
 
@@ -326,7 +334,8 @@ def execute(job):
         if provider == 'codex':
             command = [native_sessions.codex_binary(), 'app-server', '--stdio']
         elif provider == 'gemini':
-            command = [CONFIG['gemini'], '-p', job['input_text'], '--output-format', 'stream-json', '--dangerously-skip-permissions']
+            # The prompt goes on stdin: command lines are readable by every user on a shared host.
+            command = [CONFIG['gemini'], '--input-format', 'stream-json', '--output-format', 'stream-json', '--dangerously-skip-permissions']
             if resume:
                 command += ['--conversation', native_id]
             if job['model'] != 'default':
@@ -462,7 +471,10 @@ def execute(job):
                     process.terminate()
                 code = 0 if result and not result.get('is_error') else 1
         else:
-            if provider != 'gemini':
+            if provider == 'gemini':
+                process.stdin.write(json.dumps({'event': 'user', 'message': {'role': 'user', 'content': job['input_text']}},
+                                               ensure_ascii=False) + '\n')
+            else:
                 process.stdin.write(job['input_text'])
             process.stdin.close()
             gemini_steps = {}
@@ -592,7 +604,7 @@ def execute(job):
                 pass
         clear_thread_streams(thread_id)
         with LOCK:
-            item['updated_at'] = time.time()
+            item['updated_at'] = item['bridge_finished_at'] = time.time()
             item['messages'].append({'id': job['id'] + ':end', 'role': 'system',
                                      'phase': 'turn_completed' if job['status'] == 'completed' else 'turn_failed',
                                      'text': '本轮已完成' if job['status'] == 'completed' else job.get('error', '执行失败'),

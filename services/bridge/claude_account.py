@@ -1,7 +1,9 @@
 """Read Claude Code's supported models and subscription usage on the device."""
 import json
 from pathlib import Path
+import queue
 import subprocess
+import threading
 import time
 import urllib.request
 from datetime import datetime
@@ -114,13 +116,13 @@ class GeminiAccount:
             if payload.get('status') != 'SUCCESS':
                 raise ValueError(payload.get('error') or 'agy usage failed')
             self.usage = {**normalize_gemini_usage(payload), 'checkedAt': time.time(), 'stale': False}
-        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        except Exception:  # any unexpected CLI output must leave a stale marker, not a frozen value
             self.usage = {**self.usage, 'stale': True, 'error': 'Gemini 额度刷新失败，请检查设备登录状态'}
 
 
 class CodexAccount:
-    def __init__(self, binary_fn):
-        self.binary_fn = binary_fn
+    def __init__(self, binary_fn, timeout=15):
+        self.binary_fn, self.timeout = binary_fn, timeout
         self.usage = {'rateLimitsByLimitId': {}, 'error': 'Codex 额度正在读取'}
         self.usage_at = 0
 
@@ -130,18 +132,26 @@ class CodexAccount:
             return
         self.usage_at = now
         process = None
+        result = None
         try:
             binary = self.binary_fn()
             process = subprocess.Popen([binary, 'app-server', '--stdio'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1)
+                                       stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', bufsize=1)
+            # Read on a helper thread so a silent server cannot block past the deadline.
+            lines = queue.Queue()
+            def read():
+                for output in process.stdout:
+                    lines.put(output)
+                lines.put(None)
+            threading.Thread(target=read, daemon=True).start()
             process.stdin.write(json.dumps({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {
                 'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}}) + '\n')
             process.stdin.write(json.dumps({'method': 'initialized'}) + '\n')
             process.stdin.flush()
-            deadline = time.monotonic() + 15
-            result = None
-            for line in process.stdout:
-                if time.monotonic() > deadline:
+            deadline = time.monotonic() + self.timeout
+            while True:
+                line = lines.get(timeout=max(0, deadline - time.monotonic()))
+                if line is None:
                     break
                 try:
                     msg = json.loads(line)
@@ -162,7 +172,7 @@ class CodexAccount:
             self.usage = {'rateLimits': result.get('rateLimits'),
                           'rateLimitsByLimitId': result.get('rateLimitsByLimitId') or {},
                           'checkedAt': time.time(), 'stale': False}
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        except Exception:  # includes queue.Empty at the deadline and malformed messages
             self.usage = {**self.usage, 'stale': True, 'error': 'Codex 额度刷新失败，请检查设备登录状态'}
         finally:
             if process is not None:
@@ -171,10 +181,13 @@ class CodexAccount:
                         process.stdin.close()
                 except OSError:
                     pass
+                if not result and process.poll() is None:
+                    process.kill()
                 try:
                     process.wait(timeout=3)
                 except subprocess.TimeoutExpired:
-                    process.terminate()
+                    process.kill()
+                    process.wait()
 
 
 class ClaudeAccount:
@@ -201,7 +214,7 @@ class ClaudeAccount:
                         rows = event.get('response', {}).get('response', {}).get('models')
                         if rows:
                             self.models = normalize_models(rows)
-            except (OSError, ValueError, subprocess.TimeoutExpired):
+            except Exception:  # keep the last model list; retry soon, then refresh usage below
                 self.models_at = now - 840
         if now - self.usage_at >= 60:
             self.usage_at = now
@@ -212,5 +225,5 @@ class ClaudeAccount:
                     'Authorization': 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'workanywhere'})
                 with urllib.request.urlopen(request, timeout=8) as response:
                     self.usage = {**normalize_usage(json.load(response)), 'checkedAt': time.time(), 'stale': False}
-            except (OSError, ValueError, KeyError, TypeError):
+            except Exception:  # an unexpected response shape must not stop later refreshes
                 self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}

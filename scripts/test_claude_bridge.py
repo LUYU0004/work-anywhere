@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -481,6 +482,123 @@ class BridgeTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             serving.join(5)
+
+    def _native_claude(self, thread_id, updated_at, external_active):
+        # Shape returned by native_sessions.discover() for a Claude JSONL session.
+        return {'id': thread_id, 'native_id': thread_id, 'provider': 'claude', 'cwd': str(self.bridge.ROOT),
+                'title': 'hello', 'updated_at': updated_at, 'model': 'default', 'resumable': True,
+                'native_path': str(Path(self.tmp.name) / (thread_id + '.jsonl')), 'archived': False,
+                'external_active': external_active}
+
+    def _run_claude_turn(self, job):
+        written = []
+        def process(*args, **kwargs):
+            written.append(time.time())  # the CLI appends to its session file during the turn
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
+                    {'type': 'system', 'subtype': 'init'},
+                    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'ok'}]}},
+                    {'type': 'result', 'result': 'ok', 'is_error': False}]))
+                def wait(self): return 0
+            return Process()
+        with patch.object(self.bridge.subprocess, 'Popen', side_effect=process):
+            self.bridge.execute(job)
+        return written[0]
+
+    def _thread_status(self, thread_id):
+        with self.bridge.LOCK:
+            return next(t for p in self.bridge.snapshot()['projects'] for t in p['threads'] if t['id'] == thread_id)
+
+    def test_finished_bridge_turn_is_not_reported_as_external_activity(self):
+        b = self.bridge
+        b.MULTI = True
+        new = self.submit()
+        tid = new['thread_id']
+        written_at = self._run_claude_turn(b.STATE['jobs'][new['job_id']])
+        # Within 12 s of that write, discovery flags the session file as recently active.
+        with patch.object(b.native_sessions, 'discover', return_value=[self._native_claude(tid, written_at, True)]):
+            b.refresh_native()
+        self.assertEqual(self._thread_status(tid)['runtime_phase'], 'idle')
+        follow_up = self.submit(tid)
+        self.assertEqual(follow_up['status'], 'waiting')
+
+    def test_external_activity_after_bridge_turn_still_blocks_input(self):
+        b = self.bridge
+        b.MULTI = True
+        new = self.submit()
+        tid = new['thread_id']
+        written_at = self._run_claude_turn(b.STATE['jobs'][new['job_id']])
+        # Another local Claude process writes to the same session afterwards.
+        later = [self._native_claude(tid, written_at + 30, True)]
+        with patch.object(b.native_sessions, 'discover', return_value=later):
+            b.refresh_native()
+        self.assertEqual(self._thread_status(tid)['runtime_phase'], 'running')
+        with self.assertRaises(RuntimeError):
+            self.submit(tid, mode='queue')
+
+    def test_explicit_codex_in_progress_status_is_never_suppressed(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            item = b.STATE['threads'][new['thread_id']]
+            item.update(native_id='codex-native-id', bridge_finished_at=time.time())
+            b.STATE['jobs'][new['job_id']]['status'] = 'completed'
+        # Codex reports an in-progress turn from another client; its thread timestamp
+        # has not moved since the bridge turn ended.
+        source = {'id': 'codex-native-id', 'native_id': 'codex-native-id', 'provider': 'codex', 'cwd': str(b.ROOT),
+                  'title': 'hello', 'updated_at': item['bridge_finished_at'] - 5, 'model': 'default', 'resumable': True,
+                  'archived': False, 'native_path': '', 'external_active': True}
+        with patch.object(b.native_sessions, 'discover', return_value=[source]):
+            b.refresh_native()
+        self.assertEqual(self._thread_status(new['thread_id'])['runtime_phase'], 'running')
+
+    def test_gemini_prompt_is_sent_on_stdin_not_command_line(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        prompt = '--model 私密任务内容'
+        with b.LOCK:
+            new = b.submit(None, {'text': prompt, 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        sent = []
+        class RecordingStdin(io.StringIO):
+            def close(self):
+                sent.append(self.getvalue())
+                super().close()
+        def process(*args, **kwargs):
+            class Process:
+                stdin = RecordingStdin()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
+                    {'event': 'init', 'conversation_id': 'native-gemini-id'},
+                    {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok\n'}}]))
+                def wait(self): return 0
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=process) as run:
+            b.execute(b.STATE['jobs'][new['job_id']])
+        argv = run.call_args.args[0]
+        self.assertFalse(any('私密任务内容' in arg for arg in argv), argv)
+        self.assertEqual([json.loads(line) for line in sent[0].splitlines()],
+                         [{'event': 'user', 'message': {'role': 'user', 'content': prompt}}])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+
+    def test_account_monitor_keeps_running_after_a_refresh_error(self):
+        b = self.bridge
+        calls = []
+        class BrokenAccount:
+            def refresh(self):
+                calls.append('claude')
+                raise AttributeError("'list' object has no attribute 'get'")
+        class WorkingAccount:
+            def refresh(self):
+                calls.append('gemini')
+        class StopLoop(Exception):
+            pass
+        with patch.object(b, 'ACCOUNT', BrokenAccount()), patch.object(b, 'GEMINI_ACCOUNT', WorkingAccount()), \
+             patch.object(b, 'CODEX_ACCOUNT', None), patch.object(b.time, 'sleep', side_effect=[None, StopLoop()]):
+            with self.assertRaises(StopLoop):
+                b.account_monitor()
+        self.assertEqual(calls, ['claude', 'gemini', 'claude', 'gemini'])
 
     def test_targeted_save_does_not_push_history_change_to_other_threads(self):
         b = self.bridge
