@@ -617,6 +617,122 @@ class BridgeTests(unittest.TestCase):
             b.unsubscribe_events(sub_a)
             b.unsubscribe_events(sub_b)
 
+    def test_poll_watched_threads_pushes_local_output_directly_over_sse(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        path = Path(self.tmp.name) / 'live-claude.jsonl'
+        path.write_text(json.dumps({'uuid': 'u0', 'type': 'user', 'message': {'content': 'old'}}) + '\n', encoding='utf-8')
+        with b.LOCK:
+            b.STATE['threads'][tid]['native_path'] = str(path)
+            b.STATE['jobs'][new['job_id']]['status'] = 'completed'
+            rev_before = b.STATE['revision']
+        sub = b.subscribe_events(tid)
+        watch_states = {}
+        try:
+            # First tick records baseline without replaying old history.
+            b.poll_watched_threads(watch_states)
+            self.assertEqual(sub.drain(0.02), [])
+            # Local IDE appends a tool call and assistant reply.
+            with path.open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps({'uuid': 'a2', 'type': 'assistant', 'message': {
+                    'stop_reason': 'end_turn',
+                    'content': [
+                        {'type': 'text', 'text': '本地实时输出'},
+                        {'type': 'tool_use', 'id': 'tu1', 'name': 'Bash', 'input': {'command': 'nvidia-smi'}},
+                    ],
+                }}) + '\n')
+            b.poll_watched_threads(watch_states)
+            received = sub.drain(0.05)
+            stream_events = [p for k, p in received if k == 'stream']
+            self.assertTrue(any(p.get('op') == 'done' and p.get('role') == 'assistant' and p.get('text') == '本地实时输出' for p in stream_events))
+            self.assertTrue(any(p.get('op') == 'message' and p.get('role') == 'command' and '$ nvidia-smi' in p.get('text', '') for p in stream_events))
+            # Direct SSE push must NOT rewrite state.json on every local append.
+            self.assertEqual(b.STATE['revision'], rev_before)
+        finally:
+            b.unsubscribe_events(sub)
+
+    def test_codex_and_claude_stream_live_command_output(self):
+        b = self.bridge
+        b.MULTI = True
+        # 1. Codex live commandExecution streaming
+        with b.LOCK:
+            cnew = b.submit(None, {'text': 'check gpu', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+        ctid = cnew['thread_id']
+        csub = b.subscribe_events(ctid)
+        class FakeCodexCmd:
+            def __init__(self):
+                self._out_q = __import__('queue').Queue()
+                self.stdin = self
+                self.stdout = self._iter_out()
+                self.closed = False
+            def write(self, data):
+                for raw in data.splitlines():
+                    if not raw.strip():
+                        continue
+                    method = json.loads(raw).get('method')
+                    if method == 'initialize':
+                        self._out_q.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method == 'thread/start':
+                        self._out_q.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-cmd-1'}}}))
+                    elif method == 'turn/start':
+                        self._out_q.put(json.dumps({'id': 3, 'result': {'turn': {'id': 't1'}}}))
+                        self._out_q.put(json.dumps({'method': 'item/started', 'params': {'item': {'id': 'cmd1', 'type': 'commandExecution', 'command': 'echo hi'}}}))
+                        self._out_q.put(json.dumps({'method': 'item/commandExecution/outputDelta', 'params': {'itemId': 'cmd1', 'delta': 'hi\n'}}))
+                        self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'cmd1', 'type': 'commandExecution', 'command': 'echo hi', 'aggregatedOutput': 'hi\n', 'exitCode': 0}}}))
+                        self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'm1', 'type': 'agentMessage', 'text': 'Done', 'phase': 'final_answer'}}}))
+                        self._out_q.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}))
+                        self._out_q.put(None)
+            def flush(self): pass
+            def close(self): self.closed = True
+            def _iter_out(self):
+                while True:
+                    item = self._out_q.get(timeout=5)
+                    if item is None:
+                        break
+                    yield item + '\n'
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.closed else None
+        try:
+            with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+                 patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: FakeCodexCmd()):
+                b.execute(b.STATE['jobs'][cnew['job_id']])
+            cevents = [p for k, p in csub.drain(0.1) if k == 'stream']
+            cmd_deltas = ''.join(p['delta'] for p in cevents if p.get('op') == 'delta' and p.get('role') == 'command')
+            self.assertIn('$ echo hi', cmd_deltas)
+            self.assertIn('hi\n', cmd_deltas)
+            self.assertTrue(any(p.get('op') == 'done' and p.get('role') == 'command' for p in cevents))
+        finally:
+            b.unsubscribe_events(csub)
+
+        # 2. Claude tool_use + tool_result streaming
+        clnew = self.submit()
+        cltid = clnew['thread_id']
+        clsub = b.subscribe_events(cltid)
+        def claude_proc(*args, **kwargs):
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
+                    {'type': 'system', 'subtype': 'init'},
+                    {'type': 'stream_event', 'event': {'type': 'message_start'}},
+                    {'type': 'stream_event', 'event': {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'tool_use', 'id': 'tu9', 'name': 'Bash'}}},
+                    {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'input_json_delta', 'partial_json': '{"command":"uname -a"}'}}},
+                    {'type': 'stream_event', 'event': {'type': 'content_block_stop', 'index': 0}},
+                    {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'tu9', 'content': 'Linux 217'}]}},
+                    {'type': 'assistant', 'uuid': 'u-final', 'message': {'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'All good'}]}},
+                    {'type': 'result', 'result': 'All good', 'is_error': False},
+                ]))
+                def wait(self, timeout=None): return 0
+            return Process()
+        try:
+            with patch.object(b.subprocess, 'Popen', side_effect=claude_proc):
+                b.execute(b.STATE['jobs'][clnew['job_id']])
+            clevents = [p for k, p in clsub.drain(0.1) if k == 'stream']
+            cmd_dones = [p for p in clevents if p.get('op') == 'done' and p.get('role') == 'command']
+            self.assertTrue(any('$ uname -a' in p.get('text', '') and 'Linux 217' in p.get('text', '') for p in cmd_dones))
+        finally:
+            b.unsubscribe_events(clsub)
+
 
 if __name__ == '__main__':
     unittest.main()

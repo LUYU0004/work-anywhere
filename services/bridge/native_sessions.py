@@ -3,6 +3,7 @@ import json
 from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import time
@@ -16,6 +17,101 @@ HISTORY_CACHE = OrderedDict()
 HISTORY_CACHE_LOCK = threading.Lock()
 HISTORY_CACHE_LIMIT = 8
 HISTORY_CACHE_BYTES = 8 * 1024 * 1024
+USER_REQUEST_RE = re.compile(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', re.DOTALL)
+
+
+def format_tool_summary(name, args=None):
+    tool = str(name or 'tool')
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = {'raw': args}
+    if not isinstance(args, dict):
+        return f'▶ {tool}'
+    cmd = args.get('command') or args.get('CommandLine') or args.get('cmd')
+    if isinstance(cmd, list):
+        cmd = ' '.join(str(x) for x in cmd)
+    if isinstance(cmd, str) and cmd.strip():
+        return '$ ' + cmd.strip()[:1200]
+    path = args.get('file_path') or args.get('path') or args.get('Path') or args.get('AbsolutePath') or args.get('TargetFile')
+    if isinstance(path, str) and path.strip():
+        return f'▶ {tool} · {Path(path.strip()).name}'
+    query = args.get('pattern') or args.get('query') or args.get('Query') or args.get('description') or args.get('toolSummary')
+    if isinstance(query, str) and query.strip():
+        return f'▶ {tool} · {query.strip()[:180]}'
+    return f'▶ {tool}'
+
+
+def extract_antigravity_user_text(content):
+    if not isinstance(content, str):
+        return ''
+    match = USER_REQUEST_RE.search(content)
+    return (match.group(1) if match else content).strip()
+
+
+def antigravity_transcript_path(item):
+    native_path = item.get('native_path')
+    native_id = item.get('native_id') or item.get('id')
+    if not native_path or not native_id:
+        return None
+    base = Path(native_path).parent.parent
+    return base / 'brain' / str(native_id) / '.system_generated' / 'logs' / 'transcript.jsonl'
+
+
+def _lookup_full_transcript_content(transcript_path, step_index):
+    full_path = transcript_path.with_name('transcript_full.jsonl')
+    if not full_path.is_file():
+        return None
+    try:
+        with full_path.open(encoding='utf-8', errors='replace') as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get('step_index') == step_index and row.get('content'):
+                    return str(row['content'])
+    except OSError:
+        pass
+    return None
+
+
+def _parse_antigravity_transcript_row(row, thread_id, transcript_path=None):
+    records = []
+    step = row.get('step_index')
+    if step is None:
+        return records
+    typ = row.get('type')
+    if typ == 'USER_INPUT':
+        text = extract_antigravity_user_text(row.get('content'))
+        if text:
+            records.append({'id': f'{thread_id}:step:{step}', 'role': 'user',
+                            'text': text[:30000], 'phase': None, '_step': step})
+    elif typ == 'PLANNER_RESPONSE':
+        content = row.get('content')
+        if content and 'content' in (row.get('truncated_fields') or []) and transcript_path is not None:
+            full = _lookup_full_transcript_content(transcript_path, step)
+            if full:
+                content = full
+        if isinstance(content, str) and content.strip():
+            has_tools = bool(row.get('tool_calls'))
+            records.append({'id': f'{thread_id}:step:{step}', 'role': 'assistant',
+                            'text': content.strip()[:30000],
+                            'phase': 'commentary' if has_tools else 'final_answer',
+                            '_step': step})
+        for idx, tc in enumerate(row.get('tool_calls') or []):
+            if not isinstance(tc, dict):
+                continue
+            summary = format_tool_summary(tc.get('name'), tc.get('args'))
+            records.append({'id': f'{thread_id}:step:{step}:tool:{idx}', 'role': 'command',
+                            'text': summary, 'phase': 'command', '_step': step + 0.001 * (idx + 1)})
+    elif typ == 'ERROR_MESSAGE':
+        err = row.get('content') or row.get('error') or ''
+        if isinstance(err, str) and err.strip():
+            records.append({'id': f'{thread_id}:step:{step}:err', 'role': 'system',
+                            'text': err.strip()[:1000], 'phase': 'turn_failed', '_step': step})
+    return records
 
 
 def timestamp(value):
@@ -101,10 +197,17 @@ def discover():
                     # Hide spawned helper threads; include all user conversations, including archived ones.
                     if not cwd or 'subagent' in (row['source'] or ''):
                         continue
+                    updated = timestamp(row['updated_at'])
+                    rollout_path = row['rollout_path']
+                    if rollout_path:
+                        try:
+                            updated = max(updated, Path(rollout_path).stat().st_mtime)
+                        except OSError:
+                            pass
                     found.append({'id': row['id'], 'native_id': row['id'], 'provider': 'codex', 'cwd': cwd,
-                                  'title': row['title'] or 'Codex 会话', 'updated_at': timestamp(row['updated_at']),
+                                  'title': row['title'] or 'Codex 会话', 'updated_at': updated,
                                   'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
-                                  'native_path': row['rollout_path'], 'external_active': False})
+                                  'native_path': rollout_path, 'external_active': False})
         except (OSError, sqlite3.Error):
             pass
         history_db = HOME / '.codex/thread_history_1.sqlite'
@@ -296,8 +399,15 @@ def gemini_discover():
                     cwd = next((root for root in roots if root), None)
                     if not cwd:
                         continue
+                    updated = timestamp(row['last_modified_time'])
+                    transcript = base / 'brain' / row['conversation_id'] / '.system_generated' / 'logs' / 'transcript.jsonl'
+                    try:
+                        if transcript.is_file():
+                            updated = max(updated, transcript.stat().st_mtime)
+                    except OSError:
+                        pass
                     value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
-                             'cwd': cwd, 'title': row['title'] or 'Gemini 会话', 'updated_at': timestamp(row['last_modified_time']),
+                             'cwd': cwd, 'title': row['title'] or 'Gemini 会话', 'updated_at': updated,
                              'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
                              'external_active': row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')}
                     previous = found.get(value['id'])
@@ -311,17 +421,41 @@ def gemini_discover():
 def gemini_history(item):
     path = Path(item['native_path']).parent.parent / 'conversation_summaries.db'
     records = []
-    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
-        rows = db.execute('SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)', (item['native_id'],))
-        for user, assistant, user_offsets, assistant_offsets in rows:
-            for role, body, offsets in [('user', user, user_offsets), ('assistant', assistant, assistant_offsets)]:
-                raw = (body or '').encode('utf-8')
-                positions = json.loads(offsets or '[]')
-                for index, (step, start) in enumerate(positions):
-                    end = positions[index + 1][1] if index + 1 < len(positions) else len(raw)
-                    text = raw[start:end].decode('utf-8').strip()
-                    if text:
-                        records.append({'id': item['id'] + ':step:' + str(step), 'role': role, 'text': text[:30000], 'phase': 'final_answer' if role == 'assistant' else None, '_step': step})
+    max_indexed_step = -1
+    if path.exists():
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+            rows = db.execute('SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)', (item['native_id'],))
+            for user, assistant, user_offsets, assistant_offsets in rows:
+                for role, body, offsets in [('user', user, user_offsets), ('assistant', assistant, assistant_offsets)]:
+                    raw = (body or '').encode('utf-8')
+                    positions = json.loads(offsets or '[]')
+                    for index, (step, start) in enumerate(positions):
+                        end = positions[index + 1][1] if index + 1 < len(positions) else len(raw)
+                        text = raw[start:end].decode('utf-8').strip()
+                        if text:
+                            if step > max_indexed_step:
+                                max_indexed_step = step
+                            records.append({'id': item['id'] + ':step:' + str(step), 'role': role, 'text': text[:30000], 'phase': 'final_answer' if role == 'assistant' else None, '_step': step})
+    # Supplement unindexed live turns from Antigravity's real-time transcript.jsonl.
+    transcript = antigravity_transcript_path(item)
+    if transcript is not None and transcript.is_file():
+        seen_ids = {r['id'] for r in records}
+        try:
+            with transcript.open(encoding='utf-8', errors='replace') as handle:
+                for line in handle:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    step = row.get('step_index')
+                    if step is None or step <= max_indexed_step:
+                        continue
+                    for rec in _parse_antigravity_transcript_row(row, item['id'], transcript):
+                        if rec['id'] not in seen_ids:
+                            seen_ids.add(rec['id'])
+                            records.append(rec)
+        except OSError:
+            pass
     records.sort(key=lambda r: r.pop('_step'))
     # CLI turns are kept by the bridge when its search index has not been populated yet.
     # Match bridge user prompts against the tail of indexed records so repeating a short
@@ -339,3 +473,233 @@ def gemini_history(item):
                 break
         records = records[:cut]
     return records + own
+
+
+def _sqlite_stamp(dbpath):
+    stamps = []
+    for candidate in (dbpath, Path(str(dbpath) + '-wal')):
+        try:
+            st = candidate.stat()
+            stamps.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            stamps.append(None)
+    return tuple(stamps)
+
+
+def _read_new_complete_lines(path, state):
+    """Tail complete newline-terminated lines from a growing JSONL file without re-parsing old bytes."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return [], False
+    sig = (stat.st_dev, stat.st_ino)
+    if not state.get('initialized'):
+        line_count = 0
+        try:
+            with path.open('rb') as handle:
+                while True:
+                    chunk = handle.read(65536)
+                    if not chunk:
+                        break
+                    line_count += chunk.count(b'\n')
+        except OSError:
+            pass
+        state.update(initialized=True, sig=sig, offset=stat.st_size, line_count=line_count)
+        return [], False
+    if state.get('sig') != sig or stat.st_size < state.get('offset', 0):
+        # File was replaced or truncated; reset baseline and let client refresh history.
+        state.clear()
+        _read_new_complete_lines(path, state)
+        return [], True
+    if stat.st_size == state.get('offset', 0):
+        return [], False
+    lines = []
+    start_line = state.get('line_count', 0)
+    try:
+        with path.open('rb') as handle:
+            handle.seek(state['offset'])
+            raw = handle.read(stat.st_size - state['offset'])
+    except OSError:
+        return [], False
+    last_nl = raw.rfind(b'\n')
+    if last_nl < 0:
+        return [], False
+    complete = raw[:last_nl + 1]
+    state['offset'] += len(complete)
+    for offset_idx, raw_line in enumerate(complete.splitlines()):
+        lines.append((start_line + offset_idx, raw_line.decode('utf-8', errors='replace')))
+    state['line_count'] = start_line + len(lines)
+    return lines, False
+
+
+def _parse_claude_tail_lines(lines):
+    messages = []
+    for _, line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get('isSidechain') or row.get('isMeta') or not row.get('uuid'):
+            continue
+        role = row.get('type')
+        if role not in ('user', 'assistant'):
+            continue
+        content = (row.get('message') or {}).get('content')
+        text = text_parts(content)
+        if text and not (role == 'user' and text.startswith(('<local-command', '<command-name', '<system-reminder'))):
+            phase = ('final_answer' if (row.get('message') or {}).get('stop_reason') == 'end_turn' else 'commentary') if role == 'assistant' else None
+            messages.append({'id': row['uuid'], 'role': role, 'text': text[:30000], 'phase': phase})
+        if role == 'assistant' and isinstance(content, list):
+            for idx, part in enumerate(content):
+                if isinstance(part, dict) and part.get('type') == 'tool_use':
+                    tid = part.get('id') or str(idx)
+                    messages.append({'id': f"{row['uuid']}:tool:{tid}", 'role': 'command',
+                                     'text': format_tool_summary(part.get('name'), part.get('input')), 'phase': 'command'})
+    return messages
+
+
+def _parse_codex_tail_lines(lines, session_id):
+    messages = []
+    seen_user_texts = set()
+    for line_idx, line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        payload = row.get('payload') or {}
+        typ = payload.get('type')
+        msg_id = f'{session_id}:line:{line_idx}'
+        rtype = row.get('type')
+        if rtype == 'event_msg' and typ == 'user_message':
+            text = (payload.get('message') or '')[:30000]
+            if text:
+                seen_user_texts.add(text)
+                messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
+        elif rtype == 'response_item' and typ in ('message', 'agent_message'):
+            role = payload.get('role', 'assistant' if typ == 'agent_message' else '')
+            text = text_parts(payload.get('content'))[:30000]
+            if role == 'user' and text and text not in seen_user_texts:
+                seen_user_texts.add(text)
+                messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
+            elif role == 'assistant' and text:
+                messages.append({'id': msg_id, 'role': 'assistant', 'text': text,
+                                 'phase': payload.get('phase') or 'final_answer'})
+        elif rtype == 'response_item' and typ in ('function_call', 'custom_tool_call', 'local_shell_call'):
+            name = payload.get('name') or ('shell' if typ == 'local_shell_call' else 'tool')
+            args = payload.get('arguments') or payload.get('action') or payload.get('input')
+            messages.append({'id': msg_id + ':cmd', 'role': 'command',
+                             'text': format_tool_summary(name, args), 'phase': 'command'})
+        elif rtype == 'event_msg' and typ == 'task_complete':
+            final = payload.get('last_agent_message')
+            if isinstance(final, str) and final:
+                last_asst = next((m for m in reversed(messages) if m['role'] == 'assistant'), None)
+                if last_asst and last_asst['text'] == final[:30000]:
+                    last_asst['phase'] = 'final_answer'
+                elif not last_asst:
+                    messages.append({'id': msg_id + ':final', 'role': 'assistant',
+                                     'text': final[:30000], 'phase': 'final_answer'})
+            messages.append({'id': msg_id + ':end', 'role': 'system', 'text': '本轮已完成',
+                             'phase': 'turn_completed', 'completed_at': payload.get('completed_at')})
+    return messages
+
+
+def tail_native(item, state):
+    """Incrementally poll a watched native session for newly appended output.
+
+    Returns (new_messages, needs_full_refresh). Runs without holding bridge LOCK.
+    """
+    provider = item.get('provider')
+    if provider == 'claude':
+        native_path = item.get('native_path')
+        if not native_path:
+            return [], False
+        path = Path(native_path)
+        if not path.is_file():
+            return [], False
+        lines, reset = _read_new_complete_lines(path, state)
+        if reset:
+            return [], True
+        return (_parse_claude_tail_lines(lines) if lines else []), False
+
+    if provider == 'codex':
+        native_path = item.get('native_path')
+        if native_path:
+            path = Path(native_path)
+            if path.is_file():
+                lines, reset = _read_new_complete_lines(path, state)
+                if reset:
+                    return [], True
+                return (_parse_codex_tail_lines(lines, item.get('native_id') or item['id']) if lines else []), False
+        dbpath = HOME / '.codex/thread_history_1.sqlite'
+        if not dbpath.is_file():
+            return [], False
+        stamp = _sqlite_stamp(dbpath)
+        if state.get('initialized') and state.get('stamp') == stamp:
+            return [], False
+        try:
+            with closing(sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+                if not state.get('initialized'):
+                    row = db.execute('SELECT COALESCE(MAX(rollout_ordinal), -1) FROM thread_items WHERE thread_id=?',
+                                     (item.get('native_id') or item['id'],)).fetchone()
+                    state.update(initialized=True, stamp=stamp, last_ordinal=row[0] if row else -1)
+                    return [], False
+                state['stamp'] = stamp
+                last_ord = state.get('last_ordinal', -1)
+                new_msgs = []
+                for turn, ordinal, raw in db.execute(
+                    'SELECT turn_id, rollout_ordinal, item_json FROM thread_items WHERE thread_id=? AND rollout_ordinal>? ORDER BY rollout_ordinal',
+                    (item.get('native_id') or item['id'], last_ord),
+                ):
+                    state['last_ordinal'] = max(state['last_ordinal'], ordinal)
+                    row = json.loads(raw)
+                    typ = row.get('type')
+                    if typ == 'userMessage':
+                        text = text_parts(row.get('content'))
+                        if text:
+                            new_msgs.append({'id': turn + ':' + row['id'], 'role': 'user', 'text': text[:30000], 'phase': None})
+                    elif typ == 'agentMessage':
+                        text = row.get('text') or ''
+                        if text:
+                            new_msgs.append({'id': turn + ':' + row['id'], 'role': 'assistant', 'text': text[:30000], 'phase': row.get('phase') or 'final_answer'})
+                    elif typ == 'commandExecution':
+                        cmd = row.get('command') or ''
+                        out = (row.get('aggregatedOutput') or '').strip()
+                        body = ('$ ' + str(cmd) + ('\n' + out[-2000:] if out else '')).strip()
+                        if body:
+                            new_msgs.append({'id': turn + ':' + row['id'], 'role': 'command', 'text': body[:4000], 'phase': 'command'})
+                return new_msgs, False
+        except (OSError, ValueError, sqlite3.Error):
+            return [], False
+
+    if provider == 'gemini':
+        transcript = antigravity_transcript_path(item)
+        if transcript is not None and transcript.is_file():
+            lines, reset = _read_new_complete_lines(transcript, state)
+            if reset:
+                return [], True
+            if not lines:
+                return [], False
+            records = []
+            for _, line in lines:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                for rec in _parse_antigravity_transcript_row(row, item['id'], transcript):
+                    rec.pop('_step', None)
+                    records.append(rec)
+            return records, False
+        native_path = item.get('native_path')
+        if not native_path:
+            return [], False
+        dbpath = Path(native_path).parent.parent / 'conversation_summaries.db'
+        if not dbpath.is_file():
+            return [], False
+        stamp = _sqlite_stamp(dbpath)
+        if not state.get('initialized'):
+            state.update(initialized=True, stamp=stamp)
+            return [], False
+        if state.get('stamp') != stamp:
+            state['stamp'] = stamp
+            return [], True
+    return [], False

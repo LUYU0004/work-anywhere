@@ -92,6 +92,90 @@ class NativeTests(unittest.TestCase):
             texts = [m['text'] for m in messages]
             self.assertEqual(texts, ['继续', '回复1', '分析一下', '回复2', '继续', '桥接最新回复'])
 
+    def test_gemini_history_supplements_live_transcript_when_fts_lags(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            conv_dir = base / 'conversations'
+            conv_dir.mkdir()
+            native_path = conv_dir / 'gem-live.db'
+            native_path.write_text('')
+            db_path = base / 'conversation_summaries.db'
+            with sqlite3.connect(db_path) as db:
+                db.execute('CREATE TABLE conversations_fts (conversation_id TEXT, chunk_index TEXT, user_body TEXT, agent_body TEXT, user_step_byte_offsets TEXT, agent_step_byte_offsets TEXT)')
+            log_dir = base / 'brain' / 'gem-live' / '.system_generated' / 'logs'
+            log_dir.mkdir(parents=True)
+            rows = [
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n检查输出\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': 'pytest -q'}}]},
+                {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '全部通过'},
+            ]
+            (log_dir / 'transcript.jsonl').write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\n', encoding='utf-8')
+            item = {'id': 'gem-live', 'native_id': 'gem-live', 'provider': 'gemini', 'native_path': str(native_path), 'messages': []}
+            messages = native.gemini_history(item)
+            self.assertEqual([(m['role'], m['text']) for m in messages], [
+                ('user', '检查输出'),
+                ('command', '$ pytest -q'),
+                ('assistant', '全部通过'),
+            ])
+
+    def test_tail_native_claude_codex_and_gemini_incrementally(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # 1. Claude JSONL incremental tail
+            cpath = root / 'claude.jsonl'
+            cpath.write_text(json.dumps({'uuid': 'u0', 'type': 'user', 'message': {'content': 'old'}}) + '\n', encoding='utf-8')
+            citem = {'id': 'c1', 'native_id': 'c1', 'provider': 'claude', 'native_path': str(cpath)}
+            cstate = {}
+            self.assertEqual(native.tail_native(citem, cstate), ([], False))
+            with cpath.open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps({'uuid': 'a1', 'type': 'assistant', 'message': {
+                    'stop_reason': 'tool_use',
+                    'content': [
+                        {'type': 'text', 'text': 'Running check'},
+                        {'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'ls -la'}},
+                    ],
+                }}) + '\n')
+            msgs, reset = native.tail_native(citem, cstate)
+            self.assertFalse(reset)
+            self.assertEqual([(m['role'], m['text']) for m in msgs], [('assistant', 'Running check'), ('command', '$ ls -la')])
+            # Second poll with no new bytes returns empty.
+            self.assertEqual(native.tail_native(citem, cstate), ([], False))
+
+            # 2. Codex rollout incremental tail keeps deterministic line IDs
+            xpath = root / 'rollout.jsonl'
+            xpath.write_text(json.dumps({'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'hi'}}) + '\n', encoding='utf-8')
+            xitem = {'id': 'x1', 'native_id': 'x1', 'provider': 'codex', 'native_path': str(xpath)}
+            xstate = {}
+            self.assertEqual(native.tail_native(xitem, xstate), ([], False))
+            with xpath.open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'live reply'}]}}) + '\n')
+            xmsgs, xreset = native.tail_native(xitem, xstate)
+            self.assertFalse(xreset)
+            self.assertEqual(xmsgs[0]['id'], 'x1:line:1')
+            self.assertEqual(xmsgs[0]['text'], 'live reply')
+            # Truncation triggers refresh signal
+            xpath.write_text('', encoding='utf-8')
+            self.assertEqual(native.tail_native(xitem, xstate), ([], True))
+
+            # 3. Gemini Antigravity transcript incremental tail
+            conv_dir = root / 'conversations'
+            conv_dir.mkdir()
+            gpath = conv_dir / 'g1.db'
+            gpath.write_text('')
+            glog = root / 'brain' / 'g1' / '.system_generated' / 'logs'
+            glog.mkdir(parents=True)
+            tpath = glog / 'transcript.jsonl'
+            tpath.write_text(json.dumps({'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\nhi\n</USER_REQUEST>'}) + '\n', encoding='utf-8')
+            gitem = {'id': 'g1', 'native_id': 'g1', 'provider': 'gemini', 'native_path': str(gpath)}
+            gstate = {}
+            self.assertEqual(native.tail_native(gitem, gstate), ([], False))
+            with tpath.open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps({'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '实时回复'}) + '\n')
+            gmsgs, greset = native.tail_native(gitem, gstate)
+            self.assertFalse(greset)
+            self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:step:1', 'assistant', '实时回复')])
+
 
 if __name__ == '__main__':
     unittest.main()

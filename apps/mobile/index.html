@@ -8,7 +8,7 @@
   <style>
     :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#242826;background:#fafbf9;color-scheme:light;--ink:#242826;--muted:#7b827e;--line:#e9ece7;--green:#258563;--soft:#f2f4f0}
     *{box-sizing:border-box}body{margin:0}button,select,textarea{font:inherit;touch-action:manipulation}summary{touch-action:manipulation}button{cursor:pointer;-webkit-tap-highlight-color:transparent}button:disabled{opacity:.4;cursor:default}button:focus-visible,summary:focus-visible{outline:2px solid #579a81;outline-offset:3px}button{transition:background .15s,border-color .15s,transform .08s}button:active:not(:disabled){opacity:.8;transform:scale(.985)}
-    .shell{display:grid;grid-template-columns:320px minmax(0,1fr);height:100dvh;min-height:0}
+    .shell{display:grid;grid-template-columns:320px minmax(0,1fr);height:100dvh;min-height:0;overflow-x:hidden}
     .sidebar{display:flex;flex-direction:column;min-height:0;background:#f7f8f5;border-right:1px solid var(--line)}
     .side-top{padding:28px 22px 18px}.brand{font-size:26px;font-weight:700;letter-spacing:-1px;line-height:1.3}.brand span{font-weight:500;color:#737e76}
     .status{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:7px}.status:before{content:"";height:5px;width:5px;border-radius:50%;background:#a5aca7}.status.online:before{background:var(--green)}.status.offline{color:#a06047}.status.offline:before{background:#b77d50}
@@ -22,7 +22,7 @@
     .side-foot{padding:15px 24px 20px;color:#969d94;font-size:10px;line-height:1.6}
     .chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:#fff;position:relative}.chat-head{height:76px;flex:none;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:0 28px;background:#ffffffed}.back{display:none}.chat-heading{min-width:0;width:100%}.chat-title{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-subtitle{font-size:10px;color:#939a92;margin-top:5px;letter-spacing:.02em}.notifications{display:flex;align-items:center;justify-content:center;gap:5px;flex:none;position:relative;min-width:42px}.notifications svg{width:20px;height:20px}.notification-count{position:absolute;top:-6px;right:-6px;display:grid;place-items:center;background:var(--green);color:#fff;border:2px solid #fff;border-radius:999px;min-width:20px;height:20px;padding:0 4px;font-size:10px;line-height:16px;font-weight:600}.notifications.has-unread{color:var(--green);background:#f1f6ef}
     .history{overflow:auto;overscroll-behavior:contain;overflow-anchor:auto;-webkit-overflow-scrolling:touch;flex:1;min-height:0;padding:30px max(28px,calc((100% - 760px)/2));display:flex;flex-direction:column;gap:18px;scrollbar-width:thin}#messages,#live{display:flex;flex-direction:column;gap:18px}.empty{margin:auto;text-align:center;color:#939b91;line-height:1.65;font-size:13px}.empty strong{display:block;font-size:25px;font-weight:500;color:#3a493d;letter-spacing:-.5px;margin-bottom:10px}.older{align-self:center;font-size:11px;min-height:32px;color:#91998e}
-    .bubble{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:15px}.bubble:not(.streaming){content-visibility:auto;contain-intrinsic-size:auto 84px}.bubble.bubble-enter{animation:msg-in .14s ease-out both}.bubble .role{font-size:10px;font-weight:600;color:#929b8f;margin-bottom:7px;letter-spacing:.03em}.bubble.user{align-self:flex-end;max-width:92%;background:#f1f3ee;padding:12px 16px;border-radius:17px 17px 5px 17px;color:#354232}.bubble.user .role{display:none}.bubble.assistant{align-self:flex-start}.bubble.system{align-self:flex-start;color:#91998c;padding:3px 0;font-size:11px}.bubble.command{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:#697362;background:#f7f8f4;border:1px solid #ebeee6;border-radius:12px;padding:12px 14px}.bubble.turn-end{align-self:stretch;max-width:none;border:0;border-top:1px solid #e6ebe2;border-radius:0;background:transparent;padding:10px 0 0;margin-top:8px;text-align:center;color:#74846c;font-size:11px}.bubble.turn-end .role{display:none}.bubble.turn_completed{padding:0;min-height:1px}.bubble.turn_completed>div{display:none}.bubble.turn_failed,.bubble.turn_interrupted{color:#a57550;border-top-color:#e9ddce}
+    .bubble{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:15px}.bubble:not(.streaming){content-visibility:auto;contain-intrinsic-size:auto 84px}.bubble.bubble-enter{animation:msg-in .14s ease-out both}.bubble .role{font-size:10px;font-weight:600;color:#929b8f;margin-bottom:7px;letter-spacing:.03em}.bubble.user{align-self:flex-end;max-width:92%;background:#f1f3ee;padding:12px 16px;border-radius:17px 17px 5px 17px;color:#354232}.bubble.user .role{display:none}.bubble.assistant{align-self:flex-start}.bubble.system{align-self:flex-start;color:#91998c;padding:3px 0;font-size:11px}.bubble.command{align-self:flex-start;width:100%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.5;color:#525d4c;background:#f7f8f4;border:1px solid #e5eade;border-radius:12px;padding:10px 13px;max-height:240px;overflow:auto}.bubble.command .role{margin-bottom:4px}.bubble.command.streaming .role{display:flex;align-items:center;gap:6px}.bubble.command.streaming .role::before{content:"";width:6px;height:6px;border-radius:50%;background:#41865f;flex:none;animation:stream-pulse 1.2s ease-in-out infinite}.bubble.command.streaming .role::after{content:"· 执行中";color:#41865f;font-weight:500}.bubble.turn-end{align-self:stretch;max-width:none;border:0;border-top:1px solid #e6ebe2;border-radius:0;background:transparent;padding:10px 0 0;margin-top:8px;text-align:center;color:#74846c;font-size:11px}.bubble.turn-end .role{display:none}.bubble.turn_completed{padding:0;min-height:1px}.bubble.turn_completed>div{display:none}.bubble.turn_failed,.bubble.turn_interrupted{color:#a57550;border-top-color:#e9ddce}
     .composer-wrap{flex:none;padding:12px max(28px,calc((100% - 760px)/2)) max(20px,env(safe-area-inset-bottom));background:#fff}.composer{display:flex;align-items:flex-end;border:1px solid #e0e6db;border-radius:16px;background:#fafbf8;box-shadow:0 3px 14px #364a2910}.composer:focus-within{border-color:#9dac92;box-shadow:0 0 0 3px #7e9a6110}textarea{display:block;width:100%;resize:vertical;min-height:90px;max-height:240px;border:1px solid #e1e7dc;border-radius:12px;outline:0;background:#fafbf8;color:#2d3829;padding:14px 15px;line-height:1.6;font-size:16px}textarea::placeholder{color:#a0a89a}#reply{flex:1;min-width:0;width:0;height:44px;min-height:44px;max-height:132px;resize:none;border:0;background:transparent;padding:10px 13px;line-height:24px;overflow-y:auto}.compose-actions{display:flex;align-items:center;flex:none;gap:2px;padding:4px 5px 4px 0}.compose-actions .primary{min-height:36px;padding:8px 13px;border-radius:11px;font-size:12px}.compose-actions .secondary{min-height:36px;padding:8px 10px;font-size:12px;color:#87907d}.hint{font-size:10px;color:#9ca493;line-height:1.5;margin-top:9px;text-align:center}.hidden{display:none!important}
     dialog{width:min(92vw,480px);border:1px solid #e7ebe1;background:#fff;color:#303b2c;border-radius:22px;padding:26px;box-shadow:0 20px 64px #1d281a24}dialog[open]{animation:dialog-in .14s cubic-bezier(.2,.8,.2,1) both}dialog::backdrop{background:#1c261e52}dialog h2{margin:0 0 18px;font-size:20px;font-weight:600;letter-spacing:-.4px}dialog p{color:#8a9382;font-size:12px;line-height:1.7}.dialog-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:24px}.preview{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f1;padding:16px;border-radius:12px;font-size:14px;line-height:1.7;max-height:35dvh;overflow:auto}.field{font-size:12px;font-weight:500;color:#7b8771;margin:18px 0 8px;display:block}select{width:100%;padding:12px;border:1px solid #e1e7da;border-radius:12px;background:#fafbf7;color:#35432d;font-size:16px}
     @media(max-width:700px){.shell{display:block;height:100dvh}.sidebar{height:100dvh;border:0}.chat{display:none;height:100dvh}.shell.chat-open .sidebar{display:none}.shell.chat-open .chat{display:flex;animation:view-in .16s cubic-bezier(.2,.8,.2,1) both}.back{display:inline-block;padding:6px 8px 6px 0;min-width:45px;font-size:12px;color:#8c9683}.chat-head{grid-template-columns:auto minmax(0,1fr) auto;padding:0 14px;height:68px;gap:8px}.chat-title{font-size:14px}.history{padding:24px 20px}.composer-wrap{padding:10px 12px max(12px,env(safe-area-inset-bottom))}.hint{display:none}.side-top{padding:calc(25px + env(safe-area-inset-top)) 25px 16px}.projects{padding:0 16px 22px}.side-foot{padding-bottom:max(16px,env(safe-area-inset-bottom))}.thread{padding:13px 12px}.bubble{font-size:15px;line-height:1.65}.notifications{padding:8px}}
@@ -169,7 +169,7 @@
     const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready])]);
     if(nextFingerprint!==workspaceFingerprint){
       workspaceFingerprint=nextFingerprint;
-      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.title=provider.ready?providerNames[provider.id]:providerNames[provider.id]+' · 未接入';button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id)return;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;sessionStorage.removeItem('working996-thread');try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
+      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.title=provider.ready?providerNames[provider.id]:providerNames[provider.id]+' · 未接入';button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id)return;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem('working996-thread');try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
     }
     configureProvider({provider:selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)});
   }
@@ -286,14 +286,17 @@
     copy.onclick=async()=>{try{await copyReply(item._rawText);copy.innerHTML=copySuccessIcon;copy.title='已复制';copy.setAttribute('aria-label','已复制')}catch{copy.title='复制失败，请重试';copy.setAttribute('aria-label','复制失败，请重试');copy.innerHTML=copyErrorIcon}setTimeout(()=>{copy.innerHTML=copyIcon;copy.title='复制回复';copy.setAttribute('aria-label','复制这条回复')},1800)};
     item.append(copy);
   }
+  function bubbleRole(role){return role==='user'?'user':role==='system'?'system':role==='command'?'command':'assistant'}
   function updateBubble(item,role,text,phase,streaming=false,displayText=null){
     item.className='bubble '+role+(phase?.startsWith('turn_')?' turn-end '+phase:'')+(streaming?' streaming':'');
+    item.dataset.role=role;
     item.dataset.phase=phase||'';
     const label=item.querySelector('.role'),body=item.querySelector('.message-body');
-    if(label){label.hidden=!streaming&&phase==='commentary';label.textContent=(!streaming&&phase==='commentary')?'':({user:'你',assistant:agentName,command:'命令',system:'状态'})[role]||role}
+    if(label){label.hidden=!streaming&&phase==='commentary';label.textContent=(!streaming&&phase==='commentary')?'':({user:'你',assistant:agentName,command:'命令输出',system:'状态'})[role]||role}
     item._rawText=text;
     const shown=displayText===null?text:displayText;
     if(body){if(role==='assistant'&&markdown)renderMarkdownBody(body,shown,streaming);else body.textContent=shown}
+    if(role==='command'&&streaming)item.scrollTop=item.scrollHeight;
     if(role==='assistant'&&text&&!phase?.startsWith('turn_')&&!streaming)attachCopyButton(item);
     else if(streaming)item.querySelector('.copy-message')?.remove();
     return item;
@@ -311,14 +314,14 @@
   }
   function clearLiveStatus(){for(const node of [...$('live').children])if(node.dataset.liveStatus==='1')node.remove()}
   const dirtyStreamNodes=new Set();let streamRafId=null;
-  function advanceStreamLength(current,target,text){
+  function advanceStreamLength(current,target,text,role='assistant'){
     const backlog=target-current;
     if(backlog<=0)return target;
-    if(document.hidden||prefersReducedMotion())return target;
+    if(role==='command'||document.hidden||prefersReducedMotion())return target;
     let step;
-    if(backlog<=24)step=Math.min(backlog,3);
-    else if(backlog<=120)step=Math.ceil(backlog/6);
-    else step=Math.ceil(backlog/3);
+    if(backlog<=24)step=Math.min(backlog,6);
+    else if(backlog<=120)step=Math.ceil(backlog/5);
+    else step=Math.ceil(backlog/2);
     let next=Math.min(target,current+step);
     if(next<target){const code=text.charCodeAt(next-1);if(code>=0xD800&&code<=0xDBFF)next++}
     return next;
@@ -329,12 +332,13 @@
     let anyPending=false,updated=false;
     for(const node of [...dirtyStreamNodes]){
       if(!node.isConnected){dirtyStreamNodes.delete(node);continue}
+      const role=bubbleRole(node.dataset.role||'assistant');
       const full=node._rawText||'';
       const cur=typeof node._shownLen==='number'?node._shownLen:0;
-      const next=advanceStreamLength(cur,full.length,full);
+      const next=advanceStreamLength(cur,full.length,full,role);
       if(next!==cur||node._shownLen===0){
         node._shownLen=next;
-        updateBubble(node,'assistant',full,node.dataset.phase||'',node.dataset.streaming==='1',full.slice(0,next));
+        updateBubble(node,role,full,node.dataset.phase||'',node.dataset.streaming==='1',full.slice(0,next));
         updated=true;
       }
       if(next<full.length)anyPending=true;
@@ -355,16 +359,19 @@
     cacheThread(threadId,cached);
   }
   function handleStreamEvent(data){
-    if(!data||!selectedThread||data.thread_id!==selectedThread.id||!$('shell').classList.contains('chat-open'))return;
+    const activeThreadId=selectedThread?.id||pendingNewThreadId;
+    if(!data||!activeThreadId||data.thread_id!==activeThreadId||!$('shell').classList.contains('chat-open'))return;
     const box=$('messages');
     if(data.op==='delta'){
       if(!data.delta)return;
       clearLiveStatus();
+      const role=bubbleRole(data.role||'assistant');
       let node=[...box.children].find(child=>child.dataset.messageId===data.id);
-      if(!node){node=bubble('assistant','',box,data.id,data.phase||'',true,true);node._shownLen=0}
+      if(!node){node=bubble(role,'',box,data.id,data.phase||'',true,true);node._shownLen=0}
       node.dataset.streaming='1';
+      node.dataset.role=role;
       node._rawText=(node._rawText||'')+data.delta;
-      upsertStreamCache(selectedThread.id,{id:data.id,role:'assistant',phase:data.phase||'',text:node._rawText,streaming:true});
+      upsertStreamCache(activeThreadId,{id:data.id,role,phase:data.phase||'',text:node._rawText,streaming:true});
       dirtyStreamNodes.add(node);scheduleStreamFlush();
       return;
     }
@@ -374,39 +381,42 @@
       clearLiveStatus();
       for(const msg of incoming){
         if(!msg.text)continue;
+        const role=bubbleRole(msg.role||'assistant');
         let node=[...box.children].find(child=>child.dataset.messageId===msg.id);
-        if(!node)node=bubble('assistant','',box,msg.id,msg.phase||'',true);
+        if(!node)node=bubble(role,'',box,msg.id,msg.phase||'',true);
         node.dataset.streaming='1';
+        node.dataset.role=role;
         if((msg.text||'').length>=(node._rawText||'').length){
           node._rawText=msg.text;
           node._shownLen=msg.text.length;
-          updateBubble(node,'assistant',msg.text,msg.phase||'',true,msg.text);
+          updateBubble(node,role,msg.text,msg.phase||'',true,msg.text);
         }
-        upsertStreamCache(selectedThread.id,{id:msg.id,role:'assistant',phase:msg.phase||'',text:node._rawText,streaming:true});
+        upsertStreamCache(activeThreadId,{id:msg.id,role,phase:msg.phase||'',text:node._rawText,streaming:true});
       }
       if(stickToBottom)scrollToBottom(false);else updateJumpButton();
       return;
     }
-    if(data.op==='done'){
+    if(data.op==='done'||data.op==='message'){
       const targetId=data.final_id||data.id;
       let node=[...box.children].find(child=>child.dataset.messageId===data.id||child.dataset.messageId===targetId);
+      const role=bubbleRole(data.role||node?.dataset.role||'assistant');
       const finalText=(typeof data.text==='string'&&data.text)?data.text:(node?._rawText||'');
-      if(!node&&finalText)node=bubble('assistant',finalText,box,targetId,data.phase||'',false,true);
+      if(role==='assistant'||role==='command'||data.phase?.startsWith('turn_'))clearLiveStatus();
+      if(!node&&finalText)node=bubble(role,finalText,box,targetId,data.phase||'',false,true);
       if(node){
         dirtyStreamNodes.delete(node);
         if(!finalText){node.remove();return}
         const oldId=node.dataset.messageId;
         node.dataset.messageId=targetId;
-        node.dataset.streaming='done';
+        if(data.op==='done')node.dataset.streaming='done';
+        else delete node.dataset.streaming;
         node._shownLen=finalText.length;
-        updateBubble(node,'assistant',finalText,data.phase||'',false);
-        const cached=threadCache.get(selectedThread.id);
-        if(cached){
-          const index=cached.messages.findIndex(item=>item.id===oldId||item.id===targetId);
-          const next={id:targetId,role:'assistant',phase:data.phase||'',text:finalText};
-          if(index>=0)cached.messages[index]=next;else cached.messages.push(next);
-          cacheThread(selectedThread.id,cached);
-        }
+        updateBubble(node,role,finalText,data.phase||'',false);
+        const cached=threadCache.get(activeThreadId)||{messages:[],nextCursor:historyCursor};
+        const index=cached.messages.findIndex(item=>item.id===oldId||item.id===targetId);
+        const next={id:targetId,role,phase:data.phase||'',text:finalText};
+        if(index>=0)cached.messages[index]=next;else cached.messages.push(next);
+        cacheThread(activeThreadId,cached);
         if(stickToBottom)scrollToBottom(false);else updateJumpButton();
       }
       return;
@@ -415,8 +425,9 @@
       for(const node of [...box.children]){
         if(node.dataset.streaming!=='1')continue;
         dirtyStreamNodes.delete(node);
+        const role=bubbleRole(node.dataset.role||'assistant');
         if(!(node._rawText||'').trim())node.remove();
-        else{node.dataset.streaming='done';node._shownLen=node._rawText.length;updateBubble(node,'assistant',node._rawText,node.dataset.phase||'',false)}
+        else{node.dataset.streaming='done';node._shownLen=node._rawText.length;updateBubble(node,role,node._rawText,node.dataset.phase||'',false)}
       }
     }
   }
@@ -575,7 +586,7 @@
         if(cached){
           historyCursor=cached.nextCursor||null;$('older').classList.toggle('hidden',!historyCursor);
           const frag=document.createDocumentFragment();
-          for(const item of cached.messages)bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,frag,item.id,item.phase,false);
+          for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,frag,item.id,item.phase,false);
           $('messages').replaceChildren(frag);scrollToBottom(false);
         }
       }
@@ -600,7 +611,7 @@
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
-    pendingNewJobId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem('working996-thread',thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);await showThread()}
+    pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem('working996-thread',thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);await showThread()}
   async function showThread(clearDraft=true){
     if(!selectedThread)return;
     configureProvider({provider:selectedThread.provider||selectedProject?.provider||workspaceProvider});
@@ -617,7 +628,7 @@
     $('older').classList.toggle('hidden',!historyCursor);
     if(cached){
       const fragment=document.createDocumentFragment();
-      for(const item of cached.messages)bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,fragment,item.id,item.phase,!!item.streaming);
+      for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming);
       $('messages').append(fragment);renderQuestions();scrollToBottom(false);
       queueSync({history:true});
     }else{$('messages').replaceChildren(renderHistorySkeleton());await loadHistory(false)}
@@ -645,7 +656,7 @@
         const cached=threadCache.get(id)||{messages:[],nextCursor:historyCursor};
         const cachedById=new Map(cached.messages.map((item,index)=>[item.id,index]));
         for(const item of data.messages){
-          const role=item.role==='user'?'user':item.role==='system'?'system':'assistant';
+          const role=bubbleRole(item.role);
           let node=existing.get(item.id);
           if(!node&&role==='assistant'&&streamingNodes.length){
             const textTrim=(item.text||'').trim();
@@ -689,10 +700,10 @@
       for(const item of immediateItems){
         const prev=liveBefore.find(node=>node.dataset.messageId===item.id);
         const text=(prev&&item.streaming&&(prev._rawText||'').length>(item.text||'').length)?prev._rawText:item.text;
-        bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',text,fragment,item.id,item.phase,!!item.streaming);
+        bubble(bubbleRole(item.role),text,fragment,item.id,item.phase,!!item.streaming);
       }
       for(const prev of liveBefore){
-        if(!incomingIds.has(prev.dataset.messageId)&&prev._rawText)bubble('assistant',prev._rawText,fragment,prev.dataset.messageId,prev.dataset.phase||'',true);
+        if(!incomingIds.has(prev.dataset.messageId)&&prev._rawText)bubble(bubbleRole(prev.dataset.role||'assistant'),prev._rawText,fragment,prev.dataset.messageId,prev.dataset.phase||'',true);
       }
       if(older){box.prepend(fragment);viewport.scrollTop=oldTop+viewport.scrollHeight-oldHeight;lastScrollTop=viewport.scrollTop;updateJumpButton()}
       else{
@@ -701,7 +712,7 @@
           requestAnimationFrame(()=>{
             if(version!==historyVersion||selectedThread?.id!==id)return;
             const beforeH=viewport.scrollHeight,beforeTop=viewport.scrollTop,headFrag=document.createDocumentFragment();
-            for(const item of deferredItems)bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,headFrag,item.id,item.phase,!!item.streaming);
+            for(const item of deferredItems)bubble(bubbleRole(item.role),item.text,headFrag,item.id,item.phase,!!item.streaming);
             box.prepend(headFrag);
             if(stickToBottom)scrollToBottom(false);
             else{viewport.scrollTop=beforeTop+viewport.scrollHeight-beforeH;lastScrollTop=viewport.scrollTop}
@@ -728,7 +739,7 @@
   $('runningSummary').onclick=()=>showActivityPopup();
   $('activityClose').onclick=()=>$('activityDialog').close();
   $('activityDialog').addEventListener('click',event=>{if(event.target!==$('activityDialog'))return;const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()});
-  $('older').onclick=()=>loadHistory(true);$('refresh').onclick=()=>loadProjects(false);$('back').onclick=()=>{pendingNewJobId=null;$('shell').classList.remove('chat-open');updateJumpButton()};
+  $('older').onclick=()=>loadHistory(true);$('refresh').onclick=()=>loadProjects(false);$('back').onclick=()=>{pendingNewJobId=null;pendingNewThreadId=null;$('shell').classList.remove('chat-open');updateJumpButton()};
   $('newButton').onclick=()=>{if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
   $('newCancel').onclick=()=>$('newDialog').close();
   $('newReview').onclick=()=>{const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
@@ -747,12 +758,12 @@
   $('confirmBack').onclick=()=>$('confirmDialog').close();
   $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;try{const path=pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns';const data=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),mode:pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value})});$('confirmDialog').close();$('newDialog').close();jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=data.thread_id||pending.threadId||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';resizeReply();$('send').disabled=true}const live=$('live');live.replaceChildren();stickToBottom=true;if(jobIsNew)bubble('user',pending.text,live,null,null,false,true);else rememberSent(jobThreadId,pending.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);statusNode.dataset.liveStatus='1';scrollToBottom(false);$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false}}
   // Submission tracking must never lock navigation for the duration of a Codex turn.
-  let pendingNewJobId=null;
+  let pendingNewJobId=null,pendingNewThreadId=null;
   async function pollJob(){
     if(!jobId)return;
     const id=jobId;
     trackedJobs[id]={threadId:jobThreadId,isNew:jobIsNew,projectId:jobProjectId};
-    if(jobIsNew)pendingNewJobId=id;
+    if(jobIsNew){pendingNewJobId=id;pendingNewThreadId=jobThreadId||null}
     saveTrackedJobs();jobId=null;setBusy(false);
     for(const key of ['working996-job','working996-job-new','working996-job-thread','working996-job-project'])sessionStorage.removeItem(key);
     startEvents();queueSync({jobs:true,projects:true});
@@ -768,7 +779,7 @@
         if(error.status!==404){retrySync({jobs:true});continue;}
         data={status:'failed',error:'任务跟踪记录已失效，请查看会话确认执行结果后再决定是否重发'};
       }
-      if(data.thread_id&&info.threadId!==data.thread_id){info.threadId=data.thread_id;saveTrackedJobs()}
+      if(data.thread_id&&info.threadId!==data.thread_id){info.threadId=data.thread_id;saveTrackedJobs();if(info.isNew&&pendingNewJobId===id&&!selectedThread){pendingNewThreadId=data.thread_id;startEvents()}}
       // Follow a newly created thread only while its creation screen is still open.
       if(info.isNew&&info.threadId&&pendingNewJobId===id&&!selectedThread){
         await loadProjects(true);const found=findThread(info.threadId);
@@ -785,7 +796,7 @@
         $('jobStatus').textContent='发送失败，请查看提示';
         if(info.isNew&&!selectedThread){$('threadTitle').textContent='新任务未能确认';$('threadProject').textContent='可以返回会话列表查看或重新新建任务'}
       }else if(visible)$('jobStatus').textContent=data.status==='completed'?'已完成，可以继续发送':'已送达电脑，回复自动同步';
-      if(pendingNewJobId===id)pendingNewJobId=null;
+      if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
       if(selectedThread?.id===info.threadId)renderQuestions();queueSync({projects:true,history:true});
     }
   }
@@ -849,7 +860,7 @@
   }
   function startEvents(){
     if(document.hidden)return;
-    const id=selectedThread?.id||'';
+    const id=selectedThread?.id||pendingNewThreadId||'';
     if(eventStream&&eventThread===id)return;
     eventStream?.close();eventThread=id;
     let openedOnce=false;

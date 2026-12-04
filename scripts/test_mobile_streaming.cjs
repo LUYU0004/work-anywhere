@@ -4,6 +4,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 (async () => {
   const threadId = '11111111-1111-1111-1111-111111111111';
   const snapThreadId = '22222222-2222-2222-2222-222222222222';
+  const createdThreadId = '33333333-3333-3333-3333-333333333333';
   const html = fs.readFileSync('apps/mobile/index.html', 'utf8');
   const md = fs.readFileSync('apps/mobile/vendor/markdown-it.min.js', 'utf8');
   const sseClients = new Map();
@@ -54,6 +55,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     if (url.pathname === '/api/codex/threads/' + snapThreadId) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ messages: [{ id: 'u2', role: 'user', text: 'in progress' }], next_cursor: null }));
+    }
+    if (url.pathname === '/api/codex/projects/p1/threads' && req.method === 'POST') {
+      res.writeHead(202, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ job_id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', thread_id: createdThreadId, status: 'waiting' }));
+    }
+    if (url.pathname === '/api/codex/jobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', thread_id: createdThreadId, status: 'running', events: [], next: 0 }));
     }
     if (url.pathname === '/api/codex/events') {
       const tid = url.searchParams.get('thread') || '';
@@ -137,6 +146,22 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     });
     assert.equal(await page.evaluate(() => document.querySelector('[data-message-id="job1:step:2"] .md-stable p')._stableParaMarker), 'untouched', 'completed paragraph must not be destroyed during tail streaming');
 
+    // Stream live command output and direct local-tailer messages over SSE.
+    pushSSE(threadId, 'stream', { op: 'delta', thread_id: threadId, id: 'job1:cmd:1', role: 'command', phase: 'command', delta: '$ pytest -q\n' });
+    await page.waitForFunction(() => {
+      const n = document.querySelector('[data-message-id="job1:cmd:1"]');
+      return n && n.classList.contains('command') && n.classList.contains('streaming') && n.textContent.includes('$ pytest -q');
+    });
+    pushSSE(threadId, 'stream', { op: 'delta', thread_id: threadId, id: 'job1:cmd:1', role: 'command', phase: 'command', delta: '12 passed' });
+    await page.waitForFunction(() => document.querySelector('[data-message-id="job1:cmd:1"]')?.textContent.includes('12 passed'));
+    pushSSE(threadId, 'stream', { op: 'done', thread_id: threadId, id: 'job1:cmd:1', final_id: 'job1:cmd:1', role: 'command', phase: 'command', text: '$ pytest -q\n12 passed' });
+    await page.waitForFunction(() => {
+      const n = document.querySelector('[data-message-id="job1:cmd:1"]');
+      return n && n.classList.contains('command') && !n.classList.contains('streaming');
+    });
+    pushSSE(threadId, 'stream', { op: 'message', thread_id: threadId, id: 'local-tail-u', role: 'user', phase: '', text: '从本地终端继续提问' });
+    await page.waitForFunction(() => document.querySelector('[data-message-id="local-tail-u"]')?.classList.contains('user'));
+
     // Finish stream: removes .streaming, attaches copy button.
     const finalText = '第一段，继续**流式输出**\n\n第二段增量更新中';
     pushSSE(threadId, 'stream', { op: 'done', thread_id: threadId, id: 'job1:step:2', final_id: 'job1:step:2', phase: 'final_answer', text: finalText });
@@ -201,6 +226,18 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.waitForFunction(() => document.querySelector('#confirmDialog').open);
     assert.equal(await page.locator('#confirmText').inputValue(), 'Shortcut submit test');
     await page.click('#confirmBack');
+
+    // Verify newly created thread immediately subscribes SSE to returned thread_id and displays live deltas.
+    await page.locator('#back').click();
+    await page.locator('#newButton').click();
+    await page.fill('#newTask', '新建实时流测试');
+    await page.click('#newReview');
+    await page.click('#confirmSend');
+    const newStart = Date.now();
+    while (!sseClients.has(createdThreadId) && Date.now() - newStart < 3000) await new Promise(r => setTimeout(r, 20));
+    assert(sseClients.has(createdThreadId), 'new thread must immediately subscribe SSE to returned thread_id');
+    pushSSE(createdThreadId, 'stream', { op: 'delta', thread_id: createdThreadId, id: 'new-msg-1', role: 'assistant', phase: '', delta: '首屏即时流式输出' });
+    await page.waitForFunction(() => document.querySelector('[data-message-id="new-msg-1"]')?.textContent.includes('首屏即时流式输出'));
 
     // Verify switching provider on desktop clears the previous provider's open chat pane.
     await page.setViewportSize({ width: 1100, height: 800 });

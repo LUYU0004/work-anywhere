@@ -39,8 +39,10 @@ MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
 MAX_FINISHED_JOBS = 200
 ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 STREAM_LOCK = threading.Lock()
+STREAM_WAKE = threading.Event()
 LIVE_STREAMS = {}
 EVENT_SUBSCRIBERS = set()
+ACTIVE_POLL_INTERVAL = 0.2
 
 
 class _Subscriber:
@@ -77,6 +79,8 @@ def subscribe_events(thread_id):
     subscriber = _Subscriber(thread_id)
     with STREAM_LOCK:
         EVENT_SUBSCRIBERS.add(subscriber)
+    if thread_id:
+        STREAM_WAKE.set()
     return subscriber
 
 
@@ -100,37 +104,64 @@ def publish_changes(changes=None, thread_ids=None):
             subscriber.push('changes', base)
 
 
-def emit_stream_delta(thread_id, message_id, delta, phase=''):
+def emit_stream_delta(thread_id, message_id, delta, phase='', role='assistant'):
     if not delta:
         return
     with STREAM_LOCK:
         bucket = LIVE_STREAMS.setdefault(thread_id, {})
         entry = bucket.get(message_id)
         if entry is None:
-            entry = {'id': message_id, 'role': 'assistant', 'phase': phase, 'text': '', 'streaming': True}
+            entry = {'id': message_id, 'role': role, 'phase': phase, 'text': '', 'streaming': True}
             bucket[message_id] = entry
-        remaining = 30000 - len(entry['text'])
+        cap = 8000 if role == 'command' else 30000
+        remaining = cap - len(entry['text'])
         if remaining <= 0:
             return
         allowed = delta[:remaining]
         entry['text'] += allowed
         subscribers = [s for s in EVENT_SUBSCRIBERS if s.thread_id == thread_id]
-    payload = {'op': 'delta', 'thread_id': thread_id, 'id': message_id, 'role': 'assistant', 'phase': entry['phase'], 'delta': allowed}
+    payload = {'op': 'delta', 'thread_id': thread_id, 'id': message_id, 'role': entry['role'], 'phase': entry['phase'], 'delta': allowed}
     for subscriber in subscribers:
         subscriber.push('stream', payload)
 
 
-def emit_stream_done(thread_id, message_id, final_text=None, phase='final_answer', final_id=None):
+def emit_stream_done(thread_id, message_id, final_text=None, phase='final_answer', final_id=None, role='assistant'):
     with STREAM_LOCK:
         bucket = LIVE_STREAMS.get(thread_id)
         if bucket:
-            bucket.pop(message_id, None)
+            existing = bucket.pop(message_id, None)
+            if existing and role == 'assistant' and existing.get('role'):
+                role = existing['role']
             if not bucket:
                 LIVE_STREAMS.pop(thread_id, None)
         subscribers = [s for s in EVENT_SUBSCRIBERS if s.thread_id == thread_id]
-    payload = {'op': 'done', 'thread_id': thread_id, 'id': message_id, 'final_id': final_id or message_id, 'phase': phase}
+    payload = {'op': 'done', 'thread_id': thread_id, 'id': message_id, 'final_id': final_id or message_id, 'role': role, 'phase': phase}
     if final_text is not None:
-        payload['text'] = final_text[:30000]
+        cap = 8000 if role == 'command' else 30000
+        payload['text'] = final_text[:cap]
+    for subscriber in subscribers:
+        subscriber.push('stream', payload)
+
+
+def emit_stream_message(thread_id, message):
+    """Push a completed message (e.g. tailed from a live local session) directly over SSE."""
+    text = (message.get('text') or '')[:30000]
+    if not text:
+        return
+    role = message.get('role') or 'assistant'
+    msg_id = message.get('id') or str(uuid.uuid4())
+    phase = message.get('phase') or ('final_answer' if role == 'assistant' else '')
+    with STREAM_LOCK:
+        subscribers = [s for s in EVENT_SUBSCRIBERS if s.thread_id == thread_id]
+    if not subscribers:
+        return
+    if role == 'assistant':
+        # op='done' is also understood by older web clients without requiring a history GET.
+        payload = {'op': 'done', 'thread_id': thread_id, 'id': msg_id, 'final_id': msg_id,
+                   'role': 'assistant', 'phase': phase, 'text': text}
+    else:
+        payload = {'op': 'message', 'thread_id': thread_id, 'id': msg_id,
+                   'role': role, 'phase': phase, 'text': text}
     for subscriber in subscribers:
         subscriber.push('stream', payload)
 
@@ -255,8 +286,54 @@ def refresh_native():
                     if item.get(field) != value:
                         item[field] = value
                         changed_threads.add(item['id'])
+                if not active and not item.get('imported') and source['updated_at'] > item.get('updated_at', 0):
+                    item['updated_at'] = source['updated_at']
+                    changed_threads.add(item['id'])
         if changed_threads:
             save({'projects': True, 'history': True}, thread_ids=changed_threads)
+
+
+def poll_watched_threads(watch_states):
+    """Tail only threads currently watched via SSE and push new local output directly."""
+    with STREAM_LOCK:
+        watched = {s.thread_id for s in EVENT_SUBSCRIBERS if s.thread_id}
+    for stale in [tid for tid in watch_states if tid not in watched]:
+        watch_states.pop(stale, None)
+    if not watched:
+        return
+    targets = []
+    with LOCK:
+        running_threads = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] == 'running'}
+        for tid in watched:
+            if tid in running_threads:
+                watch_states.pop(tid, None)
+                continue
+            src = STATE['threads'].get(tid)
+            if src is not None:
+                targets.append({k: src.get(k) for k in ('id', 'provider', 'native_id', 'native_path', 'cwd')})
+    for item in targets:
+        tid = item['id']
+        state = watch_states.setdefault(tid, {})
+        try:
+            new_messages, needs_refresh = native_sessions.tail_native(item, state)
+        except Exception:
+            continue
+        if new_messages:
+            for msg in new_messages:
+                emit_stream_message(tid, msg)
+        elif needs_refresh:
+            publish_changes({'history': True}, thread_ids={tid})
+
+
+def active_thread_monitor():
+    watch_states = {}
+    while True:
+        STREAM_WAKE.wait(ACTIVE_POLL_INTERVAL)
+        STREAM_WAKE.clear()
+        try:
+            poll_watched_threads(watch_states)
+        except Exception as exc:
+            print('Active thread tail failed:', type(exc).__name__, flush=True)
 
 
 def native_monitor():
@@ -429,13 +506,35 @@ def execute(job):
                     continue
                 method = event.get('method')
                 params = event.get('params') or {}
-                if method == 'item/agentMessage/delta':
+                if method == 'item/started':
+                    sitem = params.get('item') or {}
+                    stype = sitem.get('type')
+                    if stype == 'commandExecution':
+                        item_id = sitem.get('id') or 'cmd'
+                        msg_id = job['id'] + ':cmd:' + item_id
+                        cmd = sitem.get('command') or ''
+                        if isinstance(cmd, list):
+                            cmd = ' '.join(str(x) for x in cmd)
+                        if cmd:
+                            emit_stream_delta(thread_id, msg_id, '$ ' + str(cmd).strip()[:1000] + '\n', phase='command', role='command')
+                    elif stype == 'fileChange':
+                        item_id = sitem.get('id') or 'file'
+                        msg_id = job['id'] + ':cmd:' + item_id
+                        emit_stream_delta(thread_id, msg_id, native_sessions.format_tool_summary('fileChange', sitem), phase='command', role='command')
+                elif method == 'item/commandExecution/outputDelta':
+                    item_id = params.get('itemId') or 'cmd'
+                    msg_id = job['id'] + ':cmd:' + item_id
+                    chunk = ANSI_ESCAPE.sub('', params.get('delta') or '')
+                    if chunk:
+                        emit_stream_delta(thread_id, msg_id, chunk, phase='command', role='command')
+                elif method == 'item/agentMessage/delta':
                     item_id = params.get('itemId') or 'agent'
                     msg_id = job['id'] + ':' + item_id
                     emit_stream_delta(thread_id, msg_id, params.get('delta') or '', phase='')
                 elif method == 'item/completed':
                     citem = params.get('item') or {}
-                    if citem.get('type') == 'agentMessage':
+                    ctype = citem.get('type')
+                    if ctype == 'agentMessage':
                         item_id = citem.get('id') or 'agent'
                         msg_id = job['id'] + ':' + item_id
                         text = citem.get('text') or ''
@@ -448,6 +547,33 @@ def execute(job):
                                 save({'history': True}, thread_ids={thread_id})
                             last_assistant_id = msg_id
                         emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
+                    elif ctype == 'commandExecution':
+                        item_id = citem.get('id') or 'cmd'
+                        msg_id = job['id'] + ':cmd:' + item_id
+                        cmd = citem.get('command') or ''
+                        if isinstance(cmd, list):
+                            cmd = ' '.join(str(x) for x in cmd)
+                        out = ANSI_ESCAPE.sub('', citem.get('aggregatedOutput') or '').strip()
+                        exit_code = citem.get('exitCode')
+                        parts = []
+                        if cmd:
+                            parts.append('$ ' + str(cmd).strip()[:1000])
+                        if out:
+                            parts.append(out[-3000:])
+                        if exit_code not in (None, 0):
+                            parts.append(f'[exit {exit_code}]')
+                        summary = '\n'.join(parts)[:4000]
+                        if summary:
+                            with LOCK:
+                                item['messages'].append({'id': msg_id, 'role': 'command',
+                                                         'phase': 'command', 'text': summary})
+                                item['updated_at'] = time.time()
+                        emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
+                    elif ctype == 'fileChange':
+                        item_id = citem.get('id') or 'file'
+                        msg_id = job['id'] + ':cmd:' + item_id
+                        summary = native_sessions.format_tool_summary('fileChange', citem)
+                        emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
                 elif method == 'turn/completed':
                     turn_info = params.get('turn') or {}
                     status = turn_info.get('status')
@@ -478,9 +604,12 @@ def execute(job):
                 process.stdin.write(job['input_text'])
             process.stdin.close()
             gemini_steps = {}
+            gemini_cmd_steps = {}
             claude_stream_seq = 0
             claude_stream_id = None
             claude_has_text = False
+            claude_blocks = {}
+            claude_tool_msgs = {}
             for line in process.stdout:
                 try:
                     event = json.loads(line)
@@ -494,8 +623,9 @@ def execute(job):
                             save({})
                     elif event.get('event') == 'step_update':
                         su = event.get('step_update') or {}
-                        if su.get('step_type') == 'agent_response':
-                            step_index = su.get('step_index', 0)
+                        step_type = su.get('step_type') or ''
+                        step_index = su.get('step_index', 0)
+                        if step_type == 'agent_response':
                             msg_id = f"{job['id']}:step:{step_index}"
                             delta = su.get('text_delta') or ''
                             if delta:
@@ -513,6 +643,24 @@ def execute(job):
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
                                     emit_stream_done(thread_id, msg_id, phase='commentary')
+                        elif step_type:
+                            msg_id = f"{job['id']}:cmd:{step_index}"
+                            chunk = ANSI_ESCAPE.sub('', su.get('output_delta') or su.get('text_delta') or '')
+                            if step_index not in gemini_cmd_steps:
+                                header = native_sessions.format_tool_summary(su.get('tool_name') or step_type, su)
+                                gemini_cmd_steps[step_index] = header
+                                emit_stream_delta(thread_id, msg_id, header + ('\n' if chunk else ''), phase='command', role='command')
+                            if chunk:
+                                gemini_cmd_steps[step_index] = (gemini_cmd_steps[step_index] + '\n' + chunk)[-4000:]
+                                emit_stream_delta(thread_id, msg_id, chunk, phase='command', role='command')
+                            if su.get('state') == 'DONE':
+                                final_cmd = gemini_cmd_steps.pop(step_index, '').strip()
+                                if final_cmd:
+                                    with LOCK:
+                                        item['messages'].append({'id': msg_id, 'role': 'command',
+                                                                 'phase': 'command', 'text': final_cmd[:4000]})
+                                        item['updated_at'] = time.time()
+                                emit_stream_done(thread_id, msg_id, final_text=final_cmd, phase='command', role='command')
                     elif event.get('event') == 'result':
                         value = event.get('result', {})
                         result = {'is_error': value.get('status') != 'SUCCESS',
@@ -530,12 +678,23 @@ def execute(job):
                         claude_stream_seq += 1
                         claude_stream_id = f"{job['id']}:msg:{claude_stream_seq}"
                         claude_has_text = False
+                        claude_blocks.clear()
                     elif itype == 'content_block_start':
-                        if (inner.get('content_block') or {}).get('type') == 'text' and claude_has_text and claude_stream_id:
+                        cb = inner.get('content_block') or {}
+                        cidx = inner.get('index', 0)
+                        if cb.get('type') == 'text' and claude_has_text and claude_stream_id:
                             emit_stream_delta(thread_id, claude_stream_id, '\n', phase='')
+                        elif cb.get('type') == 'tool_use':
+                            tool_id = cb.get('id') or f'{claude_stream_seq}:{cidx}'
+                            msg_id = f"{job['id']}:tool:{tool_id}"
+                            info = {'tool_id': tool_id, 'msg_id': msg_id, 'name': cb.get('name') or 'tool', 'input_buf': ''}
+                            claude_blocks[cidx] = info
+                            claude_tool_msgs[tool_id] = info
+                            emit_stream_delta(thread_id, msg_id, f"▶ {info['name']}", phase='command', role='command')
                     elif itype == 'content_block_delta':
                         delta_obj = inner.get('delta') or {}
-                        if delta_obj.get('type') == 'text_delta':
+                        dtype = delta_obj.get('type')
+                        if dtype == 'text_delta':
                             chunk = delta_obj.get('text') or ''
                             if chunk:
                                 if claude_stream_id is None:
@@ -543,6 +702,35 @@ def execute(job):
                                     claude_stream_id = f"{job['id']}:msg:{claude_stream_seq}"
                                 claude_has_text = True
                                 emit_stream_delta(thread_id, claude_stream_id, chunk, phase='')
+                        elif dtype == 'input_json_delta':
+                            info = claude_blocks.get(inner.get('index', 0))
+                            if info is not None:
+                                info['input_buf'] += delta_obj.get('partial_json') or ''
+                    elif itype == 'content_block_stop':
+                        info = claude_blocks.pop(inner.get('index', 0), None)
+                        if info is not None:
+                            summary = native_sessions.format_tool_summary(info['name'], info['input_buf'])
+                            info['summary'] = summary
+                            emit_stream_done(thread_id, info['msg_id'], final_text=summary, phase='command', role='command')
+                elif event.get('type') == 'user':
+                    content = (event.get('message') or {}).get('content')
+                    if isinstance(content, list):
+                        for part in content:
+                            if not isinstance(part, dict) or part.get('type') != 'tool_result':
+                                continue
+                            tool_id = part.get('tool_use_id')
+                            info = claude_tool_msgs.pop(tool_id, None)
+                            if info is None:
+                                continue
+                            out = ANSI_ESCAPE.sub('', native_sessions.text_parts(part.get('content'))).strip()
+                            summary = info.get('summary') or f"▶ {info['name']}"
+                            if out and (info['name'] in ('Bash', 'bash', 'run_command') or part.get('is_error')):
+                                summary = (summary + '\n' + out[-2000:])[:4000]
+                            with LOCK:
+                                item['messages'].append({'id': info['msg_id'], 'role': 'command',
+                                                         'phase': 'command', 'text': summary})
+                                item['updated_at'] = time.time()
+                            emit_stream_done(thread_id, info['msg_id'], final_text=summary, phase='command', role='command')
                 elif event.get('type') == 'assistant':
                     text = '\n'.join(part.get('text', '') for part in event.get('message', {}).get('content', []) if part.get('type') == 'text')
                     phase = 'final_answer' if event.get('message', {}).get('stop_reason') == 'end_turn' else 'commentary'
@@ -795,6 +983,7 @@ if __name__ == '__main__':
         save()
     refresh_native()
     threading.Thread(target=native_monitor, daemon=True).start()
+    threading.Thread(target=active_thread_monitor, daemon=True).start()
     threading.Thread(target=account_monitor, daemon=True).start()
     for _ in range(MAX_WORKERS):
         threading.Thread(target=worker, daemon=True).start()
