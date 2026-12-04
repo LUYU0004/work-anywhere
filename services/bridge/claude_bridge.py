@@ -181,11 +181,13 @@ def snapshot():
         provider = item.get('provider', 'claude')
         cwd = item.get('cwd', str(ROOT))
         jobs = [j for j in STATE['jobs'].values() if j['thread_id'] == item['id']]
-        active = item.get('external_active', False) or any(j['status'] in ('running', 'waiting') for j in jobs)
+        running = item.get('external_active', False) or any(j['status'] == 'running' for j in jobs)
+        waiting = any(j['status'] == 'waiting' for j in jobs)
+        active = running or waiting
         thread = {k: item[k] for k in ('id', 'title', 'updated_at', 'model')}
         if item.get('archived'):
             thread['title'] += ' · 已归档'
-        thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
+        thread.update(provider=provider, status={'type': 'active' if active else 'idle'}, runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
         projects[project_id(provider, cwd)]['threads'].append(thread)
     for project in projects.values():
@@ -534,10 +536,21 @@ def execute(job):
             save()
 
 
+def claim_job():
+    # Claim under LOCK, preserving FIFO within each conversation.
+    busy = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] == 'running'}
+    job = next((j for j in STATE['jobs'].values() if j['status'] == 'waiting'
+                and j['thread_id'] not in busy and not STATE['threads'][j['thread_id']].get('external_active')), None)
+    if job:
+        job['status'] = 'running'
+        save()
+    return job
+
+
 def worker():
     while True:
         with LOCK:
-            job = next((j for j in STATE['jobs'].values() if j['status'] == 'waiting'), None)
+            job = claim_job()
             if not job:
                 LOCK.wait(5)
                 continue
@@ -598,6 +611,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 source = STATE['threads'].get(match[1])
                 item = {**source, 'messages': [dict(m) for m in source['messages']]} if source else None
+                waiting_jobs = [dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'waiting']
             if item is None:
                 return self.send_json(404, {'error': 'Not found'})
             try:
@@ -629,6 +643,10 @@ class Handler(BaseHTTPRequestHandler):
                     if last_assistant and entry['text'].strip() == last_assistant:
                         continue
                     messages.append(entry)
+            messages = list(messages)
+            for job in waiting_jobs:
+                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']},
+                             {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
             return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
@@ -686,5 +704,6 @@ if __name__ == '__main__':
     refresh_native()
     threading.Thread(target=native_monitor, daemon=True).start()
     threading.Thread(target=account_monitor, daemon=True).start()
-    threading.Thread(target=worker, daemon=True).start()
+    for _ in range(3):
+        threading.Thread(target=worker, daemon=True).start()
     ThreadingHTTPServer(('127.0.0.1', CONFIG.get('port', 18998)), Handler).serve_forever()

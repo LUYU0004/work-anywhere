@@ -98,6 +98,18 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(snapshot['projects'][0]['threads'][0]['status']['type'], 'active')
         self.assertTrue(b.STATE_FILE.exists())
 
+    def test_different_chats_claim_independently(self):
+        b = self.bridge
+        first = self.submit()
+        queued = self.submit(first['thread_id'], mode='queue')
+        second = self.submit()
+        with b.LOCK:
+            self.assertEqual(b.claim_job()['id'], first['job_id'])
+            self.assertEqual(b.claim_job()['id'], second['job_id'])
+            self.assertIsNone(b.claim_job())
+            b.STATE['jobs'][first['job_id']]['status'] = 'completed'
+            self.assertEqual(b.claim_job()['id'], queued['job_id'])
+
     def test_execution_and_resume(self):
         b = self.bridge
         new = self.submit()
