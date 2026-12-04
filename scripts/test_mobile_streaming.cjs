@@ -115,15 +115,26 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
     // Tag the DOM element to ensure subsequent deltas mutate it in-place rather than replacing it.
     await page.evaluate(() => { document.querySelector('[data-message-id="job1:step:2"]')._sameNodeMarker = 'kept'; });
-    pushSSE(threadId, 'stream', { op: 'delta', thread_id: threadId, id: 'job1:step:2', role: 'assistant', phase: '', delta: '，继续**流式输出**' });
+    pushSSE(threadId, 'stream', { op: 'delta', thread_id: threadId, id: 'job1:step:2', role: 'assistant', phase: '', delta: '，继续**流式输出**\n\n第二段' });
     await page.waitForFunction(() => {
       const n = document.querySelector('[data-message-id="job1:step:2"]');
-      return n && n.querySelector('strong')?.textContent === '流式输出';
+      return n && n.querySelector('.md-stable strong')?.textContent === '流式输出'
+        && n.querySelector('.md-tail')?.textContent.includes('第二段');
     });
     assert.equal(await page.evaluate(() => document.querySelector('[data-message-id="job1:step:2"]')._sameNodeMarker), 'kept', 'streaming bubble should update in-place');
 
+    // Verify split-tail incremental markdown: completed first paragraph in .md-stable is NOT rebuilt while paragraph 2 streams!
+    await page.evaluate(() => { document.querySelector('[data-message-id="job1:step:2"] .md-stable p')._stableParaMarker = 'untouched'; });
+    pushSSE(threadId, 'stream', { op: 'delta', thread_id: threadId, id: 'job1:step:2', role: 'assistant', phase: '', delta: '增量更新中' });
+    await page.waitForFunction(() => {
+      const n = document.querySelector('[data-message-id="job1:step:2"]');
+      return n && n.querySelector('.md-tail')?.textContent.includes('增量更新中');
+    });
+    assert.equal(await page.evaluate(() => document.querySelector('[data-message-id="job1:step:2"] .md-stable p')._stableParaMarker), 'untouched', 'completed paragraph must not be destroyed during tail streaming');
+
     // Finish stream: removes .streaming, attaches copy button.
-    pushSSE(threadId, 'stream', { op: 'done', thread_id: threadId, id: 'job1:step:2', final_id: 'job1:step:2', phase: 'final_answer', text: '第一段，继续**流式输出**' });
+    const finalText = '第一段，继续**流式输出**\n\n第二段增量更新中';
+    pushSSE(threadId, 'stream', { op: 'done', thread_id: threadId, id: 'job1:step:2', final_id: 'job1:step:2', phase: 'final_answer', text: finalText });
     await page.waitForFunction(() => {
       const n = document.querySelector('[data-message-id="job1:step:2"]');
       return n && !n.classList.contains('streaming') && !!n.querySelector('.copy-message');
@@ -132,13 +143,43 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     // Reconcile when native history arrives with a different native ID (e.g., Codex rollout line ID): zero duplicates!
     historyMessages = [
       { id: 'u1', role: 'user', text: 'hello' },
-      { id: 'native-rollout:line:42', role: 'assistant', phase: 'final_answer', text: '第一段，继续**流式输出**' },
+      { id: 'native-rollout:line:42', role: 'assistant', phase: 'final_answer', text: finalText },
       { id: 'job1:end', role: 'system', phase: 'turn_completed', text: '本轮已完成' },
     ];
     pushSSE(threadId, 'changes', { history: true });
     await page.waitForFunction(() => !!document.querySelector('[data-message-id="native-rollout:line:42"]'));
     assert.equal(await page.locator('#messages .bubble.assistant').count(), 1, 'reconciled history must not duplicate streamed bubble');
     assert.equal(await page.evaluate(() => document.querySelector('[data-message-id="native-rollout:line:42"]')._sameNodeMarker), 'kept', 'reconciliation should rebind existing bubble in-place');
+
+    // Verify background loadProjects(true) does NOT tear down #providerSwitch or #modelSelect DOM nodes.
+    await page.evaluate(() => {
+      document.querySelector('#providerSwitch button')._keepBtn = 'ok';
+      document.querySelector('#modelSelect option')._keepOpt = 'ok';
+    });
+    await page.evaluate(() => loadProjects(true));
+    assert.equal(await page.evaluate(() => document.querySelector('#providerSwitch button')._keepBtn), 'ok', 'provider switch rebuilt unnecessarily');
+    assert.equal(await page.evaluate(() => document.querySelector('#modelSelect option')._keepOpt), 'ok', 'model select rebuilt unnecessarily');
+
+    // Verify smart scroll lock & jump-to-bottom button while streaming into a tall history.
+    await page.evaluate(() => {
+      for (let i = 0; i < 20; i++) bubble('assistant', 'Long history filler line ' + i + '\n\nMore text to ensure vertical scrolling overflow.', $('messages'), 'fill-' + i);
+      scrollToBottom(false);
+    });
+    await page.waitForTimeout(50);
+    await page.evaluate(() => {
+      const vp = $('history');
+      vp.scrollTop = 0;
+      vp.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForFunction(() => !document.querySelector('#jumpBottom').classList.contains('hidden'));
+    pushSSE(threadId, 'stream', { op: 'delta', thread_id: threadId, id: 'job2:step:1', role: 'assistant', phase: '', delta: '后台继续输出但不要强行拉回底部' });
+    await page.waitForFunction(() => document.querySelector('[data-message-id="job2:step:1"]')?.textContent.includes('后台继续输出'));
+    assert.equal(await page.evaluate(() => $('history').scrollTop), 0, 'streaming must not yank user scroll back to bottom');
+    await page.click('#jumpBottom');
+    await page.waitForFunction(() => {
+      const vp = $('history');
+      return vp.scrollHeight - vp.scrollTop - vp.clientHeight < 10 && document.querySelector('#jumpBottom').classList.contains('hidden');
+    });
 
     // Open second thread mid-stream and verify snapshot catchup works immediately.
     await page.locator('#back').click();
@@ -149,7 +190,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     });
 
     assert.deepEqual(errors, []);
-    console.log('PASS: live SSE delta streaming, in-place markdown updates, status clearing, done copy button, zero-duplicate native reconciliation, reconnect snapshot');
+    console.log('PASS: paced streaming, split-tail markdown stability, scroll lock & jump button, no redundant DOM rebuilds, zero-duplicate reconciliation, reconnect snapshot');
   } finally {
     await browser.close();
     for (const res of sseClients.values()) res.end();
