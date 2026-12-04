@@ -32,7 +32,7 @@ for _item in STATE['threads'].values():
     _item.setdefault('cwd', str(ROOT))
     _item.setdefault('native_id', _item['id'])
 MODELS = [{'id': 'default', 'name': 'Claude Code 默认'}, {'id': 'sonnet', 'name': 'Claude Sonnet'}, {'id': 'opus', 'name': 'Claude Opus'}, {'id': 'haiku', 'name': 'Claude Haiku'}]
-ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT))
+ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT), state_file=STATE_FILE.with_name('claude-usage.json'))
 GEMINI_ACCOUNT = GeminiAccount(CONFIG['gemini'], str(ROOT)) if GEMINI and CONFIG.get('gemini') else None
 CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))

@@ -142,3 +142,19 @@ git -c core.whitespace=cr-at-eol diff --check
 验证：在仅包含本次改动的干净副本（已提交版本 + `claude_account.py` 及其测试）中运行 `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'`，48 项通过，新增 4 项（429 后暂停 5 分钟、连续限流翻倍且封顶并在成功后重置、遵守更长的 `Retry-After`、其他失败仍一分钟重试）。新增测试先确认在修改前失败；去掉翻倍、成功重置或 `Retry-After` 任一处理都会使测试失败。runner 测试 1 项通过，`git diff --check` 无告警。
 
 部署要求：只需将 `services/bridge/claude_account.py` 发布到 `~/.local/share/workanywhere/`，在无运行或排队任务时重启 `workanywhere-claude.service`。云端无改动。
+
+## 2026-12-04 桥接重启后沿用上次 Claude 额度
+
+上一项部署后，桥接重启时的第一次 Claude 额度查询再次遇到 429（自动暂停 5 分钟后于 23:32:40 恢复）。重启会丢失内存中的额度和查询节奏，新进程立即查询，容易与旧进程刚做过的查询以及本机 Claude Code 的查询撞在一起。
+
+现在 `ClaudeAccount` 每次查询额度后，把上次额度、上次查询时间、限流暂停截止时间和当前暂停时长写入 `~/.config/workanywhere/claude-usage.json`（与 `state.json` 同目录，权限 0600，先写临时文件再替换）。桥接重启时读取该记录：
+
+- 手机立即显示上次的额度数字，保留其“已过期”标记。
+- 沿用旧进程的节奏：一分钟内刚查过就不立即查询；处于限流暂停中则继续等待，连续限流的翻倍也接着计算。
+- 记录缺失、损坏或格式不符时忽略，按首次启动处理；写入失败不影响查询。
+
+改动：`services/bridge/claude_account.py`（记录读写）；`services/bridge/claude_bridge.py` 仅第 35 行，为 `ClaudeAccount` 传入记录路径。该文件使用 CRLF 换行，提交和部署的版本为上次提交版本加这一行，不包含工作区中其他会话尚未提交的改动。
+
+验证：在干净副本（已提交版本 + 本次改动）中运行 `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'`，51 项通过，新增 3 项（重启后立即显示上次额度且保持一分钟节奏、重启后继续限流暂停并接着翻倍、记录损坏时忽略）。前两项先确认在修改前失败；只在成功时保存记录、重启时只恢复数字不恢复时间，均会使测试失败。runner 测试 1 项通过，`git diff --check` 无告警。
+
+部署要求：发布 `services/bridge/claude_account.py` 和 `services/bridge/claude_bridge.py`（取已提交版本），在无运行或排队任务时重启 `workanywhere-claude.service`。首次重启时尚无记录，会照常查询一次；之后的重启即可沿用记录。云端无改动。

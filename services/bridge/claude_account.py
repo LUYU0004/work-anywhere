@@ -204,13 +204,44 @@ def retry_after_seconds(headers):
 
 
 class ClaudeAccount:
-    def __init__(self, binary, cwd):
+    def __init__(self, binary, cwd, state_file=None):
         self.binary, self.cwd = binary, cwd
         self.models = []
         self.usage = {'rateLimitsByLimitId': {}, 'error': 'Claude 额度正在读取'}
         self.models_at = self.usage_at = 0
         self.usage_paused_until = 0
         self.rate_limit_pause = 0
+        # The usage record lets a restarted bridge show the last numbers at once and
+        # keep the previous process's polling schedule, including a rate-limit pause.
+        self.state_file = Path(state_file) if state_file else None
+        self._restore_usage()
+
+    def _restore_usage(self):
+        if self.state_file is None:
+            return
+        try:
+            saved = json.loads(self.state_file.read_text(encoding='utf-8'))
+            usage = saved['usage']
+            if not isinstance(usage, dict) or not isinstance(usage.get('rateLimitsByLimitId'), dict):
+                raise ValueError('invalid usage record')
+            timing = [float(saved[key]) for key in ('usage_at', 'usage_paused_until', 'rate_limit_pause')]
+        except Exception:  # missing or unreadable record: start fresh
+            return
+        self.usage = usage
+        self.usage_at, self.usage_paused_until, self.rate_limit_pause = timing
+
+    def _save_usage(self):
+        if self.state_file is None:
+            return
+        record = {'usage': self.usage, 'usage_at': self.usage_at,
+                  'usage_paused_until': self.usage_paused_until, 'rate_limit_pause': self.rate_limit_pause}
+        try:
+            temporary = self.state_file.with_suffix('.tmp')
+            temporary.write_text(json.dumps(record, ensure_ascii=False), encoding='utf-8')
+            temporary.chmod(0o600)
+            temporary.replace(self.state_file)
+        except OSError:
+            pass  # the record is a convenience; usage polling continues without it
 
     def refresh(self):
         now = time.time()
@@ -242,13 +273,14 @@ class ClaudeAccount:
                     self.usage = {**normalize_usage(json.load(response)), 'checkedAt': time.time(), 'stale': False}
                 self.rate_limit_pause = 0
             except urllib.error.HTTPError as exc:
-                if exc.code != 429:
+                if exc.code == 429:
+                    # Claude Code polls the same endpoint; when it throttles, wait longer each time.
+                    self.rate_limit_pause = min(RATE_LIMIT_MAX_PAUSE, self.rate_limit_pause * 2 or RATE_LIMIT_PAUSE)
+                    self.usage_paused_until = now + max(self.rate_limit_pause, retry_after_seconds(exc.headers))
+                    self.usage = {**self.usage, 'stale': True,
+                                  'error': 'Claude 额度接口限流，%d 分钟后重试' % round((self.usage_paused_until - now) / 60)}
+                else:
                     self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}
-                    return
-                # Claude Code polls the same endpoint; when it throttles, wait longer each time.
-                self.rate_limit_pause = min(RATE_LIMIT_MAX_PAUSE, self.rate_limit_pause * 2 or RATE_LIMIT_PAUSE)
-                self.usage_paused_until = now + max(self.rate_limit_pause, retry_after_seconds(exc.headers))
-                self.usage = {**self.usage, 'stale': True,
-                              'error': 'Claude 额度接口限流，%d 分钟后重试' % round((self.usage_paused_until - now) / 60)}
             except Exception:  # an unexpected response shape must not stop later refreshes
                 self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}
+            self._save_usage()

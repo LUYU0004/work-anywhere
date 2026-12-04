@@ -91,10 +91,14 @@ class ClaudeRateLimitTests(unittest.TestCase):
     """The usage endpoint is shared with Claude Code itself; back off when it throttles."""
 
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = Path(self.tmp.name) / 'home'
+        (home / '.claude').mkdir(parents=True)
+        (home / '.claude/.credentials.json').write_text(json.dumps({'claudeAiOauth': {'accessToken': 'token'}}))
+        self.state_file = Path(self.tmp.name) / 'claude-usage.json'
         self.clock = FakeClock(1_000_000.0)
         self.responses = []
         self.requests = []
-        credentials = json.dumps({'claudeAiOauth': {'accessToken': 'token'}})
         def urlopen(request, timeout):
             self.requests.append(self.clock.now)
             response = self.responses.pop(0)
@@ -102,16 +106,61 @@ class ClaudeRateLimitTests(unittest.TestCase):
                 raise response
             return io.BytesIO(json.dumps(response).encode())
         self.patches = [patch.object(claude_account, 'time', self.clock),
-                        patch.object(claude_account.Path, 'read_text', return_value=credentials),
+                        patch.object(claude_account.Path, 'home', return_value=home),
                         patch.object(claude_account.urllib.request, 'urlopen', side_effect=urlopen)]
         for item in self.patches:
             item.start()
-        self.account = ClaudeAccount('claude', '/tmp')
-        self.account.models_at = float('inf')  # never run the model probe in these tests
+        self.restart()
 
     def tearDown(self):
         for item in reversed(self.patches):
             item.stop()
+        self.tmp.cleanup()
+
+    def restart(self):
+        """A bridge restart: a new account object reading the same usage record."""
+        self.account = ClaudeAccount('claude', '/tmp', state_file=self.state_file)
+        self.account.models_at = float('inf')  # never run the model probe in these tests
+
+    def shown_percent(self):
+        return self.account.usage['rateLimitsByLimitId']['0']['primary']['usedPercent']
+
+    def test_restart_shows_last_usage_and_keeps_the_one_minute_cadence(self):
+        self.responses = [{'five_hour': {'utilization': 9}}, {'five_hour': {'utilization': 11}}]
+        self.refresh_at(0)
+        self.clock.now = 1_000_020.0
+        self.restart()
+        self.assertEqual(self.shown_percent(), 9)  # visible before any new request
+        self.refresh_at(20)
+        self.refresh_at(59)
+        self.assertEqual(len(self.requests), 1)
+        self.refresh_at(60)
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.shown_percent(), 11)
+
+    def test_restart_continues_a_rate_limit_pause(self):
+        self.responses = [{'five_hour': {'utilization': 9}}, self.throttled(), self.throttled(), {'five_hour': {'utilization': 12}}]
+        self.refresh_at(-60)
+        self.refresh_at(0)  # 429: pause 5 minutes
+        self.restart()
+        self.assertEqual(self.shown_percent(), 9)
+        self.assertTrue(self.account.usage['stale'])
+        self.refresh_at(30)
+        self.refresh_at(299)
+        self.refresh_at(300)  # 429 again: pause doubles to 10 minutes
+        self.restart()
+        self.refresh_at(899)
+        self.refresh_at(900)
+        self.assertEqual([t - 1_000_000.0 for t in self.requests], [-60, 0, 300, 900])
+        self.assertEqual(self.shown_percent(), 12)
+
+    def test_unreadable_usage_record_is_ignored(self):
+        self.state_file.write_text('{not json')
+        self.restart()
+        self.responses = [{'five_hour': {'utilization': 9}}]
+        self.refresh_at(0)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.shown_percent(), 9)
 
     @staticmethod
     def throttled(retry_after='0'):
