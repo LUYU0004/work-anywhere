@@ -102,7 +102,17 @@
   let jobBusy=false;
   let jobId=null,jobCursor=0,jobTimer=null,jobIsNew=false,jobThreadId=null,jobProjectId=null,pending=null;
   function setBusy(value){$('newButton').disabled=value;$('refresh').disabled=value;$('clear').disabled=value;$('send').disabled=value}
-  async function api(path,options){const response=await fetch(path,{cache:'no-store',...options});const data=await response.json();if(!response.ok){const error=new Error(data.error||'请求失败');error.status=response.status;throw error}return data}
+  async function api(path,options){
+    // Bound read requests so a lost connection cannot leave a sync lane busy.
+    // Submissions are never retried automatically: they may already be accepted.
+    const controller=(!options?.method||options.method.toUpperCase()==='GET')?new AbortController():null;
+    const timeout=controller?setTimeout(()=>controller.abort(),15000):null;
+    try{
+      const response=await fetch(path,{cache:'no-store',...options,...(controller?{signal:controller.signal}:{})});
+      const data=await response.json();if(!response.ok){const error=new Error(data.error||'请求失败');error.status=response.status;throw error}return data;
+    }catch(error){if(controller?.signal.aborted)throw new Error('请求超时，请检查网络后重试');throw error}
+    finally{if(timeout!==null)clearTimeout(timeout)}
+  }
   async function copyReply(text){
     try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return}}catch{}
     const field=document.createElement('textarea'),focus=document.activeElement;field.value=text;field.style.cssText='position:fixed;left:-9999px;top:0';field.setAttribute('readonly','');document.body.append(field);
@@ -256,8 +266,8 @@
       if(changed||!background)renderSidebar();
       if(!background&&found)await showThread(false);
       if(changed||!background)refreshNewProjects();
-    }catch(error){setConnection('电脑未连接','offline');if(!background)$('projects').textContent='打开装有 Codex 的电脑后点击刷新。'}
-    finally{projectBusy=false}
+    }catch(error){setConnection('电脑未连接','offline');if(!background)$('projects').textContent='打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
+    finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
     pendingNewJobId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem('working996-thread',thread.id);$('shell').classList.add('chat-open');renderSidebar();await showThread()}
@@ -278,7 +288,7 @@
       const fragment=document.createDocumentFragment();
       for(const item of cached.messages)bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,fragment,item.id,item.phase);
       $('messages').append(fragment);renderQuestions();$('history').scrollTop=$('history').scrollHeight;
-      void loadHistory(false,true);
+      queueSync({history:true});
     }else await loadHistory(false);
   }
   async function loadHistory(older=false,automatic=false){
@@ -322,8 +332,8 @@
       const previous=older?threadCache.get(id)?.messages||[]:[];
       const seen=new Set(data.messages.map(item=>item.id));
       cacheThread(id,{messages:[...data.messages,...localPending,...previous.filter(item=>!seen.has(item.id))],nextCursor:historyCursor});renderQuestions();markViewed(id);
-    }catch(error){if(automatic)$('threadProject').textContent='暂时未同步，正在重试';else bubble('system','读取历史失败：'+error.message,$('live'))}
-    finally{historyBusy--}
+    }catch(error){if(version!==historyVersion||selectedThread?.id!==id)return;if(automatic)$('threadProject').textContent='暂时未同步，正在重试';else bubble('system','读取历史失败：'+error.message,$('live'));retrySync({history:true})}
+    finally{historyBusy--;scheduleSync()}
   }
   function renderActivityPopup(){
     const entries=[...new Map(projects.flatMap(project=>project.threads.map(thread=>({project,thread}))).map(entry=>[entry.thread.id,entry])).values()];
@@ -371,7 +381,7 @@
       let data;
       try{data=await api('/api/codex/jobs/'+id+'?after=0')}
       catch(error){
-        if(error.status!==404)continue;
+        if(error.status!==404){retrySync({jobs:true});continue;}
         data={status:'failed',error:'任务跟踪记录已失效，请查看会话确认执行结果后再决定是否重发'};
       }
       if(data.thread_id&&info.threadId!==data.thread_id){info.threadId=data.thread_id;saveTrackedJobs()}
@@ -423,19 +433,34 @@
     });
   }
   loadProjects().then(()=>{const saved=sessionStorage.getItem('working996-job');if(saved&&/^[0-9a-f]{32}$/.test(saved)){jobId=saved;jobIsNew=sessionStorage.getItem('working996-job-new')==='true';jobThreadId=sessionStorage.getItem('working996-job-thread')||null;jobProjectId=sessionStorage.getItem('working996-job-project')||null;if(jobIsNew){$('shell').classList.add('chat-open');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent='正在恢复进度';$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden')}pollJob().then(()=>{if(jobId)queueSync({jobs:true})})}});
-  let eventStream=null,eventThread=null,syncTimer=null,syncRunning=false;
+  let eventStream=null,eventThread=null,syncTimer=null,retryTimer=null;
   const dirty={projects:false,history:false,jobs:false};
+  const retryChanges={};
+  function retrySync(changes){
+    Object.assign(retryChanges,changes);
+    if(!retryTimer)retryTimer=setTimeout(()=>{retryTimer=null;const changes={...retryChanges};for(const key of Object.keys(retryChanges))delete retryChanges[key];queueSync(changes)},3000);
+  }
+  function scheduleSync(){
+    if(syncTimer||document.hidden)return;
+    const ready=(dirty.projects&&!projectBusy)||(dirty.jobs&&!jobBusy)||(dirty.history&&!historyBusy&&!jobId);
+    if(ready)syncTimer=setTimeout(drainSync,120);
+  }
   function queueSync(changes){
     for(const key of Object.keys(dirty))if(changes[key])dirty[key]=true;
-    if(!syncTimer&&!syncRunning)syncTimer=setTimeout(drainSync,120);
+    scheduleSync();
   }
   async function drainSync(){
-    syncTimer=null;if(document.hidden)return;syncRunning=true;
-    try{
-      if(dirty.projects&&!projectBusy){dirty.projects=false;await loadProjects(true)}
-      if(dirty.jobs&&!jobBusy){dirty.jobs=false;if(jobId)await pollJob();await pollTrackedJobs()}
-      if(dirty.history&&!historyBusy&&!jobId){dirty.history=false;if(selectedThread&&$('shell').classList.contains('chat-open'))await loadHistory(false,true)}
-    }finally{syncRunning=false;if(Object.values(dirty).some(Boolean)&&!document.hidden&&(!jobId||dirty.projects||dirty.jobs))syncTimer=setTimeout(drainSync,300)}
+    syncTimer=null;if(document.hidden)return;
+    // Each resource has its own busy flag. A slow list or job request must not
+    // delay this conversation, including later history events while it runs.
+    const tasks=[];
+    if(dirty.history&&!historyBusy&&!jobId){dirty.history=false;if(selectedThread&&$('shell').classList.contains('chat-open'))tasks.push(loadHistory(false,true))}
+    if(dirty.projects&&!projectBusy){dirty.projects=false;tasks.push(loadProjects(true))}
+    if(dirty.jobs&&!jobBusy){
+      dirty.jobs=false;jobBusy=true;
+      tasks.push((async()=>{try{if(jobId)await pollJob();await pollTrackedJobs()}finally{jobBusy=false;scheduleSync()}})());
+    }
+    await Promise.allSettled(tasks);
   }
   function startEvents(){
     if(document.hidden)return;
@@ -443,6 +468,7 @@
     if(eventStream&&eventThread===id)return;
     eventStream?.close();eventThread=id;
     const stream=new EventSource('/api/codex/events?thread='+encodeURIComponent(id));eventStream=stream;
+    stream.onopen=()=>{if(eventStream===stream)queueSync({projects:true,history:true,jobs:true})};
     stream.addEventListener('ready',()=>{if(eventStream!==stream)return;queueSync({projects:true,history:true,jobs:true})});
     stream.addEventListener('changes',event=>{if(eventStream!==stream)return;const changes=JSON.parse(event.data);if(changes.offline){$('threadProject').textContent='暂时未同步，等待重新连接';return}queueSync(changes)});
     stream.onerror=()=>{if(eventStream===stream)$('threadProject').textContent='连接恢复后会自动更新'};

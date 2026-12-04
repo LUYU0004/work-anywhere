@@ -4,7 +4,10 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 
@@ -27,6 +30,54 @@ class BridgeTests(unittest.TestCase):
     def submit(self, tid=None, **kwargs):
         with self.bridge.LOCK:
             return self.bridge.submit(tid, {'text': 'hello', 'confirmed': True, **kwargs})
+
+    def test_slow_history_does_not_block_projects(self):
+        b = self.bridge
+        new = self.submit()
+        path = Path(self.tmp.name) / 'history.jsonl'
+        path.write_text('')
+        b.STATE['threads'][new['thread_id']]['native_path'] = str(path)
+        entered, release, projects_done = threading.Event(), threading.Event(), threading.Event()
+        responses, failures = {}, []
+        def slow_history(item):
+            entered.set()
+            release.wait(5)
+            return [{'id': 'native', 'role': 'assistant', 'text': 'hello'}]
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        def request(name, route, done=None):
+            try:
+                req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}' + route,
+                                             headers={'X-Voiceide-Bridge-Token': 'test-token'})
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    responses[name] = json.load(response)
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                if done:
+                    done.set()
+        history = threading.Thread(target=request, args=('history', '/threads/' + new['thread_id']))
+        projects = threading.Thread(target=request, args=('projects', '/projects', projects_done))
+        try:
+            with patch.object(b.native_sessions, 'history', side_effect=slow_history):
+                history.start()
+                self.assertTrue(entered.wait(2))
+                projects.start()
+                try:
+                    self.assertTrue(projects_done.wait(1), 'history parsing held the global request lock')
+                finally:
+                    release.set()
+                    history.join(5)
+                    projects.join(5)
+            self.assertFalse(failures)
+            self.assertIn('projects', responses['projects'])
+            self.assertEqual(responses['history']['messages'][0]['id'], 'native')
+        finally:
+            release.set()
+            server.shutdown()
+            server.server_close()
+            serving.join(5)
 
     def test_queue_validation_and_project_scope(self):
         b = self.bridge

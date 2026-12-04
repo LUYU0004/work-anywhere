@@ -9,6 +9,28 @@ import native_sessions as native
 
 
 class NativeTests(unittest.TestCase):
+    def test_unchanged_history_is_cached_and_file_changes_invalidate_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rollout.jsonl'
+            def row(text):
+                return json.dumps({'type': 'event_msg', 'payload': {'type': 'user_message', 'message': text}}) + '\n'
+            path.write_text(row('first'))
+            item = {'provider': 'codex', 'native_path': str(path), 'native_id': 'test'}
+            with patch.object(native, 'codex_rollout', wraps=native.codex_rollout) as parse:
+                self.assertEqual(native.history(item)[0]['text'], 'first')
+                self.assertEqual(native.history(item)[0]['text'], 'first')
+                self.assertEqual(parse.call_count, 1)
+                with path.open('a') as handle:
+                    handle.write(row('second'))
+                self.assertEqual([m['text'] for m in native.history(item)], ['first', 'second'])
+                replacement = path.with_suffix('.tmp')
+                replacement.write_text(row('replacement'))
+                replacement.replace(path)
+                self.assertEqual([m['text'] for m in native.history(item)], ['replacement'])
+                path.write_text(row('reset'))
+                self.assertEqual([m['text'] for m in native.history(item)], ['reset'])
+                self.assertEqual(parse.call_count, 4)
+
     def test_claude_branch_and_tool_results(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'history.jsonl'

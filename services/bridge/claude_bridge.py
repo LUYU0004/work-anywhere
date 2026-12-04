@@ -339,38 +339,48 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self.close_connection = True
             return
+        match = re.fullmatch(r'/threads/([0-9a-f-]{36})', url.path)
+        if match:
+            with LOCK:
+                source = STATE['threads'].get(match[1])
+                item = {**source, 'messages': [dict(m) for m in source['messages']]} if source else None
+            if item is None:
+                return self.send_json(404, {'error': 'Not found'})
+            try:
+                query = parse_qs(url.query)
+                cursor = int(query['cursor'][0]) if 'cursor' in query else None
+                limit = int(query.get('limit', ['20'])[0])
+                if (cursor is not None and cursor < 0) or not 1 <= limit <= 20:
+                    raise ValueError()
+            except ValueError:
+                return self.send_json(400, {'error': 'Invalid cursor'})
+            messages = item['messages']
+            # Parsing large transcripts and writing to slow clients must never
+            # hold the state lock needed by jobs, events and other requests.
+            if item.get('native_path') and Path(item['native_path']).exists():
+                try:
+                    native = native_sessions.history(item)
+                    if native:
+                        messages = native
+                except (OSError, ValueError):
+                    pass
+            end = min(len(messages), cursor) if cursor is not None else len(messages)
+            start = max(0, end - limit * 10)
+            return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
+        data = None
         with LOCK:
             if url.path == '/projects':
-                return self.send_json(200, snapshot())
-            if url.path == '/models':
-                return self.send_json(200, {'models': model_catalog()})
-            if url.path == '/usage':
-                return self.send_json(200, {'usageByProvider': {'claude': ACCOUNT.usage}})
-            match = re.fullmatch(r'/threads/([0-9a-f-]{36})', url.path)
-            if match and match[1] in STATE['threads']:
-                item = STATE['threads'][match[1]]
-                messages = item['messages']
-                if item.get('native_path') and Path(item['native_path']).exists():
-                    try:
-                        native = native_sessions.history(item)
-                        if native:
-                            messages = native
-                    except (OSError, ValueError):
-                        pass
-                try:
-                    query = parse_qs(url.query)
-                    end = min(len(messages), int(query.get('cursor', [str(len(messages))])[0]))
-                    limit = int(query.get('limit', ['20'])[0])
-                    if end < 0 or not 1 <= limit <= 20:
-                        raise ValueError()
-                except ValueError:
-                    return self.send_json(400, {'error': 'Invalid cursor'})
-                start = max(0, end - limit * 10)
-                return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
+                data = snapshot()
+            elif url.path == '/models':
+                data = {'models': model_catalog()}
+            elif url.path == '/usage':
+                data = {'usageByProvider': {'claude': ACCOUNT.usage}}
             match = re.fullmatch(r'/jobs/([0-9a-f]{32})', url.path)
             if match and match[1] in STATE['jobs']:
                 job = STATE['jobs'][match[1]]
-                return self.send_json(200, {**job, 'events': [], 'next': 0})
+                data = {**job, 'events': [], 'next': 0}
+        if data is not None:
+            return self.send_json(200, data)
         return self.send_json(404, {'error': 'Not found'})
 
     def do_POST(self):

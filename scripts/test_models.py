@@ -31,7 +31,7 @@ class ModelTests(unittest.TestCase):
 
     def test_delivery_uses_stored_job_model(self):
         bridge.JOBS['job']={'model':'model-b'}
-        with patch.object(bridge.subprocess,'run',return_value=SimpleNamespace(stdout=b'{"delivered":true}')) as run:
+        with patch.object(bridge.subprocess,'CREATE_NO_WINDOW',0,create=True), patch.object(bridge.subprocess,'run',return_value=SimpleNamespace(stdout=b'{"delivered":true}')) as run:
             bridge.run_turn('job','thread',str(Path.cwd()),'message')
             self.assertEqual(json.loads(run.call_args.kwargs['input'])['model'],'model-b')
             self.assertEqual(bridge.JOBS['job']['status'],'delivered')

@@ -1,7 +1,9 @@
 """Read the Linux user's native Claude/Codex sessions without modifying their stores."""
 import json
+from collections import OrderedDict
 from pathlib import Path
 import sqlite3
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -9,6 +11,10 @@ from urllib.parse import urlsplit, unquote
 
 HOME = Path.home()
 CACHE = {}
+HISTORY_CACHE = OrderedDict()
+HISTORY_CACHE_LOCK = threading.Lock()
+HISTORY_CACHE_LIMIT = 8
+HISTORY_CACHE_BYTES = 8 * 1024 * 1024
 
 
 def timestamp(value):
@@ -103,6 +109,36 @@ def discover():
 
 
 def history(item):
+    # SQLite-backed histories (including Gemini's live bridge messages) must be
+    # read afresh. File histories can reuse parsed messages while unchanged.
+    path = Path(item.get('native_path', ''))
+    if item['provider'] not in ('claude', 'codex') or not path.is_file():
+        return _read_history(item)
+    def signature():
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    key = (item['provider'], item.get('native_id'), str(path))
+    stamp = signature()
+    with HISTORY_CACHE_LOCK:
+        cached = HISTORY_CACHE.get(key)
+        if cached and cached[0] == stamp:
+            HISTORY_CACHE.move_to_end(key)
+            return cached[1]
+    messages = _read_history(item)
+    # Do not cache a partial snapshot if the CLI appended while we were reading.
+    if signature() == stamp:
+        weight = sum(4 * (len(m.get('text', '')) + len(m['id'])) + 512 for m in messages)
+        with HISTORY_CACHE_LOCK:
+            HISTORY_CACHE.pop(key, None)
+            if weight <= HISTORY_CACHE_BYTES:
+                HISTORY_CACHE[key] = (stamp, messages, weight)
+            while (len(HISTORY_CACHE) > HISTORY_CACHE_LIMIT or
+                   sum(entry[2] for entry in HISTORY_CACHE.values()) > HISTORY_CACHE_BYTES):
+                HISTORY_CACHE.popitem(last=False)
+    return messages
+
+
+def _read_history(item):
     if item['provider'] == 'gemini':
         return gemini_history(item)
     if item['provider'] == 'claude':
