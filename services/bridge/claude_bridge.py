@@ -1,4 +1,5 @@
 """Single-project Claude Code bridge. Private loopback API, per-device token."""
+from collections import deque
 import hmac
 import json
 import os
@@ -31,6 +32,110 @@ for _item in STATE['threads'].values():
     _item.setdefault('native_id', _item['id'])
 MODELS = [{'id': 'default', 'name': 'Claude Code 默认'}, {'id': 'sonnet', 'name': 'Claude Sonnet'}, {'id': 'opus', 'name': 'Claude Opus'}, {'id': 'haiku', 'name': 'Claude Haiku'}]
 ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT))
+STREAM_LOCK = threading.Lock()
+LIVE_STREAMS = {}
+EVENT_SUBSCRIBERS = set()
+
+
+class _Subscriber:
+    def __init__(self, thread_id):
+        self.thread_id = thread_id
+        self.cond = threading.Condition()
+        self.queue = deque()
+
+    def push(self, kind, payload):
+        with self.cond:
+            if kind == 'changes' and self.queue and self.queue[-1][0] == 'changes':
+                self.queue[-1][1].update(payload)
+            elif (kind == 'stream' and payload.get('op') == 'delta' and self.queue
+                  and self.queue[-1][0] == 'stream' and self.queue[-1][1].get('op') == 'delta'
+                  and self.queue[-1][1].get('thread_id') == payload.get('thread_id')
+                  and self.queue[-1][1].get('id') == payload.get('id')):
+                self.queue[-1][1]['delta'] += payload['delta']
+            else:
+                if len(self.queue) >= 256:
+                    self.queue.popleft()
+                self.queue.append((kind, dict(payload)))
+            self.cond.notify()
+
+    def drain(self, timeout):
+        with self.cond:
+            if not self.queue:
+                self.cond.wait(timeout)
+            items = list(self.queue)
+            self.queue.clear()
+            return items
+
+
+def subscribe_events(thread_id):
+    subscriber = _Subscriber(thread_id)
+    with STREAM_LOCK:
+        EVENT_SUBSCRIBERS.add(subscriber)
+    return subscriber
+
+
+def unsubscribe_events(subscriber):
+    with STREAM_LOCK:
+        EVENT_SUBSCRIBERS.discard(subscriber)
+
+
+def publish_changes(changes=None):
+    payload = changes or {'projects': True, 'history': True, 'jobs': True}
+    with STREAM_LOCK:
+        subscribers = list(EVENT_SUBSCRIBERS)
+    for subscriber in subscribers:
+        subscriber.push('changes', payload)
+
+
+def emit_stream_delta(thread_id, message_id, delta, phase=''):
+    if not delta:
+        return
+    with STREAM_LOCK:
+        bucket = LIVE_STREAMS.setdefault(thread_id, {})
+        entry = bucket.get(message_id)
+        if entry is None:
+            entry = {'id': message_id, 'role': 'assistant', 'phase': phase, 'text': '', 'streaming': True}
+            bucket[message_id] = entry
+        remaining = 30000 - len(entry['text'])
+        if remaining <= 0:
+            return
+        allowed = delta[:remaining]
+        entry['text'] += allowed
+        subscribers = [s for s in EVENT_SUBSCRIBERS if s.thread_id == thread_id]
+    payload = {'op': 'delta', 'thread_id': thread_id, 'id': message_id, 'role': 'assistant', 'phase': entry['phase'], 'delta': allowed}
+    for subscriber in subscribers:
+        subscriber.push('stream', payload)
+
+
+def emit_stream_done(thread_id, message_id, final_text=None, phase='final_answer', final_id=None):
+    with STREAM_LOCK:
+        bucket = LIVE_STREAMS.get(thread_id)
+        if bucket:
+            bucket.pop(message_id, None)
+            if not bucket:
+                LIVE_STREAMS.pop(thread_id, None)
+        subscribers = [s for s in EVENT_SUBSCRIBERS if s.thread_id == thread_id]
+    payload = {'op': 'done', 'thread_id': thread_id, 'id': message_id, 'final_id': final_id or message_id, 'phase': phase}
+    if final_text is not None:
+        payload['text'] = final_text[:30000]
+    for subscriber in subscribers:
+        subscriber.push('stream', payload)
+
+
+def clear_thread_streams(thread_id):
+    with STREAM_LOCK:
+        had_streams = LIVE_STREAMS.pop(thread_id, None) is not None
+        subscribers = [s for s in EVENT_SUBSCRIBERS if s.thread_id == thread_id]
+    if had_streams:
+        for subscriber in subscribers:
+            subscriber.push('stream', {'op': 'clear', 'thread_id': thread_id})
+
+
+def live_stream_snapshot(thread_id):
+    if not thread_id:
+        return []
+    with STREAM_LOCK:
+        return [dict(m) for m in LIVE_STREAMS.get(thread_id, {}).values() if m.get('text')]
 
 
 def save():
@@ -40,6 +145,7 @@ def save():
     temporary.chmod(0o600)
     temporary.replace(STATE_FILE)
     LOCK.notify_all()
+    publish_changes()
 
 
 def project_id(provider, cwd):
@@ -181,15 +287,10 @@ def execute(job):
     result = None
     process = None
     timer = None
+    last_assistant_id = None
     try:
         if provider == 'codex':
-            command = [native_sessions.codex_binary(), 'exec']
-            if resume:
-                command += ['resume', native_id]
-            command += ['--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox']
-            if job['model'] != 'default':
-                command += ['--model', job['model']]
-            command += ['-']
+            command = [native_sessions.codex_binary(), 'app-server', '--stdio']
         elif provider == 'gemini':
             command = [CONFIG['gemini'], '-p', job['input_text'], '--output-format', 'stream-json', '--dangerously-skip-permissions']
             if resume:
@@ -197,12 +298,12 @@ def execute(job):
             if job['model'] != 'default':
                 command += ['--model', job['model']]
         else:
-            command = [CONFIG['claude'], '-p', '--output-format', 'stream-json', '--verbose',
+            command = [CONFIG['claude'], '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
                        '--permission-mode', 'bypassPermissions', '--resume' if resume else '--session-id', native_id]
             if job['model'] != 'default':
                 command += ['--model', job['model']]
         process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, text=True, encoding='utf-8', start_new_session=True)
+                                   stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1, start_new_session=True)
         def expire():
             if process.poll() is None:
                 try:
@@ -212,63 +313,192 @@ def execute(job):
         timer = threading.Timer(1800, expire)
         timer.daemon = True
         timer.start()
-        if provider != 'gemini':
-            process.stdin.write(job['input_text'])
-        process.stdin.close()
-        for line in process.stdout:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if provider == 'gemini':
-                if event.get('event') == 'init':
+        if provider == 'codex':
+            def send_rpc(message):
+                process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
+                process.stdin.flush()
+            send_rpc({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {
+                'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}})
+            send_rpc({'method': 'initialized'})
+            codex_thread_id = native_id
+            for line in process.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get('id') == 1:
+                    if 'error' in event:
+                        result = {'is_error': True}
+                        break
+                    params = {'cwd': str(cwd), 'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
+                    if job['model'] != 'default':
+                        params['model'] = job['model']
+                    if resume:
+                        params['threadId'] = native_id
+                        send_rpc({'id': 2, 'method': 'thread/resume', 'params': params})
+                    else:
+                        send_rpc({'id': 2, 'method': 'thread/start', 'params': params})
+                    continue
+                if event.get('id') == 2:
+                    if 'error' in event:
+                        result = {'is_error': True}
+                        break
+                    codex_thread_id = event.get('result', {}).get('thread', {}).get('id') or codex_thread_id
                     with LOCK:
-                        item['native_id'] = event['conversation_id']
+                        item['native_id'] = codex_thread_id
                         item['resumable'] = True
                         save()
-                elif event.get('event') == 'result':
-                    value = event.get('result', {})
-                    result = {'is_error': value.get('status') != 'SUCCESS', 'result': value.get('response', '').strip()}
-                continue
-            if provider == 'codex':
-                kind = event.get('type')
-                if kind == 'thread.started':
-                    with LOCK:
-                        item['native_id'] = event['thread_id']
-                        item['resumable'] = True
-                        save()
-                elif kind == 'item.completed' and event.get('item', {}).get('type') == 'agent_message':
-                    with LOCK:
-                        item['messages'].append({'id': job['id'] + ':' + event['item']['id'], 'role': 'assistant',
-                                                 'phase': 'final_answer', 'text': event['item'].get('text', '')[:30000]})
-                        item['updated_at'] = time.time()
-                        save()
-                elif kind == 'turn.completed':
-                    result = {'is_error': False}
-                elif kind in ('turn.failed', 'error'):
+                    turn_params = {
+                        'threadId': codex_thread_id,
+                        'input': [{'type': 'text', 'text': job['input_text']}],
+                        'cwd': str(cwd),
+                        'approvalPolicy': 'never',
+                        'sandboxPolicy': {'type': 'dangerFullAccess'},
+                    }
+                    if job['model'] != 'default':
+                        turn_params['model'] = job['model']
+                    send_rpc({'id': 3, 'method': 'turn/start', 'params': turn_params})
+                    continue
+                if event.get('id') == 3:
+                    if 'error' in event:
+                        result = {'is_error': True}
+                        break
+                    continue
+                method = event.get('method')
+                params = event.get('params') or {}
+                if method == 'item/agentMessage/delta':
+                    item_id = params.get('itemId') or 'agent'
+                    msg_id = job['id'] + ':' + item_id
+                    emit_stream_delta(thread_id, msg_id, params.get('delta') or '', phase='')
+                elif method == 'item/completed':
+                    citem = params.get('item') or {}
+                    if citem.get('type') == 'agentMessage':
+                        item_id = citem.get('id') or 'agent'
+                        msg_id = job['id'] + ':' + item_id
+                        text = citem.get('text') or ''
+                        phase = citem.get('phase') or 'final_answer'
+                        if text:
+                            with LOCK:
+                                item['messages'].append({'id': msg_id, 'role': 'assistant',
+                                                         'phase': phase, 'text': text[:30000]})
+                                item['updated_at'] = time.time()
+                                save()
+                            last_assistant_id = msg_id
+                        emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
+                elif method == 'turn/completed':
+                    status = (params.get('turn') or {}).get('status')
+                    result = {'is_error': status != 'completed'}
+                    break
+                elif method == 'error' and not params.get('willRetry'):
                     result = {'is_error': True}
-                continue
-            if event.get('type') == 'system' and event.get('subtype') == 'init':
-                with LOCK:
-                    item['resumable'] = True
-                    save()
-            if event.get('type') == 'assistant':
-                text = '\n'.join(part.get('text', '') for part in event.get('message', {}).get('content', []) if part.get('type') == 'text')
-                if text:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+            try:
+                code = process.wait(timeout=5)
+            except TypeError:
+                code = process.wait()
+            except subprocess.TimeoutExpired:
+                if hasattr(process, 'terminate'):
+                    process.terminate()
+                code = 0 if result and not result.get('is_error') else 1
+        else:
+            if provider != 'gemini':
+                process.stdin.write(job['input_text'])
+            process.stdin.close()
+            gemini_steps = {}
+            claude_stream_seq = 0
+            claude_stream_id = None
+            claude_has_text = False
+            for line in process.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if provider == 'gemini':
+                    if event.get('event') == 'init':
+                        with LOCK:
+                            item['native_id'] = event['conversation_id']
+                            item['resumable'] = True
+                            save()
+                    elif event.get('event') == 'step_update':
+                        su = event.get('step_update') or {}
+                        if su.get('step_type') == 'agent_response':
+                            step_index = su.get('step_index', 0)
+                            msg_id = f"{job['id']}:step:{step_index}"
+                            delta = su.get('text_delta') or ''
+                            if delta:
+                                gemini_steps[step_index] = gemini_steps.get(step_index, '') + delta
+                                emit_stream_delta(thread_id, msg_id, delta, phase='')
+                            if su.get('state') == 'DONE':
+                                text = gemini_steps.pop(step_index, '').strip()
+                                if text:
+                                    with LOCK:
+                                        item['messages'].append({'id': msg_id, 'role': 'assistant',
+                                                                 'phase': 'commentary', 'text': text[:30000]})
+                                        item['updated_at'] = time.time()
+                                        save()
+                                    last_assistant_id = msg_id
+                                    emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
+                                else:
+                                    emit_stream_done(thread_id, msg_id, phase='commentary')
+                    elif event.get('event') == 'result':
+                        value = event.get('result', {})
+                        result = {'is_error': value.get('status') != 'SUCCESS', 'result': value.get('response', '').strip()}
+                    continue
+                if event.get('type') == 'system' and event.get('subtype') == 'init':
                     with LOCK:
-                        item['messages'].append({'id': job['id'] + ':' + str(uuid.uuid4()), 'role': 'assistant',
-                                                 'phase': 'commentary', 'text': text[:30000]})
-                        item['updated_at'] = time.time()
+                        item['resumable'] = True
                         save()
-            if event.get('type') == 'result':
-                result = event
-        code = process.wait()
+                elif event.get('type') == 'stream_event':
+                    inner = event.get('event') or {}
+                    itype = inner.get('type')
+                    if itype == 'message_start':
+                        claude_stream_seq += 1
+                        claude_stream_id = f"{job['id']}:msg:{claude_stream_seq}"
+                        claude_has_text = False
+                    elif itype == 'content_block_start':
+                        if (inner.get('content_block') or {}).get('type') == 'text' and claude_has_text and claude_stream_id:
+                            emit_stream_delta(thread_id, claude_stream_id, '\n', phase='')
+                    elif itype == 'content_block_delta':
+                        delta_obj = inner.get('delta') or {}
+                        if delta_obj.get('type') == 'text_delta':
+                            chunk = delta_obj.get('text') or ''
+                            if chunk:
+                                if claude_stream_id is None:
+                                    claude_stream_seq += 1
+                                    claude_stream_id = f"{job['id']}:msg:{claude_stream_seq}"
+                                claude_has_text = True
+                                emit_stream_delta(thread_id, claude_stream_id, chunk, phase='')
+                elif event.get('type') == 'assistant':
+                    text = '\n'.join(part.get('text', '') for part in event.get('message', {}).get('content', []) if part.get('type') == 'text')
+                    phase = 'final_answer' if event.get('message', {}).get('stop_reason') == 'end_turn' else 'commentary'
+                    final_id = event.get('uuid') or claude_stream_id or (job['id'] + ':' + str(uuid.uuid4()))
+                    if text:
+                        with LOCK:
+                            item['messages'].append({'id': final_id, 'role': 'assistant',
+                                                     'phase': phase, 'text': text[:30000]})
+                            item['updated_at'] = time.time()
+                            save()
+                        last_assistant_id = final_id
+                        if claude_stream_id:
+                            emit_stream_done(thread_id, claude_stream_id, final_text=text, phase=phase, final_id=final_id)
+                    elif claude_stream_id:
+                        emit_stream_done(thread_id, claude_stream_id, phase=phase)
+                    claude_stream_id = None
+                    claude_has_text = False
+                elif event.get('type') == 'result':
+                    result = event
+            code = process.wait()
         if code or not result or result.get('is_error'):
             raise RuntimeError('AI 执行未成功，请检查设备上的登录、额度或任务权限后重试')
         with LOCK:
             final = result.get('result', '')
-            last = next((m for m in reversed(item['messages']) if m['id'].startswith(job['id']) and m['role'] == 'assistant'), None)
-            if last and (not final or last['text'] == final):
+            last = next((m for m in reversed(item['messages']) if m['id'] == last_assistant_id), None) if last_assistant_id else None
+            if last is None:
+                last = next((m for m in reversed(item['messages']) if m['id'].startswith(job['id']) and m['role'] == 'assistant'), None)
+            if last and (not final or last['text'].strip() == final.strip()):
                 last['phase'] = 'final_answer'
             elif final:
                 item['messages'].append({'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
@@ -281,6 +511,20 @@ def execute(job):
     finally:
         if timer:
             timer.cancel()
+        if process is not None and hasattr(process, 'poll') and process.poll() is None:
+            try:
+                if getattr(process, 'stdin', None):
+                    process.stdin.close()
+            except OSError:
+                pass
+            try:
+                if hasattr(process, 'pid'):
+                    os.killpg(process.pid, signal.SIGTERM)
+                elif hasattr(process, 'terminate'):
+                    process.terminate()
+            except (OSError, ProcessLookupError):
+                pass
+        clear_thread_streams(thread_id)
         with LOCK:
             item['updated_at'] = time.time()
             item['messages'].append({'id': job['id'] + ':end', 'role': 'system',
@@ -321,23 +565,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(403, {'error': 'Forbidden'})
         url = urlsplit(self.path)
         if url.path == '/events':
+            thread_id = parse_qs(url.query).get('thread', [''])[0]
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-cache')
+            self.send_header('X-Accel-Buffering', 'no')
             self.end_headers()
-            revision = -1
+            subscriber = subscribe_events(thread_id)
             try:
+                self.wfile.write(b'event: ready\ndata: {}\n\n')
+                snap = live_stream_snapshot(thread_id)
+                if snap:
+                    self.wfile.write(('event: stream\ndata: ' + json.dumps({'op': 'snapshot', 'thread_id': thread_id, 'messages': snap}, ensure_ascii=False) + '\n\n').encode('utf-8'))
+                self.wfile.flush()
                 while True:
-                    with LOCK:
-                        if revision == STATE['revision']:
-                            LOCK.wait(8)
-                        changed = revision != STATE['revision']
-                        revision = STATE['revision']
-                    self.wfile.write(b'event: changes\ndata: {"projects":true,"history":true,"jobs":true}\n\n' if changed else b': keepalive\n\n')
+                    events = subscriber.drain(8)
+                    if not events:
+                        self.wfile.write(b': keepalive\n\n')
+                        self.wfile.flush()
+                        continue
+                    for kind, payload in events:
+                        self.wfile.write(('event: ' + kind + '\ndata: ' + json.dumps(payload, ensure_ascii=False) + '\n\n').encode('utf-8'))
                     self.wfile.flush()
             except (OSError, ConnectionError):
                 pass
-            self.close_connection = True
+            finally:
+                unsubscribe_events(subscriber)
+                self.close_connection = True
             return
         match = re.fullmatch(r'/threads/([0-9a-f-]{36})', url.path)
         if match:
@@ -364,6 +618,17 @@ class Handler(BaseHTTPRequestHandler):
                         messages = native
                 except (OSError, ValueError):
                     pass
+            live = live_stream_snapshot(match[1])
+            if live:
+                messages = list(messages)
+                existing_ids = {m.get('id') for m in messages}
+                last_assistant = next((m.get('text', '').strip() for m in reversed(messages) if m.get('role') == 'assistant'), None)
+                for entry in live:
+                    if entry['id'] in existing_ids:
+                        continue
+                    if last_assistant and entry['text'].strip() == last_assistant:
+                        continue
+                    messages.append(entry)
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
             return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})

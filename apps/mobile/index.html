@@ -38,7 +38,7 @@
     .markdown code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.87em;background:#f1f4ee;border-radius:4px;padding:2px 4px}.markdown pre{max-width:100%;overflow-x:auto;white-space:pre;overflow-wrap:normal;background:#f6f8f3;border:1px solid #e5eade;border-radius:10px;padding:12px;margin:.7em 0;line-height:1.5}.markdown pre code{background:none;padding:0;border-radius:0}.markdown img{max-width:100%;height:auto}
     .table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;margin:.7em 0;border:1px solid #e1e7dc;border-radius:10px}.markdown table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.5}.markdown th,.markdown td{padding:9px 12px;text-align:left;vertical-align:top;border-bottom:1px solid #e5eade;border-right:1px solid #e5eade;min-width:110px;max-width:280px;overflow-wrap:break-word}.markdown th{background:#f2f5ee;font-weight:600;color:#43523b}.markdown tr:last-child td{border-bottom:0}.markdown th:last-child,.markdown td:last-child{border-right:0}.markdown tbody tr:nth-child(even){background:#fafbf8}
     #activityDialog{position:fixed;inset:84px 0 auto 0;margin:0 auto;width:min(380px,calc(100vw - 24px));max-height:70dvh;padding:16px;overflow:auto;border-radius:16px}#activityDialog::backdrop{background:#26302022;backdrop-filter:none}.activity-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}#activityDialog h2{margin:0;font-size:16px}#activityClose{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;min-height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:#879084}#activityClose:hover{background:#f2f4f0}#activityClose svg{width:16px;height:16px}.activity-empty{padding:20px 8px;text-align:center;color:var(--muted);font-size:13px}
-      .bubble.assistant{position:relative}.bubble.assistant:has(.copy-message){padding-top:4px}.bubble.assistant:has(.copy-message) .role{min-height:24px;padding-right:36px;margin-bottom:7px}.bubble.assistant:has(.copy-message) .role[hidden]{display:block;visibility:hidden}
+      .bubble.assistant{position:relative}.bubble.assistant:has(.copy-message){padding-top:4px}.bubble.assistant:has(.copy-message) .role{min-height:24px;padding-right:36px;margin-bottom:7px}.bubble.assistant:has(.copy-message) .role[hidden]{display:block;visibility:hidden}.bubble.assistant.streaming .role{display:flex;align-items:center;gap:6px}.bubble.assistant.streaming .role::after{content:"· 输出中";color:#41865f;font-weight:500}
     .copy-message{position:absolute;top:0;right:0;display:grid;place-items:center;width:32px;height:32px;min-height:32px;padding:7px;border:0;border-radius:8px;background:transparent;color:#879084}.copy-message svg{width:18px;height:18px}.copy-message:hover{background:#f2f4f0}
       .provider-switch{display:flex;gap:4px;margin:0 20px 12px;padding:4px;background:#ecefe8;border-radius:10px}.provider-switch button{flex:1;min-width:0;border:0;border-radius:7px;padding:8px 4px;background:transparent;color:#7b827e;font-size:11px;white-space:nowrap}.provider-switch button[aria-pressed="true"]{background:#fff;color:#2e3c34}.provider-switch button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px 4px}.provider-switch svg{width:23px;height:23px}.provider-switch button:disabled{opacity:.4}.provider-switch [data-provider="claude"] svg{color:#b87553}.provider-switch [data-provider="gemini"] svg{color:#637bd8}
   </style>
@@ -145,7 +145,122 @@
     $('empty').querySelector('strong').textContent='继续你的 '+agentName+' 工作';
     $('deliveryModes').querySelector('input[value="immediate"]').nextElementSibling.textContent=data.provider==='codex'?'立即插入':'立即执行';
   }
-  function bubble(role,text,parent,id,phase){const item=document.createElement('div'),label=document.createElement('div'),body=document.createElement('div');item.className='bubble '+role+(phase?.startsWith('turn_')?' turn-end '+phase:'');if(id)item.dataset.messageId=id;item.dataset.phase=phase||'';label.className='role';label.hidden=phase==='commentary';label.textContent=phase==='commentary'?'':({user:'你',assistant:agentName,command:'命令',system:'状态'})[role]||role;body.className='message-body';item._rawText=text;if(role==='assistant'&&markdown){body.classList.add('markdown');body.innerHTML=markdown.render(text||'')}else body.textContent=text;item.append(label,body);if(role==='assistant'&&text&&!phase?.startsWith('turn_')){const copy=document.createElement('button');copy.type='button';copy.className='copy-message';copy.innerHTML=copyIcon;copy.title='复制回复';copy.setAttribute('aria-label','复制这条回复');copy.onclick=async()=>{try{await copyReply(item._rawText);copy.innerHTML=copySuccessIcon;copy.title='已复制';copy.setAttribute('aria-label','已复制')}catch{copy.title='复制失败，请重试';copy.setAttribute('aria-label','复制失败，请重试');copy.innerHTML=copyErrorIcon}setTimeout(()=>{copy.innerHTML=copyIcon;copy.title='复制回复';copy.setAttribute('aria-label','复制这条回复')},1800)};item.append(copy)}parent.append(item);if(parent===$('live'))$('history').scrollTop=$('history').scrollHeight;return item}
+  function attachCopyButton(item){
+    if(item.querySelector('.copy-message'))return;
+    const copy=document.createElement('button');copy.type='button';copy.className='copy-message';copy.innerHTML=copyIcon;copy.title='复制回复';copy.setAttribute('aria-label','复制这条回复');
+    copy.onclick=async()=>{try{await copyReply(item._rawText);copy.innerHTML=copySuccessIcon;copy.title='已复制';copy.setAttribute('aria-label','已复制')}catch{copy.title='复制失败，请重试';copy.setAttribute('aria-label','复制失败，请重试');copy.innerHTML=copyErrorIcon}setTimeout(()=>{copy.innerHTML=copyIcon;copy.title='复制回复';copy.setAttribute('aria-label','复制这条回复')},1800)};
+    item.append(copy);
+  }
+  function updateBubble(item,role,text,phase,streaming=false){
+    item.className='bubble '+role+(phase?.startsWith('turn_')?' turn-end '+phase:'')+(streaming?' streaming':'');
+    item.dataset.phase=phase||'';
+    const label=item.querySelector('.role'),body=item.querySelector('.message-body');
+    if(label){label.hidden=!streaming&&phase==='commentary';label.textContent=(!streaming&&phase==='commentary')?'':({user:'你',assistant:agentName,command:'命令',system:'状态'})[role]||role}
+    item._rawText=text;
+    if(body){if(role==='assistant'&&markdown){body.classList.add('markdown');body.innerHTML=markdown.render(text||'')}else body.textContent=text}
+    if(role==='assistant'&&text&&!phase?.startsWith('turn_')&&!streaming)attachCopyButton(item);
+    else if(streaming)item.querySelector('.copy-message')?.remove();
+    return item;
+  }
+  function bubble(role,text,parent,id,phase,streaming=false){
+    const item=document.createElement('div'),label=document.createElement('div'),body=document.createElement('div');
+    if(id)item.dataset.messageId=id;
+    if(streaming)item.dataset.streaming='1';
+    label.className='role';body.className='message-body';
+    item.append(label,body);
+    updateBubble(item,role,text,phase,streaming);
+    parent.append(item);if(parent===$('live'))$('history').scrollTop=$('history').scrollHeight;return item;
+  }
+  function clearLiveStatus(){for(const node of [...$('live').children])if(node.dataset.liveStatus==='1')node.remove()}
+  const dirtyStreamNodes=new Set();let streamFlushTimer=null,lastStreamFlush=0;
+  function flushStreamNodes(){
+    streamFlushTimer=null;lastStreamFlush=Date.now();
+    if(!dirtyStreamNodes.size)return;
+    const viewport=$('history'),nearBottom=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<120;
+    for(const node of dirtyStreamNodes){
+      if(!node.isConnected)continue;
+      updateBubble(node,'assistant',node._rawText||'',node.dataset.phase||'',node.dataset.streaming==='1');
+    }
+    dirtyStreamNodes.clear();
+    if(nearBottom)viewport.scrollTop=viewport.scrollHeight;
+  }
+  function scheduleStreamFlush(){
+    if(streamFlushTimer)return;
+    const wait=Math.max(0,35-(Date.now()-lastStreamFlush));
+    streamFlushTimer=setTimeout(()=>{
+      if(typeof requestAnimationFrame==='function'&&!document.hidden)requestAnimationFrame(flushStreamNodes);
+      else flushStreamNodes();
+    },wait);
+  }
+  function upsertStreamCache(threadId,message){
+    const cached=threadCache.get(threadId)||{messages:[],nextCursor:historyCursor};
+    const index=cached.messages.findIndex(item=>item.id===message.id);
+    if(index>=0)cached.messages[index]=message;else cached.messages.push(message);
+    cacheThread(threadId,cached);
+  }
+  function handleStreamEvent(data){
+    if(!data||!selectedThread||data.thread_id!==selectedThread.id||!$('shell').classList.contains('chat-open'))return;
+    const box=$('messages'),viewport=$('history');
+    if(data.op==='delta'){
+      if(!data.delta)return;
+      clearLiveStatus();
+      let node=[...box.children].find(child=>child.dataset.messageId===data.id);
+      if(!node)node=bubble('assistant','',box,data.id,data.phase||'',true);
+      node.dataset.streaming='1';
+      node._rawText=(node._rawText||'')+data.delta;
+      upsertStreamCache(selectedThread.id,{id:data.id,role:'assistant',phase:data.phase||'',text:node._rawText,streaming:true});
+      dirtyStreamNodes.add(node);scheduleStreamFlush();
+      return;
+    }
+    if(data.op==='snapshot'){
+      const incoming=Array.isArray(data.messages)?data.messages:[];
+      if(!incoming.length)return;
+      clearLiveStatus();
+      for(const msg of incoming){
+        if(!msg.text)continue;
+        let node=[...box.children].find(child=>child.dataset.messageId===msg.id);
+        if(!node)node=bubble('assistant','',box,msg.id,msg.phase||'',true);
+        node.dataset.streaming='1';
+        if((msg.text||'').length>=(node._rawText||'').length)node._rawText=msg.text;
+        upsertStreamCache(selectedThread.id,{id:msg.id,role:'assistant',phase:msg.phase||'',text:node._rawText,streaming:true});
+        dirtyStreamNodes.add(node);
+      }
+      scheduleStreamFlush();
+      return;
+    }
+    if(data.op==='done'){
+      const nearBottom=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<120;
+      const targetId=data.final_id||data.id;
+      let node=[...box.children].find(child=>child.dataset.messageId===data.id||child.dataset.messageId===targetId);
+      const finalText=(typeof data.text==='string'&&data.text)?data.text:(node?._rawText||'');
+      if(!node&&finalText)node=bubble('assistant',finalText,box,targetId,data.phase||'',false);
+      if(node){
+        dirtyStreamNodes.delete(node);
+        if(!finalText){node.remove();return}
+        const oldId=node.dataset.messageId;
+        node.dataset.messageId=targetId;
+        node.dataset.streaming='done';
+        updateBubble(node,'assistant',finalText,data.phase||'',false);
+        const cached=threadCache.get(selectedThread.id);
+        if(cached){
+          const index=cached.messages.findIndex(item=>item.id===oldId||item.id===targetId);
+          const next={id:targetId,role:'assistant',phase:data.phase||'',text:finalText};
+          if(index>=0)cached.messages[index]=next;else cached.messages.push(next);
+          cacheThread(selectedThread.id,cached);
+        }
+        if(nearBottom)viewport.scrollTop=viewport.scrollHeight;
+      }
+      return;
+    }
+    if(data.op==='clear'){
+      for(const node of [...box.children]){
+        if(node.dataset.streaming!=='1')continue;
+        dirtyStreamNodes.delete(node);
+        if(!(node._rawText||'').trim())node.remove();
+        else{node.dataset.streaming='done';updateBubble(node,'assistant',node._rawText,node.dataset.phase||'',false)}
+      }
+    }
+  }
   function setConnection(text,kind){$('connection').textContent=text;$('connection').className='status '+kind}
   function findThread(id){for(const project of projects)for(const thread of project.threads||[])if(thread.id===id)return{project,thread};return null}
   function readActivity(key){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
@@ -286,7 +401,7 @@
     $('older').classList.toggle('hidden',!historyCursor);
     if(cached){
       const fragment=document.createDocumentFragment();
-      for(const item of cached.messages)bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,fragment,item.id,item.phase);
+      for(const item of cached.messages)bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,fragment,item.id,item.phase,!!item.streaming);
       $('messages').append(fragment);renderQuestions();$('history').scrollTop=$('history').scrollHeight;
       queueSync({history:true});
     }else await loadHistory(false);
@@ -309,23 +424,54 @@
       const box=$('messages'),viewport=$('history'),nearBottom=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<120;
       if(automatic){
         const existing=new Map([...box.children].map(node=>[node.dataset.messageId,node]));let changed=false;
+        const streamingNodes=[...box.children].filter(node=>node.dataset.streaming);
         const cached=threadCache.get(id)||{messages:[],nextCursor:historyCursor};
         const cachedById=new Map(cached.messages.map((item,index)=>[item.id,index]));
         for(const item of data.messages){
-          const node=existing.get(item.id);
-          if(node){if(node._rawText!==item.text||node.dataset.phase!==(item.phase||'')){const fragment=document.createDocumentFragment();const replacement=bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,fragment,item.id,item.phase);node.replaceWith(replacement);changed=true}}
-          else{bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,box,item.id,item.phase);changed=true}
+          const role=item.role==='user'?'user':item.role==='system'?'system':'assistant';
+          let node=existing.get(item.id);
+          if(!node&&role==='assistant'&&streamingNodes.length){
+            const textTrim=(item.text||'').trim();
+            const matchIdx=streamingNodes.findIndex(candidate=>(candidate._rawText||'').trim()===textTrim);
+            if(matchIdx>=0){
+              node=streamingNodes.splice(matchIdx,1)[0];
+              const oldId=node.dataset.messageId;
+              existing.delete(oldId);node.dataset.messageId=item.id;existing.set(item.id,node);
+              const oldCacheIdx=cachedById.get(oldId);
+              if(oldCacheIdx!==undefined){cachedById.delete(oldId);cachedById.set(item.id,oldCacheIdx);cached.messages[oldCacheIdx]=item}
+            }
+          }
+          if(node){
+            if(node.dataset.streaming==='1'&&item.streaming&&(node._rawText||'').length>(item.text||'').length){continue}
+            if(!item.streaming)delete node.dataset.streaming;else node.dataset.streaming='1';
+            if(node._rawText!==item.text||node.dataset.phase!==(item.phase||'')||node.classList.contains('streaming')!==!!item.streaming){
+              dirtyStreamNodes.delete(node);
+              updateBubble(node,role,item.text,item.phase,!!item.streaming);
+              changed=true;
+            }
+          }
+          else{bubble(role,item.text,box,item.id,item.phase,!!item.streaming);changed=true}
           const index=cachedById.get(item.id);
           if(index===undefined){cachedById.set(item.id,cached.messages.length);cached.messages.push(item)}
           else cached.messages[index]=item;
         }
+        if(data.messages.some(item=>item.role==='assistant'||item.phase?.startsWith('turn_')))clearLiveStatus();
         cacheThread(id,cached);renderQuestions();markViewed(id);
         if(changed&&nearBottom)viewport.scrollTop=viewport.scrollHeight;
         return;
       }
       const oldHeight=viewport.scrollHeight,oldTop=viewport.scrollTop,fragment=document.createDocumentFragment();
       const localPending=older?[]:(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
-      for(const item of [...data.messages,...localPending])bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',item.text,fragment,item.id,item.phase);
+      const liveBefore=older?[]:[...box.children].filter(node=>node.dataset.streaming==='1');
+      const incomingIds=new Set(data.messages.map(item=>item.id));
+      for(const item of [...data.messages,...localPending]){
+        const prev=liveBefore.find(node=>node.dataset.messageId===item.id);
+        const text=(prev&&item.streaming&&(prev._rawText||'').length>(item.text||'').length)?prev._rawText:item.text;
+        bubble(item.role==='user'?'user':item.role==='system'?'system':'assistant',text,fragment,item.id,item.phase,!!item.streaming);
+      }
+      for(const prev of liveBefore){
+        if(!incomingIds.has(prev.dataset.messageId)&&prev._rawText)bubble('assistant',prev._rawText,fragment,prev.dataset.messageId,prev.dataset.phase||'',true);
+      }
       if(older){box.prepend(fragment);viewport.scrollTop=oldTop+viewport.scrollHeight-oldHeight}
       else{box.replaceChildren(fragment);viewport.scrollTop=viewport.scrollHeight}
       historyCursor=data.next_cursor;$('older').classList.toggle('hidden',!historyCursor);
@@ -361,7 +507,7 @@
   };
   $('confirmDialog').addEventListener('cancel',event=>{if($('confirmSend').disabled)event.preventDefault()});
   $('confirmBack').onclick=()=>$('confirmDialog').close();
-  $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend');button.disabled=true;editor.disabled=true;$('confirmBack').disabled=true;try{const path=pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns';const data=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),mode:pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value})});$('confirmDialog').close();$('newDialog').close();jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=pending.threadId||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';$('send').disabled=true}const live=$('live');live.replaceChildren();if(jobIsNew)bubble('user',pending.text,live);else rememberSent(jobThreadId,pending.text,jobId);bubble('system',data.status==='waiting'?'已加入队列，等待当前任务结束':'正在送达 '+agentName+'…',live);$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;editor.disabled=false;$('confirmBack').disabled=false}}
+  $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend');button.disabled=true;editor.disabled=true;$('confirmBack').disabled=true;try{const path=pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns';const data=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),mode:pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value})});$('confirmDialog').close();$('newDialog').close();jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=pending.threadId||data.thread_id||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';$('send').disabled=true}const live=$('live');live.replaceChildren();if(jobIsNew)bubble('user',pending.text,live);else rememberSent(jobThreadId,pending.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'已加入队列，等待当前任务结束':'正在送达 '+agentName+'…',live);statusNode.dataset.liveStatus='1';$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;editor.disabled=false;$('confirmBack').disabled=false}}
   // Submission tracking must never lock navigation for the duration of a Codex turn.
   let pendingNewJobId=null;
   async function pollJob(){
@@ -471,6 +617,7 @@
     stream.onopen=()=>{if(eventStream===stream)queueSync({projects:true,history:true,jobs:true})};
     stream.addEventListener('ready',()=>{if(eventStream!==stream)return;queueSync({projects:true,history:true,jobs:true})});
     stream.addEventListener('changes',event=>{if(eventStream!==stream)return;const changes=JSON.parse(event.data);if(changes.offline){$('threadProject').textContent='暂时未同步，等待重新连接';return}queueSync(changes)});
+    stream.addEventListener('stream',event=>{if(eventStream!==stream)return;handleStreamEvent(JSON.parse(event.data))});
     stream.onerror=()=>{if(eventStream===stream)$('threadProject').textContent='连接恢复后会自动更新'};
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden){eventStream?.close();eventStream=null}else startEvents()});

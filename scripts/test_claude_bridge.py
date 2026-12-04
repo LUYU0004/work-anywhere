@@ -153,6 +153,206 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-2]['text'], 'ok')
 
+    def _start_sse_reader(self, port, thread_id):
+        events = []
+        ready = threading.Event()
+        stop = threading.Event()
+        def read_sse():
+            req = urllib.request.Request(f'http://127.0.0.1:{port}/events?thread={thread_id}',
+                                         headers={'X-Voiceide-Bridge-Token': 'test-token'})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    kind = None
+                    for raw in resp:
+                        if stop.is_set():
+                            break
+                        line = raw.decode('utf-8').rstrip('\r\n')
+                        if line.startswith('event: '):
+                            kind = line[7:]
+                        elif line.startswith('data: '):
+                            payload = json.loads(line[6:])
+                            events.append((kind, payload))
+                            if kind == 'ready':
+                                ready.set()
+            except OSError:
+                pass
+        thread = threading.Thread(target=read_sse, daemon=True)
+        thread.start()
+        self.assertTrue(ready.wait(3), 'SSE reader did not become ready')
+        return events, stop, thread
+
+    def test_gemini_streams_deltas_over_sse_and_history_overlay(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            other = b.submit(None, {'text': 'other', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        tid = new['thread_id']
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        events, stop, sse_thread = self._start_sse_reader(server.server_port, tid)
+        other_events, other_stop, other_thread = self._start_sse_reader(server.server_port, other['thread_id'])
+        first_chunk_sent = threading.Event()
+        allow_finish = threading.Event()
+        try:
+            def fake_stdout():
+                yield json.dumps({'event': 'init', 'conversation_id': 'gem-1'}) + '\n'
+                yield json.dumps({'event': 'step_update', 'step_update': {
+                    'step_index': 2, 'state': 'ACTIVE', 'step_type': 'agent_response', 'text_delta': 'Hello '}}) + '\n'
+                first_chunk_sent.set()
+                allow_finish.wait(5)
+                yield json.dumps({'event': 'step_update', 'step_update': {
+                    'step_index': 2, 'state': 'DONE', 'step_type': 'agent_response', 'text_delta': 'world\n'}}) + '\n'
+                yield json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'Hello world\n'}}) + '\n'
+            def process(*args, **kwargs):
+                class Process:
+                    stdin = io.StringIO()
+                    stdout = fake_stdout()
+                    def wait(self, timeout=None): return 0
+                return Process()
+            with patch.object(b.subprocess, 'Popen', side_effect=process):
+                runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
+                runner.start()
+                self.assertTrue(first_chunk_sent.wait(3))
+                # Wait briefly for delta to arrive on SSE while process is still mid-turn.
+                deadline = threading.Event()
+                for _ in range(40):
+                    if any(k == 'stream' and p.get('op') == 'delta' for k, p in events):
+                        break
+                    deadline.wait(0.05)
+                deltas = [p['delta'] for k, p in events if k == 'stream' and p.get('op') == 'delta']
+                self.assertEqual(''.join(deltas), 'Hello ')
+                # Live /threads/<id> overlay includes the in-progress streaming message.
+                req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/threads/{tid}',
+                                             headers={'X-Voiceide-Bridge-Token': 'test-token'})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    mid = json.load(resp)['messages']
+                self.assertTrue(any(m.get('streaming') and m['text'] == 'Hello ' for m in mid))
+                # A newly connecting SSE client gets an immediate snapshot catchup.
+                snap_events, snap_stop, snap_thread = self._start_sse_reader(server.server_port, tid)
+                for _ in range(20):
+                    if any(k == 'stream' and p.get('op') == 'snapshot' for k, p in snap_events):
+                        break
+                    deadline.wait(0.05)
+                snap_stop.set()
+                self.assertTrue(any(k == 'stream' and p.get('op') == 'snapshot' and p['messages'][0]['text'] == 'Hello '
+                                    for k, p in snap_events))
+                allow_finish.set()
+                runner.join(5)
+            # Another thread's SSE subscriber must never receive this thread's stream events.
+            self.assertFalse(any(k == 'stream' for k, _ in other_events))
+            assistants = [m for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'assistant']
+            self.assertEqual(len(assistants), 1)
+            self.assertEqual(assistants[0]['text'], 'Hello world')
+            self.assertEqual(assistants[0]['phase'], 'final_answer')
+        finally:
+            allow_finish.set()
+            stop.set()
+            other_stop.set()
+            server.shutdown()
+            server.server_close()
+            serving.join(5)
+
+    def test_claude_streams_partial_text_deltas_and_reconciles_uuid(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        subscriber = b.subscribe_events(tid)
+        def process(*args, **kwargs):
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
+                    {'type': 'system', 'subtype': 'init'},
+                    {'type': 'stream_event', 'event': {'type': 'message_start'}},
+                    {'type': 'stream_event', 'event': {'type': 'content_block_start', 'content_block': {'type': 'text'}}},
+                    {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'Hi '}}},
+                    {'type': 'stream_event', 'event': {'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': 'there'}}},
+                    {'type': 'assistant', 'uuid': 'claude-msg-uuid', 'message': {'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'Hi there'}]}},
+                    {'type': 'result', 'result': 'Hi there', 'is_error': False},
+                ]))
+                def wait(self, timeout=None): return 0
+            return Process()
+        try:
+            with patch.object(b.subprocess, 'Popen', side_effect=process) as run:
+                b.execute(b.STATE['jobs'][new['job_id']])
+                self.assertIn('--include-partial-messages', run.call_args.args[0])
+            received = subscriber.drain(0.1)
+            stream_events = [p for k, p in received if k == 'stream']
+            self.assertEqual(''.join(p['delta'] for p in stream_events if p.get('op') == 'delta'), 'Hi there')
+            done_events = [p for p in stream_events if p.get('op') == 'done']
+            self.assertEqual(len(done_events), 1)
+            self.assertEqual(done_events[0]['final_id'], 'claude-msg-uuid')
+            assistants = [m for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'assistant']
+            self.assertEqual(len(assistants), 1)
+            self.assertEqual(assistants[0]['id'], 'claude-msg-uuid')
+            self.assertEqual(assistants[0]['phase'], 'final_answer')
+        finally:
+            b.unsubscribe_events(subscriber)
+
+    def test_codex_app_server_streams_deltas_and_resumes(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'first', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+        tid = new['thread_id']
+        subscriber = b.subscribe_events(tid)
+        rpc_methods = []
+        class FakeCodexProcess:
+            def __init__(self):
+                self.lines = []
+                self.closed = False
+                self._out_q = __import__('queue').Queue()
+                self.stdin = self
+                self.stdout = self._iter_out()
+            def write(self, data):
+                for raw in data.splitlines():
+                    if not raw.strip():
+                        continue
+                    msg = json.loads(raw)
+                    method = msg.get('method')
+                    rpc_methods.append(method)
+                    if method == 'initialize':
+                        self._out_q.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method in ('thread/start', 'thread/resume'):
+                        self._out_q.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-native-1'}}}))
+                    elif method == 'turn/start':
+                        self._out_q.put(json.dumps({'id': 3, 'result': {'turn': {'id': 'turn-1'}}}))
+                        self._out_q.put(json.dumps({'method': 'item/agentMessage/delta', 'params': {'itemId': 'm1', 'delta': 'Rain '}}))
+                        self._out_q.put(json.dumps({'method': 'item/agentMessage/delta', 'params': {'itemId': 'm1', 'delta': 'falls'}}))
+                        self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'm1', 'type': 'agentMessage', 'text': 'Rain falls', 'phase': 'final_answer'}}}))
+                        self._out_q.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 'turn-1', 'status': 'completed'}}}))
+                        self._out_q.put(None)
+            def flush(self): pass
+            def close(self): self.closed = True
+            def _iter_out(self):
+                while True:
+                    item = self._out_q.get(timeout=5)
+                    if item is None:
+                        break
+                    yield item + '\n'
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.closed else None
+        try:
+            with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+                 patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: FakeCodexProcess()) as run:
+                b.execute(b.STATE['jobs'][new['job_id']])
+                self.assertEqual(run.call_args.args[0], ['codex', 'app-server', '--stdio'])
+                again = self.submit(tid)
+                b.execute(b.STATE['jobs'][again['job_id']])
+            self.assertIn('thread/start', rpc_methods)
+            self.assertIn('thread/resume', rpc_methods)
+            received = subscriber.drain(0.1)
+            deltas = [p['delta'] for k, p in received if k == 'stream' and p.get('op') == 'delta']
+            self.assertEqual(''.join(deltas), 'Rain fallsRain falls')
+            assistants = [m for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'assistant']
+            self.assertEqual(len(assistants), 2)
+            self.assertEqual(assistants[-1]['text'], 'Rain falls')
+            self.assertEqual(b.STATE['threads'][tid]['native_id'], 'codex-native-1')
+        finally:
+            b.unsubscribe_events(subscriber)
+
 
 if __name__ == '__main__':
     unittest.main()

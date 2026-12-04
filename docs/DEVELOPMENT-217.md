@@ -60,3 +60,27 @@ git -c core.whitespace=cr-at-eol diff --check
 本次仅修改和验证开发仓库，未覆盖运行文件、重启桥接或发布云端。排查会话本身由桥接服务执行，立即重启会中断它。部署前备份上述运行文件；回滚时恢复文件并在无运行任务时重启桥接。
 
 仍存在的延迟来源：设备按顺序执行任务，长任务会推迟后续任务；本机原生会话发现间隔为 4 秒；模型和公网链路延迟未在本次测量中定位。
+
+## 2026-12-04 真流式输出（Gemini / Codex / Claude）
+
+排查确认“回复突然整段窜出来”的 4 层原因：
+
+- **Gemini（`agy`）**：`agy -p ... --output-format stream-json` 本身已逐块输出 `step_update`（`step_type: agent_response`, `text_delta`），但桥接原先只监听 `init` 和最后的 `result`，丢弃了全部中间增量。
+- **Codex**：`codex exec --json` 仅在整条消息完成后输出 `item.completed`，不发送 token 增量。改为通过 `codex app-server --stdio`（`initialize` → `thread/start` 或 `thread/resume` → `turn/start`）接收实时 `item/agentMessage/delta`。
+- **Claude Code**：原先缺少 `--include-partial-messages`，仅在整段生成后发送 `assistant` 事件。开启后实时解析 `stream_event` 中的 `content_block_delta`（`text_delta`）。
+- **传输与前端渲染**：原先每次变化都写盘 `state.json` 后通过 SSE 只发布尔标记 `changes`，前端防抖 120 ms 再发 GET 拉取历史（且原生会话会读取仅含完整消息的磁盘记录），并整块替换气泡 DOM。现改为：
+  - 桥接通过现有 `/events?thread=<id>` SSE 直接推送内存中的 `event: stream`（`delta` / `snapshot` / `done` / `clear`），逐 token 不写盘、不触发 HTTP GET 往返，慢客户端自动合并连续增量；同时在 `GET /threads/<id>` 叠加当前进行中的实时片段，避免切屏或刷新丢字。
+  - 前端监听 `stream` 事件并按 ~35 ms / 动画帧节流原地更新气泡 Markdown，自动跟随底部但尊重用户上滑阅读；流结束后在历史同步时按 ID 或文本原地对齐（兼容 Codex rollout 历史 ID），无重复气泡。
+  - 云端 `services/api/app.py` 的 `/api/codex/events` 已逐行透传并设置 `X-Accel-Buffering: no`，本次无需改动云端 API。
+
+验证结果（全部通过）：
+
+- `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'`（25 项通过，新增 Gemini/Claude/Codex 流式 SSE、历史叠加、重连 snapshot、跨会话隔离用例）
+- `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'`（1 项通过）
+- Playwright 浏览器测试（7 项通过，新增 `scripts/test_mobile_streaming.cjs` 真实 `EventSource` 端到端验证）
+- `git -c core.whitespace=cr-at-eol diff --check` 无告警
+
+部署要求（本次仅提交到开发仓库，未覆盖运行中服务，避免中断当前会话）：
+
+- 本机：将 `services/bridge/claude_bridge.py`（及上次未发布的 `services/bridge/native_sessions.py`）发布到 `~/.local/share/workanywhere/`，在无运行任务时重启 `workanywhere-claude.service`。
+- 云端：由管理员将 `apps/mobile/index.html` 发布到 `/opt/voice-ide/apps/mobile/index.html` 后刷新网页。
