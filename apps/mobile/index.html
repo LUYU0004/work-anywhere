@@ -59,7 +59,7 @@
     <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div id="threadTitle" class="chat-title">选择一条会话</div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="运行中 0，查看最近会话"><span id="runningLabel">运行中 0</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
     <div id="history" class="history"><div id="empty" class="empty"><strong>继续你的 Codex 工作</strong>打开一条会话，继续你的下一步。</div><button id="older" class="secondary older hidden" type="button">加载更早的消息</button><div id="messages"></div><div id="live"></div></div>
     <div id="composerWrap" class="composer-wrap hidden">
-      <div class="model-row"><div id="usage" class="usage" role="status">额度待更新</div><select id="modelSelect" aria-label="当前模型，点击切换"><option value="" disabled>读取模型…</option></select></div><div id="modelStatus" class="model-status hidden" role="status"></div>
+      <div class="model-row"><div id="usage" class="usage" role="status"></div><select id="modelSelect" aria-label="当前模型，点击切换"><option value="" disabled>读取模型…</option></select></div><div id="modelStatus" class="model-status hidden" role="status"></div>
       <div class="composer"><textarea id="reply" rows="1" wrap="off" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -314,14 +314,14 @@
   }
   function renderActivity(){
     const running=selectedThread&&isRunning(selectedThread),queued=selectedThread?.queued_count||0;
-    $('threadActivity').textContent=(running?'运行中':'')+(queued?(running?' · ':'')+'排队 '+queued:'');
+    $('threadActivity').textContent=(selectedThread?.runtime_phase==='waiting'?'等待执行':(running?'运行中':'')+(queued?(running?' · ':'')+'排队 '+queued:''));
     $('threadActivity').classList.toggle('hidden',!running&&!queued);
   }
   function threadButton(project,thread,showProject=false){
     const button=document.createElement('button'),name=document.createElement('span');
     button.type='button';button.className='thread'+(thread.id===selectedThread?.id?' active':'')+(isRunning(thread)?' running':'');
     name.className='thread-name';if(showProject){const provider=thread.provider||project.provider||(workspaceProvider==='multi'?'codex':workspaceProvider),context=document.createElement('span'),brand=document.createElement('span'),projectLabel=document.createElement('span');context.className='thread-project';brand.className='thread-provider';brand.dataset.provider=provider;brand.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(providerIcons[provider]||providerIcons.codex)+'</svg>';brand.title=providerNames[provider]||'Codex';brand.setAttribute('aria-label',brand.title);brand.setAttribute('role','img');projectLabel.className='thread-project-name';projectLabel.textContent=project.name;context.append(brand,projectLabel);name.append(context)}const title=document.createElement('span');title.className='thread-title';title.textContent=thread.title;name.append(title);button.append(name);button.title=thread.title;
-    if(isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent='运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');button.append(label)}
+    if(isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent=thread.runtime_phase==='waiting'?'等待执行':'运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');button.append(label)}
     else if(completionUnread[thread.id]){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title='任务已结束，尚未查看';button.append(dot);button.setAttribute('aria-label',thread.title+'，任务已结束，尚未查看')}
     button.onclick=()=>openThread(project,thread);return button;
   }
@@ -349,23 +349,22 @@
   function renderUsage(payload,provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)){
     const data=payload.usageByProvider?(payload.usageByProvider[provider]||{}):payload,limits=Object.values(data.rateLimitsByLimitId||{});
       if(!limits.length&&data.rateLimits)limits.push(data.rateLimits);
-      const lines=[];let warning=false;
-      for(const limit of limits)for(const name of ['primary','secondary']){
-        const window=limit[name];if(!window)continue;
-        const minutes=window.windowDurationMins,label=minutes===10080?'周额度':minutes===300?'5 小时额度':minutes?minutes/60+' 小时额度':'额度';
-        const used=window.usedPercent;if(typeof used!=='number')continue;warning=warning||used>=80;
-        const reset=window.resetsAt?new Date(window.resetsAt*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
-        lines.push((limit.limitName?limit.limitName+' · ':'')+label+'已用 '+used+'%'+(reset?' · '+reset+' 重置':''));
-      }
-      $('usage').textContent=(lines.join('\n')+(data.stale?'\n额度为上次读取结果，刷新暂未成功':''))||data.error||'当前工具暂无额度数据';$('usage').classList.toggle('warning',warning);
+    const windows=limits.flatMap(limit=>[limit.primary,limit.secondary].filter(Boolean));
+    const weekly=windows.find(window=>window.windowDurationMins===10080),session=windows.find(window=>window.windowDurationMins===300),lines=[];
+    if(typeof weekly?.usedPercent==='number')lines.push('周额度已用 '+weekly.usedPercent+'%');
+    if(session?.resetsAt)lines.push('5 小时重置 '+new Date(session.resetsAt*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}));
+    $('usage').textContent=lines.join(' · ');
+    $('usage').title=data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'';
+    $('usage').classList.toggle('warning',typeof weekly?.usedPercent==='number'&&weekly.usedPercent>=80);
   }
+
   let usageCheckedAt=0,usageBusy=false;
   async function loadUsage(force=false){
     if(usageBusy||(!force&&Date.now()-usageCheckedAt<60000))return;
     usageBusy=true;usageCheckedAt=Date.now();
     try{
       usageData=await api('/api/codex/usage');renderUsage(usageData);
-    }catch{$('usage').textContent='额度暂时无法读取，点击刷新重试'}finally{usageBusy=false}
+    }catch{$('usage').title='额度暂时无法读取，点击刷新重试'}finally{usageBusy=false}
   }
   async function loadProjects(background=false){
     if(projectBusy||(background&&document.hidden))return;
@@ -374,7 +373,7 @@
     try{
       const data=await api('/api/codex/projects'),next=data.projects||[];configureWorkspace(data);
       updateActivity(next);
-      const fingerprint=JSON.stringify(next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.updated_at,t.model,t.queued_count,completionUnread[t.id]])]));
+      const fingerprint=JSON.stringify(next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.updated_at,t.model,t.queued_count,completionUnread[t.id]])]));
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;setConnection(data.device?data.device+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
@@ -500,14 +499,14 @@
   $('newReview').onclick=()=>{const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   $('clear').onclick=()=>{$('reply').value='';$('reply').focus()};
   $('send').onclick=()=>{if(!selectedThread||!$('reply').value.trim()){alert('请先输入任务');return}pending={kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};showConfirmation()};
-  function showConfirmation(){$('confirmTarget').textContent=pending.kind==='new'?'新会话 · '+pending.projectName:'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');$('confirmDialog').showModal()}
+  function showConfirmation(){$('confirmTarget').textContent=pending.kind==='new'?'新会话 · '+pending.projectName:'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{
     $('confirmText').setCustomValidity('');
     if(pending){pending.text=$('confirmText').value;$(pending.kind==='new'?'newTask':'reply').value=pending.text}
   };
   $('confirmDialog').addEventListener('cancel',event=>{if($('confirmSend').disabled)event.preventDefault()});
   $('confirmBack').onclick=()=>$('confirmDialog').close();
-  $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend');button.disabled=true;editor.disabled=true;$('confirmBack').disabled=true;try{const path=pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns';const data=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),mode:pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value})});$('confirmDialog').close();$('newDialog').close();jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=pending.threadId||data.thread_id||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';$('send').disabled=true}const live=$('live');live.replaceChildren();if(jobIsNew)bubble('user',pending.text,live);else rememberSent(jobThreadId,pending.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'已加入队列，等待当前任务结束':'正在送达 '+agentName+'…',live);statusNode.dataset.liveStatus='1';$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;editor.disabled=false;$('confirmBack').disabled=false}}
+  $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend');button.disabled=true;editor.disabled=true;$('confirmBack').disabled=true;try{const path=pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns';const data=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),mode:pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value})});$('confirmDialog').close();$('newDialog').close();jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=data.thread_id||pending.threadId||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';$('send').disabled=true}const live=$('live');live.replaceChildren();if(jobIsNew)bubble('user',pending.text,live);else rememberSent(jobThreadId,pending.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live);statusNode.dataset.liveStatus='1';$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;editor.disabled=false;$('confirmBack').disabled=false}}
   // Submission tracking must never lock navigation for the duration of a Codex turn.
   let pendingNewJobId=null;
   async function pollJob(){
