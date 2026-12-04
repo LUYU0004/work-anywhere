@@ -27,8 +27,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
       return route.fulfill({json:{}});
     });
     await page.goto('http://workanywhere.test/');
-    await page.locator('.project summary').click();
-    await page.locator('.project .thread').filter({hasText:'Sync test'}).click();
+    await page.locator('#runningTasks .thread').filter({hasText:'Sync test'}).click();
     await page.waitForFunction(()=>document.querySelector('[data-message-id="reply"]')?._rawText==='initial');
 
     stall=true;reply='first update';

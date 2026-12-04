@@ -36,6 +36,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
           threads: [
             { id: threadId, provider: 'gemini', title: 'Stream test', updated_at: 200, model: 'default', status: { type: 'active' } },
             { id: snapThreadId, provider: 'gemini', title: 'Snapshot test', updated_at: 100, model: 'default', status: { type: 'active' } },
+            { id: '44444444-4444-4444-4444-444444444444', provider: 'gemini', title: 'Idle test', updated_at: 50, model: 'default', status: { type: 'idle' } },
           ],
         }],
       }));
@@ -104,7 +105,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.waitForSelector('.project summary');
     assert.equal(await page.locator('.project .thread').count(), 0, 'closed project should lazily defer thread buttons');
     await page.locator('.project summary').click();
-    await page.locator('.project .thread').filter({ hasText: 'Stream test' }).click();
+    // Running threads are listed only under "正在运行", not again inside their project group.
+    assert.deepEqual(await page.locator('.project .thread-title').allTextContents(), ['Idle test']);
+    await page.locator('#runningTasks .thread').filter({ hasText: 'Stream test' }).click();
     await page.waitForFunction(() => document.querySelectorAll('#messages .bubble').length === 1);
     // Tag the sidebar thread button to verify clicking another thread toggles .active in-place without rebuilding sidebar.
     await page.evaluate(() => { document.querySelector('.project .thread')._sidebarKeep = 'kept'; });
@@ -213,7 +216,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
     // Open second thread mid-stream and verify snapshot catchup works immediately & sidebar was NOT rebuilt.
     await page.locator('#back').click();
-    await page.locator('.project .thread').filter({ hasText: 'Snapshot test' }).click();
+    await page.locator('#runningTasks .thread').filter({ hasText: 'Snapshot test' }).click();
     await page.waitForFunction(() => {
       const n = document.querySelector('[data-message-id="snap-1"]');
       return n && n.classList.contains('streaming') && n._rawText === 'Already streaming...';
