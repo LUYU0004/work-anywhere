@@ -45,6 +45,138 @@ def normalize_usage(data):
     return {'rateLimitsByLimitId': result}
 
 
+def _parse_reset_ts(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        ts = datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+        return ts if ts > 0 else None
+    except ValueError:
+        return None
+
+
+def normalize_gemini_usage(data):
+    groups = (data or {}).get('command', {}).get('data', {}).get('groups') or []
+    result = {}
+    for index, group in enumerate(groups):
+        name = (group.get('name') or '').strip()
+        buckets = group.get('buckets') or []
+        is_gemini = 'gemini' in name.lower()
+        used_any = any(isinstance(b.get('remaining_fraction'), (int, float)) and b['remaining_fraction'] < 1 for b in buckets)
+        if not is_gemini and not used_any:
+            continue
+        primary = None
+        secondary = None
+        for bucket in buckets:
+            remaining = bucket.get('remaining_fraction')
+            if not isinstance(remaining, (int, float)):
+                continue
+            used_percent = max(0, min(100, round((1.0 - float(remaining)) * 100)))
+            window = (bucket.get('window') or '').lower()
+            mins = 300 if window == '5h' else 10080 if window == 'weekly' else None
+            entry = {'usedPercent': used_percent, 'windowDurationMins': mins, 'resetsAt': _parse_reset_ts(bucket.get('reset_time'))}
+            if window == '5h' and primary is None:
+                primary = entry
+            elif window == 'weekly' and secondary is None:
+                secondary = entry
+            elif primary is None:
+                primary = entry
+            elif secondary is None:
+                secondary = entry
+        if primary is None and secondary is not None:
+            primary, secondary = secondary, None
+        if primary is not None:
+            label = 'Gemini' if is_gemini else (name or 'Gemini')
+            item = {'limitName': label, 'primary': primary}
+            if secondary is not None:
+                item['secondary'] = secondary
+            result[str(index)] = item
+    return {'rateLimitsByLimitId': result}
+
+
+class GeminiAccount:
+    def __init__(self, binary, cwd):
+        self.binary, self.cwd = binary, cwd
+        self.usage = {'rateLimitsByLimitId': {}, 'error': 'Gemini 额度正在读取'}
+        self.usage_at = 0
+
+    def refresh(self):
+        now = time.time()
+        if now - self.usage_at < 120:
+            return
+        self.usage_at = now
+        try:
+            run = subprocess.run([self.binary, 'usage', '--json'], capture_output=True, text=True,
+                                 encoding='utf-8', cwd=self.cwd, timeout=20)
+            if run.returncode != 0:
+                raise ValueError('agy usage exited non-zero')
+            payload = json.loads(run.stdout)
+            if payload.get('status') != 'SUCCESS':
+                raise ValueError(payload.get('error') or 'agy usage failed')
+            self.usage = {**normalize_gemini_usage(payload), 'checkedAt': time.time(), 'stale': False}
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            self.usage = {**self.usage, 'stale': True, 'error': 'Gemini 额度刷新失败，请检查设备登录状态'}
+
+
+class CodexAccount:
+    def __init__(self, binary_fn):
+        self.binary_fn = binary_fn
+        self.usage = {'rateLimitsByLimitId': {}, 'error': 'Codex 额度正在读取'}
+        self.usage_at = 0
+
+    def refresh(self):
+        now = time.time()
+        if now - self.usage_at < 120:
+            return
+        self.usage_at = now
+        process = None
+        try:
+            binary = self.binary_fn()
+            process = subprocess.Popen([binary, 'app-server', '--stdio'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1)
+            process.stdin.write(json.dumps({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {
+                'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}}) + '\n')
+            process.stdin.write(json.dumps({'method': 'initialized'}) + '\n')
+            process.stdin.flush()
+            deadline = time.monotonic() + 15
+            result = None
+            for line in process.stdout:
+                if time.monotonic() > deadline:
+                    break
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get('id') == 1:
+                    if 'error' in msg:
+                        raise ValueError(str(msg['error']))
+                    process.stdin.write(json.dumps({'id': 2, 'method': 'account/rateLimits/read', 'params': {}}) + '\n')
+                    process.stdin.flush()
+                elif msg.get('id') == 2:
+                    if 'error' in msg:
+                        raise ValueError(str(msg['error']))
+                    result = msg.get('result') or {}
+                    break
+            if not result:
+                raise ValueError('empty codex usage response')
+            self.usage = {'rateLimits': result.get('rateLimits'),
+                          'rateLimitsByLimitId': result.get('rateLimitsByLimitId') or {},
+                          'checkedAt': time.time(), 'stale': False}
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            self.usage = {**self.usage, 'stale': True, 'error': 'Codex 额度刷新失败，请检查设备登录状态'}
+        finally:
+            if process is not None:
+                try:
+                    if process.stdin:
+                        process.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+
+
 class ClaudeAccount:
     def __init__(self, binary, cwd):
         self.binary, self.cwd = binary, cwd

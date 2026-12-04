@@ -10,7 +10,7 @@ import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
-from claude_account import ClaudeAccount
+from claude_account import ClaudeAccount, CodexAccount, GeminiAccount
 import subprocess
 import threading
 import time
@@ -33,6 +33,8 @@ for _item in STATE['threads'].values():
     _item.setdefault('native_id', _item['id'])
 MODELS = [{'id': 'default', 'name': 'Claude Code 默认'}, {'id': 'sonnet', 'name': 'Claude Sonnet'}, {'id': 'opus', 'name': 'Claude Opus'}, {'id': 'haiku', 'name': 'Claude Haiku'}]
 ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT))
+GEMINI_ACCOUNT = GeminiAccount(CONFIG['gemini'], str(ROOT)) if GEMINI and CONFIG.get('gemini') else None
+CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
 MAX_FINISHED_JOBS = 200
 ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
@@ -264,6 +266,10 @@ def native_monitor():
 def account_monitor():
     while True:
         ACCOUNT.refresh()
+        if GEMINI_ACCOUNT is not None:
+            GEMINI_ACCOUNT.refresh()
+        if CODEX_ACCOUNT is not None:
+            CODEX_ACCOUNT.refresh()
         time.sleep(10)
 
 
@@ -726,7 +732,12 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == '/models':
                 data = {'models': model_catalog()}
             elif url.path == '/usage':
-                data = {'usageByProvider': {'claude': ACCOUNT.usage}}
+                usage = {'claude': ACCOUNT.usage}
+                if CODEX_ACCOUNT is not None:
+                    usage['codex'] = CODEX_ACCOUNT.usage
+                if GEMINI_ACCOUNT is not None:
+                    usage['gemini'] = GEMINI_ACCOUNT.usage
+                data = {'usageByProvider': usage}
             match = re.fullmatch(r'/jobs/([0-9a-f]{32})', url.path)
             if match and match[1] in STATE['jobs']:
                 job = STATE['jobs'][match[1]]

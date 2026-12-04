@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
-from claude_account import normalize_models, normalize_usage
+from claude_account import normalize_gemini_usage, normalize_models, normalize_usage
 
 
 class AccountTests(unittest.TestCase):
@@ -32,6 +32,41 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(len(limits), 1)
         self.assertEqual(limits[0]['primary']['usedPercent'], 15)
         self.assertIsNone(limits[0]['primary']['resetsAt'])
+
+    def test_gemini_usage_converts_remaining_fractions_and_skips_unused_groups(self):
+        payload = {
+            'status': 'SUCCESS',
+            'command': {
+                'name': 'usage',
+                'data': {
+                    'groups': [
+                        {
+                            'name': 'Gemini Models',
+                            'buckets': [
+                                {'id': 'gemini-weekly', 'window': 'weekly', 'remaining_fraction': 0.5616, 'reset_time': '2026-12-10T08:49:08Z'},
+                                {'id': 'gemini-5h', 'window': '5h', 'remaining_fraction': 0.8744, 'reset_time': '2026-12-04T15:36:59Z'},
+                            ],
+                        },
+                        {
+                            'name': 'Claude and GPT models',
+                            'buckets': [
+                                {'id': '3p-weekly', 'window': 'weekly', 'remaining_fraction': 1, 'reset_time': '1970-01-01T00:00:00Z'},
+                                {'id': '3p-5h', 'window': '5h', 'remaining_fraction': 1, 'reset_time': '1970-01-01T00:00:00Z'},
+                            ],
+                        },
+                    ],
+                },
+            },
+        }
+        data = normalize_gemini_usage(payload)
+        limits = list(data['rateLimitsByLimitId'].values())
+        self.assertEqual(len(limits), 1)
+        self.assertEqual(limits[0]['limitName'], 'Gemini')
+        self.assertEqual(limits[0]['primary']['usedPercent'], 13)
+        self.assertEqual(limits[0]['primary']['windowDurationMins'], 300)
+        self.assertIsNotNone(limits[0]['primary']['resetsAt'])
+        self.assertEqual(limits[0]['secondary']['usedPercent'], 44)
+        self.assertEqual(limits[0]['secondary']['windowDurationMins'], 10080)
 
 
 if __name__ == '__main__':
