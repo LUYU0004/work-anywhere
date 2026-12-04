@@ -26,6 +26,13 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(limits[2]['limitName'], 'Claude · Fable')
         self.assertEqual(limits[2]['primary']['windowDurationMins'], 10080)
 
+    def test_usage_ignores_malformed_reset_timestamp(self):
+        data = normalize_usage({'limits': [{'kind': 'session', 'percent': 15, 'resets_at': 'not-a-timestamp'}]})
+        limits = list(data['rateLimitsByLimitId'].values())
+        self.assertEqual(len(limits), 1)
+        self.assertEqual(limits[0]['primary']['usedPercent'], 15)
+        self.assertIsNone(limits[0]['primary']['resetsAt'])
+
 
 if __name__ == '__main__':
     unittest.main()

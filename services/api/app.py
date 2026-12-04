@@ -30,6 +30,7 @@ PORT = int(os.environ.get("VOICEIDE_PORT", "18996"))
 BRIDGE_TOKEN_FILE = Path(os.environ.get("VOICEIDE_BRIDGE_TOKEN_FILE", "/etc/voiceide-bridge-token"))
 BRIDGE_BASE = "http://127.0.0.1:18997"
 WORKSPACES = Path(os.environ.get("VOICEIDE_WORKSPACES", "/etc/voiceide-workspaces.json"))
+ALLOWED_ORIGIN = os.environ.get("VOICEIDE_ALLOWED_ORIGIN", "https://996.oridock.com")
 OWNER_USER = "lipengwan267"
 TASK_ID = re.compile(r"^[0-9a-f]{32}$")
 LAUNCH_LOCK = threading.Lock()
@@ -46,7 +47,10 @@ def bridge_request(path: str, payload: dict | None = None, *, base: str, token_f
         with urllib.request.urlopen(request, timeout=25) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as exc:
-        return exc.code, json.loads(exc.read())
+        try:
+            return exc.code, json.loads(exc.read())
+        except (OSError, ValueError):
+            return exc.code, {"error": f"桥接服务异常（HTTP {exc.code}）"}
     except (OSError, ValueError, urllib.error.URLError):
         return 503, {"error": "本机 Codex 未连接", "online": False}
 
@@ -132,11 +136,12 @@ class Handler(BaseHTTPRequestHandler):
             thread_id = parse_qs(url.query).get('thread', [''])[0]
             if thread_id and not re.fullmatch(r'[0-9a-f-]{36}', thread_id):
                 return self.send_json(400, {'error': 'Invalid thread'})
-            request = urllib.request.Request(target[0] + '/events?' + urlencode({'thread': thread_id}),
-                headers={'X-Voiceide-Bridge-Token': target[1].read_text(encoding='ascii').strip()})
             try:
+                token = target[1].read_text(encoding='ascii').strip()
+                request = urllib.request.Request(target[0] + '/events?' + urlencode({'thread': thread_id}),
+                    headers={'X-Voiceide-Bridge-Token': token})
                 upstream = urllib.request.urlopen(request, timeout=25)
-            except (OSError, urllib.error.URLError):
+            except (OSError, ValueError, urllib.error.URLError):
                 return self.send_json(503, {'error': '本机 Codex 未连接'})
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
@@ -246,7 +251,13 @@ class Handler(BaseHTTPRequestHandler):
             lines = (artifact / "events.jsonl").read_text(encoding="utf-8").splitlines() if (
                 artifact / "events.jsonl").exists() else []
             offset = min(int(after), len(lines))
-            return self.send_json(200, {"events": [json.loads(line) for line in lines[offset:offset + 100]],
+            parsed = []
+            for line in lines[offset:offset + 100]:
+                try:
+                    parsed.append(json.loads(line))
+                except ValueError:
+                    continue
+            return self.send_json(200, {"events": parsed,
                                         "next": offset + min(100, len(lines) - offset)})
         if not status_file.exists():
             request_file = RUNTIME / "requests" / f"{task_id}.txt"
@@ -271,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
         new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", self.path)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", self.path)
         if match or new_match:
-            if self.headers.get("Origin") not in (None, "https://996.oridock.com"):
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
                 return self.send_json(403, {"error": "Invalid origin"})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.send_json(415, {"error": "JSON required"})
@@ -293,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             return self.send_json(415, {"error": "JSON required"})
         origin = self.headers.get("Origin")
-        if origin and origin != "https://996.oridock.com":
+        if origin and origin != ALLOWED_ORIGIN:
             return self.send_json(403, {"error": "Invalid origin"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -345,5 +356,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(202, {"task_id": task_id, "status": "queued"})
 
 
+class ApiHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    ApiHTTPServer((HOST, PORT), Handler).serve_forever()

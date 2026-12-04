@@ -102,4 +102,16 @@ final class WebAppModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
         }
     }
 
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url, navigationAction.targetFrame == nil {
+            if url.scheme == "https" && url.host == Self.host {
+                webView.load(navigationAction.request)
+            } else {
+                UIApplication.shared.open(url)
+            }
+        }
+        return nil
+    }
+
 }

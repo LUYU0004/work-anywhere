@@ -33,9 +33,15 @@ def normalize_usage(data):
         if kind in ('seven_day_opus', 'seven_day_sonnet'):
             label += ' · ' + kind.rsplit('_', 1)[1].title()
         reset = row.get('resets_at')
+        reset_ts = None
+        if isinstance(reset, str) and reset:
+            try:
+                reset_ts = datetime.fromisoformat(reset.replace('Z', '+00:00')).timestamp()
+            except ValueError:
+                reset_ts = None
         result[str(i)] = {'limitName': label, 'primary': {'usedPercent': percent,
             'windowDurationMins': 300 if session else 10080,
-            'resetsAt': datetime.fromisoformat(reset.replace('Z', '+00:00')).timestamp() if reset else None}}
+            'resetsAt': reset_ts}}
     return {'rateLimitsByLimitId': result}
 
 
@@ -74,5 +80,5 @@ class ClaudeAccount:
                     'Authorization': 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'workanywhere'})
                 with urllib.request.urlopen(request, timeout=8) as response:
                     self.usage = {**normalize_usage(json.load(response)), 'checkedAt': time.time(), 'stale': False}
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError):
                 self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}

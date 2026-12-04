@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
@@ -32,6 +33,9 @@ for _item in STATE['threads'].values():
     _item.setdefault('native_id', _item['id'])
 MODELS = [{'id': 'default', 'name': 'Claude Code 默认'}, {'id': 'sonnet', 'name': 'Claude Sonnet'}, {'id': 'opus', 'name': 'Claude Opus'}, {'id': 'haiku', 'name': 'Claude Haiku'}]
 ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT))
+MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
+MAX_FINISHED_JOBS = 200
+ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 STREAM_LOCK = threading.Lock()
 LIVE_STREAMS = {}
 EVENT_SUBSCRIBERS = set()
@@ -138,7 +142,17 @@ def live_stream_snapshot(thread_id):
         return [dict(m) for m in LIVE_STREAMS.get(thread_id, {}).values() if m.get('text')]
 
 
+def prune_jobs():
+    finished = [j for j in STATE['jobs'].values() if j.get('status') in ('completed', 'failed')]
+    if len(finished) <= MAX_FINISHED_JOBS:
+        return
+    finished.sort(key=lambda j: j.get('created_at', 0))
+    for stale in finished[:-MAX_FINISHED_JOBS]:
+        STATE['jobs'].pop(stale['id'], None)
+
+
 def save():
+    prune_jobs()
     STATE['revision'] += 1
     temporary = STATE_FILE.with_suffix('.tmp')
     temporary.write_text(json.dumps(STATE, ensure_ascii=False), encoding='utf-8')
@@ -187,7 +201,8 @@ def snapshot():
         thread = {k: item[k] for k in ('id', 'title', 'updated_at', 'model')}
         if item.get('archived'):
             thread['title'] += ' · 已归档'
-        thread.update(provider=provider, status={'type': 'active' if active else 'idle'}, runtime_phase='running' if running else 'waiting' if waiting else 'idle',
+        thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
+                      runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
         projects[project_id(provider, cwd)]['threads'].append(thread)
     for project in projects.values():
@@ -305,7 +320,20 @@ def execute(job):
             if job['model'] != 'default':
                 command += ['--model', job['model']]
         process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1, start_new_session=True)
+                                   stderr=subprocess.PIPE, text=True, encoding='utf-8', bufsize=1, start_new_session=True)
+        stderr_tail = deque(maxlen=20)
+        stderr_thread = None
+        if getattr(process, 'stderr', None) is not None:
+            def drain_stderr():
+                try:
+                    for err_line in process.stderr:
+                        cleaned = ANSI_ESCAPE.sub('', err_line).strip()
+                        if cleaned:
+                            stderr_tail.append(cleaned)
+                except (OSError, ValueError):
+                    pass
+            stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+            stderr_thread.start()
         def expire():
             if process.poll() is None:
                 try:
@@ -328,9 +356,16 @@ def execute(job):
                     event = json.loads(line)
                 except ValueError:
                     continue
+                if 'id' in event and 'method' in event:
+                    # Never deadlock waiting on interactive server-to-client requests in headless mode.
+                    try:
+                        send_rpc({'id': event['id'], 'error': {'code': -32601, 'message': 'Interactive requests unsupported'}})
+                    except OSError:
+                        pass
+                    continue
                 if event.get('id') == 1:
                     if 'error' in event:
-                        result = {'is_error': True}
+                        result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
                     params = {'cwd': str(cwd), 'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
                     if job['model'] != 'default':
@@ -343,7 +378,7 @@ def execute(job):
                     continue
                 if event.get('id') == 2:
                     if 'error' in event:
-                        result = {'is_error': True}
+                        result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
                     codex_thread_id = event.get('result', {}).get('thread', {}).get('id') or codex_thread_id
                     with LOCK:
@@ -363,7 +398,7 @@ def execute(job):
                     continue
                 if event.get('id') == 3:
                     if 'error' in event:
-                        result = {'is_error': True}
+                        result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
                     continue
                 method = event.get('method')
@@ -388,11 +423,15 @@ def execute(job):
                             last_assistant_id = msg_id
                         emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
                 elif method == 'turn/completed':
-                    status = (params.get('turn') or {}).get('status')
-                    result = {'is_error': status != 'completed'}
+                    turn_info = params.get('turn') or {}
+                    status = turn_info.get('status')
+                    err_obj = turn_info.get('error') or {}
+                    result = {'is_error': status != 'completed',
+                              **({'error': str(err_obj.get('message') or err_obj)} if err_obj else {})}
                     break
                 elif method == 'error' and not params.get('willRetry'):
-                    result = {'is_error': True}
+                    err_obj = params.get('error') or params
+                    result = {'is_error': True, 'error': str(err_obj.get('message') if isinstance(err_obj, dict) else err_obj)}
             try:
                 process.stdin.close()
             except OSError:
@@ -447,7 +486,9 @@ def execute(job):
                                     emit_stream_done(thread_id, msg_id, phase='commentary')
                     elif event.get('event') == 'result':
                         value = event.get('result', {})
-                        result = {'is_error': value.get('status') != 'SUCCESS', 'result': value.get('response', '').strip()}
+                        result = {'is_error': value.get('status') != 'SUCCESS',
+                                  'result': value.get('response', '').strip(),
+                                  **({'error': str(value['error'])} if value.get('error') else {})}
                     continue
                 if event.get('type') == 'system' and event.get('subtype') == 'init':
                     with LOCK:
@@ -493,7 +534,13 @@ def execute(job):
                 elif event.get('type') == 'result':
                     result = event
             code = process.wait()
+        if stderr_thread is not None:
+            stderr_thread.join(timeout=1)
         if code or not result or result.get('is_error'):
+            detail = (result.get('error') if isinstance(result, dict) else None) or (stderr_tail[-1] if stderr_tail else '')
+            detail = detail.strip()[:180] if isinstance(detail, str) else ''
+            if detail:
+                raise RuntimeError(f'AI 执行未成功：{detail}')
             raise RuntimeError('AI 执行未成功，请检查设备上的登录、额度或任务权限后重试')
         with LOCK:
             final = result.get('result', '')
@@ -537,13 +584,19 @@ def execute(job):
 
 
 def claim_job():
-    # Claim under LOCK, preserving FIFO within each conversation.
+    # Called under LOCK: serialize turns only within the same thread so distinct chats run concurrently.
     busy = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] == 'running'}
-    job = next((j for j in STATE['jobs'].values() if j['status'] == 'waiting'
-                and j['thread_id'] not in busy and not STATE['threads'][j['thread_id']].get('external_active')), None)
-    if job:
-        job['status'] = 'running'
-        save()
+    waiting = sorted(
+        (j for j in STATE['jobs'].values()
+         if j['status'] == 'waiting' and j['thread_id'] not in busy
+         and not STATE['threads'].get(j['thread_id'], {}).get('external_active')),
+        key=lambda j: j.get('created_at', 0),
+    )
+    if not waiting:
+        return None
+    job = waiting[0]
+    job['status'] = 'running'
+    save()
     return job
 
 
@@ -555,6 +608,11 @@ def worker():
                 LOCK.wait(5)
                 continue
         execute(job)
+
+
+class BridgeHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -630,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
                     native = native_sessions.history(item)
                     if native:
                         messages = native
-                except (OSError, ValueError):
+                except (OSError, ValueError, sqlite3.Error):
                     pass
             live = live_stream_snapshot(match[1])
             if live:
@@ -704,6 +762,6 @@ if __name__ == '__main__':
     refresh_native()
     threading.Thread(target=native_monitor, daemon=True).start()
     threading.Thread(target=account_monitor, daemon=True).start()
-    for _ in range(3):
+    for _ in range(MAX_WORKERS):
         threading.Thread(target=worker, daemon=True).start()
-    ThreadingHTTPServer(('127.0.0.1', CONFIG.get('port', 18998)), Handler).serve_forever()
+    BridgeHTTPServer(('127.0.0.1', CONFIG.get('port', 18998)), Handler).serve_forever()

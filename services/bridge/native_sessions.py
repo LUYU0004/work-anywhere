@@ -1,6 +1,7 @@
 """Read the Linux user's native Claude/Codex sessions without modifying their stores."""
 import json
 from collections import OrderedDict
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import threading
@@ -76,7 +77,9 @@ def claude_metadata(path):
 
 def discover():
     found = []
+    seen_claude = set()
     for path in (HOME / '.claude/projects').glob('*/*.jsonl'):
+        seen_claude.add(str(path))
         try:
             uuid.UUID(path.stem)
             item = claude_metadata(path)
@@ -85,26 +88,35 @@ def discover():
                 found.append(item)
         except (OSError, ValueError):
             continue
+    for stale in list(CACHE):
+        if stale not in seen_claude:
+            CACHE.pop(stale, None)
     state = HOME / '.codex/state_5.sqlite'
     if state.exists():
-        with sqlite3.connect(state.as_uri() + '?mode=ro', uri=True, timeout=2) as db:
-            db.row_factory = sqlite3.Row
-            for row in db.execute('SELECT id,cwd,title,updated_at,model,archived,source,rollout_path FROM threads'):
-                cwd = allowed_root(row['cwd'])
-                # Hide spawned helper threads; include all user conversations, including archived ones.
-                if not cwd or 'subagent' in (row['source'] or ''):
-                    continue
-                found.append({'id': row['id'], 'native_id': row['id'], 'provider': 'codex', 'cwd': cwd,
-                              'title': row['title'] or 'Codex 会话', 'updated_at': timestamp(row['updated_at']),
-                              'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
-                              'native_path': row['rollout_path'], 'external_active': False})
-        history = HOME / '.codex/thread_history_1.sqlite'
-        if history.exists():
-            with sqlite3.connect(history.as_uri() + '?mode=ro', uri=True, timeout=2) as db:
-                active = {r[0] for r in db.execute("SELECT DISTINCT thread_id FROM thread_turns WHERE status='inProgress' AND completed_at IS NULL")}
-            for item in found:
-                if item['provider'] == 'codex':
-                    item['external_active'] = item['id'] in active
+        try:
+            with closing(sqlite3.connect(state.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+                db.row_factory = sqlite3.Row
+                for row in db.execute('SELECT id,cwd,title,updated_at,model,archived,source,rollout_path FROM threads'):
+                    cwd = allowed_root(row['cwd'])
+                    # Hide spawned helper threads; include all user conversations, including archived ones.
+                    if not cwd or 'subagent' in (row['source'] or ''):
+                        continue
+                    found.append({'id': row['id'], 'native_id': row['id'], 'provider': 'codex', 'cwd': cwd,
+                                  'title': row['title'] or 'Codex 会话', 'updated_at': timestamp(row['updated_at']),
+                                  'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
+                                  'native_path': row['rollout_path'], 'external_active': False})
+        except (OSError, sqlite3.Error):
+            pass
+        history_db = HOME / '.codex/thread_history_1.sqlite'
+        if history_db.exists():
+            try:
+                with closing(sqlite3.connect(history_db.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+                    active = {r[0] for r in db.execute("SELECT DISTINCT thread_id FROM thread_turns WHERE status='inProgress' AND completed_at IS NULL")}
+                for item in found:
+                    if item['provider'] == 'codex':
+                        item['external_active'] = item['id'] in active
+            except (OSError, sqlite3.Error):
+                pass
     return found
 
 
@@ -179,7 +191,7 @@ def _read_history(item):
     if rollout.is_file():
         return codex_rollout(rollout, item['native_id'])
     dbpath = HOME / '.codex/thread_history_1.sqlite'
-    with sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=2) as db:
+    with closing(sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
         items = {}
         for turn, raw in db.execute('SELECT turn_id,item_json FROM thread_items WHERE thread_id=? ORDER BY rollout_ordinal', (item['native_id'],)):
             row = json.loads(raw)
@@ -271,32 +283,35 @@ def gemini_discover():
         path = base / 'conversation_summaries.db'
         if not path.exists():
             continue
-        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2) as db:
-            db.row_factory = sqlite3.Row
-            for row in db.execute('SELECT * FROM conversation_summaries'):
-                if row['parent_conversation_id'] or row['nesting_depth']:
-                    continue
-                native = base / 'conversations' / (row['conversation_id'] + '.db')
-                if not native.exists():
-                    continue
-                roots = [allowed_root(unquote(urlsplit(uri).path)) for uri in json.loads(row['workspace_uris'])]
-                cwd = next((root for root in roots if root), None)
-                if not cwd:
-                    continue
-                value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
-                         'cwd': cwd, 'title': row['title'] or 'Gemini 会话', 'updated_at': timestamp(row['last_modified_time']),
-                         'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
-                         'external_active': row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')}
-                previous = found.get(value['id'])
-                if previous is None or previous['updated_at'] < value['updated_at']:
-                    found[value['id']] = value
+        try:
+            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+                db.row_factory = sqlite3.Row
+                for row in db.execute('SELECT * FROM conversation_summaries'):
+                    if row['parent_conversation_id'] or row['nesting_depth']:
+                        continue
+                    native = base / 'conversations' / (row['conversation_id'] + '.db')
+                    if not native.exists():
+                        continue
+                    roots = [allowed_root(unquote(urlsplit(uri).path)) for uri in json.loads(row['workspace_uris'])]
+                    cwd = next((root for root in roots if root), None)
+                    if not cwd:
+                        continue
+                    value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
+                             'cwd': cwd, 'title': row['title'] or 'Gemini 会话', 'updated_at': timestamp(row['last_modified_time']),
+                             'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
+                             'external_active': row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')}
+                    previous = found.get(value['id'])
+                    if previous is None or previous['updated_at'] < value['updated_at']:
+                        found[value['id']] = value
+        except (OSError, ValueError, sqlite3.Error):
+            continue
     return list(found.values())
 
 
 def gemini_history(item):
     path = Path(item['native_path']).parent.parent / 'conversation_summaries.db'
     records = []
-    with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2) as db:
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
         rows = db.execute('SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)', (item['native_id'],))
         for user, assistant, user_offsets, assistant_offsets in rows:
             for role, body, offsets in [('user', user, user_offsets), ('assistant', assistant, assistant_offsets)]:
@@ -309,9 +324,18 @@ def gemini_history(item):
                         records.append({'id': item['id'] + ':step:' + str(step), 'role': role, 'text': text[:30000], 'phase': 'final_answer' if role == 'assistant' else None, '_step': step})
     records.sort(key=lambda r: r.pop('_step'))
     # CLI turns are kept by the bridge when its search index has not been populated yet.
+    # Match bridge user prompts against the tail of indexed records so repeating a short
+    # prompt like "继续" never truncates earlier turns in the conversation.
     own = item.get('messages', [])
-    first_user = next((m['text'] for m in own if m['role'] == 'user'), None)
-    if first_user:
-        cut = next((i for i, m in enumerate(records) if m['role'] == 'user' and m['text'] == first_user), len(records))
+    own_users = [m['text'].strip() for m in own if m['role'] == 'user' and m.get('text')]
+    if own_users and records:
+        record_user_positions = [(i, m['text'].strip()) for i, m in enumerate(records) if m['role'] == 'user']
+        cut = len(records)
+        max_k = min(len(own_users), len(record_user_positions))
+        for k in range(max_k, 0, -1):
+            tail_texts = [t for _, t in record_user_positions[-k:]]
+            if tail_texts == own_users[:k]:
+                cut = record_user_positions[-k][0]
+                break
         records = records[:cut]
     return records + own

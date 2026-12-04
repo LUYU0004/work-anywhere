@@ -365,6 +365,123 @@ class BridgeTests(unittest.TestCase):
         finally:
             b.unsubscribe_events(subscriber)
 
+    def test_claim_job_serializes_same_thread_and_runs_distinct_threads_concurrently(self):
+        b = self.bridge
+        first = self.submit()
+        second = self.submit()
+        queued_same = self.submit(first['thread_id'], mode='queue')
+        with b.LOCK:
+            c1 = b.claim_job()
+            c2 = b.claim_job()
+            c3 = b.claim_job()
+            snap = b.snapshot()
+        self.assertEqual({c1['id'], c2['id']}, {first['job_id'], second['job_id']})
+        self.assertIsNone(c3, 'same-thread queued job must wait while thread is already running')
+        by_id = {t['id']: t for t in snap['projects'][0]['threads']}
+        self.assertEqual(by_id[first['thread_id']]['runtime_phase'], 'running')
+        self.assertEqual(by_id[first['thread_id']]['queued_count'], 1)
+        with b.LOCK:
+            b.STATE['jobs'][first['job_id']]['status'] = 'completed'
+            c4 = b.claim_job()
+        self.assertEqual(c4['id'], queued_same['job_id'])
+
+    def test_codex_server_request_replies_with_error_without_hanging(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'run', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+        sent_messages = []
+        class FakeCodexWithServerReq:
+            def __init__(self):
+                self._out_q = __import__('queue').Queue()
+                self.stdin = self
+                self.stdout = self._iter_out()
+                self.stderr = io.StringIO('')
+                self.closed = False
+            def write(self, data):
+                for raw in data.splitlines():
+                    if not raw.strip():
+                        continue
+                    msg = json.loads(raw)
+                    sent_messages.append(msg)
+                    method = msg.get('method')
+                    if method == 'initialize':
+                        self._out_q.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method == 'thread/start':
+                        self._out_q.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-2'}}}))
+                    elif method == 'turn/start':
+                        self._out_q.put(json.dumps({'id': 3, 'result': {'turn': {'id': 't1'}}}))
+                        # Server-to-client approval request that would deadlock if unhandled.
+                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/commandExecution/requestApproval', 'params': {}}))
+                    elif msg.get('id') == 99 and 'error' in msg:
+                        self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'm1', 'type': 'agentMessage', 'text': 'Recovered', 'phase': 'final_answer'}}}))
+                        self._out_q.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}))
+                        self._out_q.put(None)
+            def flush(self): pass
+            def close(self): self.closed = True
+            def _iter_out(self):
+                while True:
+                    item = self._out_q.get(timeout=5)
+                    if item is None:
+                        break
+                    yield item + '\n'
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.closed else None
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: FakeCodexWithServerReq()):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+        self.assertTrue(any(m.get('id') == 99 and m.get('error', {}).get('code') == -32601 for m in sent_messages))
+
+    def test_failed_job_surfaces_stderr_detail_and_prunes_old_jobs(self):
+        b = self.bridge
+        new = self.submit()
+        def failing_process(*args, **kwargs):
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('')
+                stderr = io.StringIO('\x1b[31mError: quota exceeded\x1b[0m\n')
+                def wait(self, timeout=None): return 1
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=failing_process):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
+        self.assertIn('quota exceeded', b.STATE['jobs'][new['job_id']]['error'])
+        # Verify prune_jobs bounds finished job records while preserving active jobs.
+        with b.LOCK:
+            for i in range(b.MAX_FINISHED_JOBS + 25):
+                b.STATE['jobs'][f'done-{i:04d}'] = {'id': f'done-{i:04d}', 'thread_id': new['thread_id'], 'status': 'completed', 'created_at': i}
+            b.STATE['jobs']['active-1'] = {'id': 'active-1', 'thread_id': new['thread_id'], 'status': 'waiting', 'created_at': 0}
+            b.save()
+        finished = [j for j in b.STATE['jobs'].values() if j['status'] in ('completed', 'failed')]
+        self.assertEqual(len(finished), b.MAX_FINISHED_JOBS)
+        self.assertIn('active-1', b.STATE['jobs'])
+
+    def test_history_falls_back_on_sqlite_error(self):
+        import sqlite3
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        path = Path(self.tmp.name) / 'locked.db'
+        path.write_text('')
+        with b.LOCK:
+            b.STATE['threads'][tid]['native_path'] = str(path)
+            b.STATE['threads'][tid]['messages'].append({'id': 'm1', 'role': 'assistant', 'text': 'fallback ok'})
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            with patch.object(b.native_sessions, 'history', side_effect=sqlite3.OperationalError('database is locked')):
+                req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/threads/{tid}',
+                                             headers={'X-Voiceide-Bridge-Token': 'test-token'})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = json.load(resp)
+            self.assertEqual(data['messages'][0]['text'], 'fallback ok')
+        finally:
+            server.shutdown()
+            server.server_close()
+            serving.join(5)
+
 
 if __name__ == '__main__':
     unittest.main()

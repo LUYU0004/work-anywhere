@@ -84,3 +84,24 @@ git -c core.whitespace=cr-at-eol diff --check
 
 - 本机：将 `services/bridge/claude_bridge.py`（及上次未发布的 `services/bridge/native_sessions.py`）发布到 `~/.local/share/workanywhere/`，在无运行任务时重启 `workanywhere-claude.service`。
 - 云端：由管理员将 `apps/mobile/index.html` 发布到 `/opt/voice-ide/apps/mobile/index.html` 后刷新网页。
+
+## 2026-12-04 全仓排查与稳定性/流畅度升级
+
+全仓检查并修复以下问题：
+
+- **原生会话与 SQLite（`services/bridge/native_sessions.py`）**：
+  - 修复多处 `with sqlite3.connect(...)` 未显式关闭连接导致的 FD 泄漏（改为 `contextlib.closing`）。
+  - 修复 `gemini_history()` 重复发送短消息（如“继续”）时从首次匹配截断中间历史的问题，改为按尾部后缀对齐。
+  - 按数据源隔离 `discover()` / `gemini_discover()` 异常，并清理已删除会话的元数据缓存。
+- **217 桥接（`services/bridge/claude_bridge.py`）**：
+  - 升级为按会话串行、跨会话最多 4 并发执行（`claim_job` + 多 worker），输出 `runtime_phase`（`running` / `waiting` / `idle`），不同工具与会话不再互相阻塞。
+  - 修复 Codex `app-server` 收到未预期服务端请求时可能死锁的问题，立即返回 `-32601` 错误响应。
+  - 捕获子进程 `stderr` 尾行与 CLI 返回的错误原因，失败提示更明确；自动裁剪超过 200 条的旧已完成任务，防止 `state.json` 无限膨胀；读取原生历史捕获 `sqlite3.Error` 自动降级；HTTP 服务启用 `daemon_threads` 和 `allow_reuse_address`。
+- **云端 API / 账号额度 / 桌面桥接 / iOS**：
+  - `services/api/app.py`：非 JSON 的桥接 HTTP 错误不再抛 500，`/api/codex/events` 读令牌异常归入 503，`events.jsonl` 容忍半行写入，支持 `VOICEIDE_ALLOWED_ORIGIN` 环境变量并启用 `daemon_threads`。
+  - `services/bridge/claude_account.py`：容错异常 `resets_at` 时间戳与缺失凭据字段。
+  - `services/bridge/desktop_bridge.py`：启用 `daemon_threads` 和 `allow_reuse_address`。
+  - `apps/ios/Working996/WebAppModel.swift`：补齐 `createWebViewWith`，修复 iOS 端点击 `target="_blank"` Markdown 链接无响应问题。
+- **网页端（`apps/mobile/index.html`）**：
+  - 修复桌面端切换 AI 工具时右侧仍残留旧工具聊天内容和旧 SSE 订阅的问题；SSE 重连后立刻恢复标题栏同步状态。
+  - 输入框支持自动换行与多行自增高（最高 132px），支持 `Ctrl/Cmd+Enter` 快捷提交与确认。

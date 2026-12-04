@@ -579,8 +579,13 @@ def keep_tunnel() -> None:
         time.sleep(5)
 
 
+class DesktopBridgeHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 if __name__ == "__main__":
     TOKEN_FILE.read_text(encoding="ascii")
     restore_queue()
     threading.Thread(target=keep_tunnel, daemon=True).start()
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    DesktopBridgeHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

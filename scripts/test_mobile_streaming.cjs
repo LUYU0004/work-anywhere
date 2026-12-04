@@ -189,8 +189,22 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       return n && n.classList.contains('streaming') && n._rawText === 'Already streaming...';
     });
 
+    // Verify Ctrl+Enter shortcut opens confirmation dialog cleanly.
+    await page.fill('#reply', 'Shortcut submit test');
+    await page.locator('#reply').press('Control+Enter');
+    await page.waitForFunction(() => document.querySelector('#confirmDialog').open);
+    assert.equal(await page.locator('#confirmText').inputValue(), 'Shortcut submit test');
+    await page.click('#confirmBack');
+
+    // Verify switching provider on desktop clears the previous provider's open chat pane.
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.locator('#providerSwitch [data-provider="claude"]').click();
+    await page.waitForFunction(() => !document.querySelector('#empty').classList.contains('hidden')
+      && document.querySelector('#composerWrap').classList.contains('hidden')
+      && document.querySelectorAll('#messages .bubble').length === 0);
+
     assert.deepEqual(errors, []);
-    console.log('PASS: paced streaming, split-tail markdown stability, scroll lock & jump button, no redundant DOM rebuilds, zero-duplicate reconciliation, reconnect snapshot');
+    console.log('PASS: paced streaming, split-tail markdown stability, scroll lock & jump button, no redundant DOM rebuilds, zero-duplicate reconciliation, reconnect snapshot, shortcuts, desktop provider reset');
   } finally {
     await browser.close();
     for (const res of sseClients.values()) res.end();
