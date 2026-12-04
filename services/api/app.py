@@ -1,5 +1,6 @@
 """Private mobile workbench API. Nginx must authenticate every request."""
 
+import gzip
 import json
 import html
 import os
@@ -103,26 +104,37 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def send_json(self, status: int, data: object) -> None:
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    def _write_body(self, status: int, content_type: str, body: bytes, cache_control: str = "no-store",
+                    extra_headers: list[tuple[str, str]] | None = None) -> None:
+        accept = self.headers.get("Accept-Encoding", "")
+        compressed = False
+        if len(body) >= 512 and "gzip" in accept.lower() and not content_type.startswith("application/zip"):
+            body = gzip.compress(body, compresslevel=5)
+            compressed = True
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
+        if extra_headers:
+            for key, value in extra_headers:
+                self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path: Path, content_type: str, download_name: str | None = None) -> None:
+    def send_json(self, status: int, data: object) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self._write_body(status, "application/json; charset=utf-8", body, "no-store")
+
+    def send_file(self, path: Path, content_type: str, download_name: str | None = None,
+                  cache_control: str = "no-store") -> None:
         body = path.read_bytes()
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
+        headers = [("X-Content-Type-Options", "nosniff")]
         if download_name:
-            self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
-        self.end_headers()
-        self.wfile.write(body)
+            headers.append(("Content-Disposition", f'attachment; filename="{download_name}"'))
+        self._write_body(200, content_type, body, cache_control, headers)
 
     def do_GET(self) -> None:
         url = urlsplit(self.path)
@@ -184,7 +196,9 @@ class Handler(BaseHTTPRequestHandler):
             code, data = self.bridge_request("/jobs/" + match.group(1) + "?after=" + after)
             return self.send_json(code, data)
         if path == "/assets/markdown-it.min.js":
-            return self.send_file(ROOT / "apps" / "mobile" / "vendor" / "markdown-it.min.js", "application/javascript; charset=utf-8")
+            return self.send_file(ROOT / "apps" / "mobile" / "vendor" / "markdown-it.min.js",
+                                  "application/javascript; charset=utf-8",
+                                  cache_control="public, max-age=86400")
         if path == "/" and not self.bridge_target():
             name = html.escape(self.workspace()[0])
             body = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'

@@ -91,9 +91,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.addInitScript(() => localStorage.setItem('workanywhere-provider', 'gemini'));
 
     await page.goto(`http://127.0.0.1:${port}/`);
+    // Closed project accordion lazily defers rendering its thread buttons until opened.
+    await page.waitForSelector('.project summary');
+    assert.equal(await page.locator('.project .thread').count(), 0, 'closed project should lazily defer thread buttons');
     await page.locator('.project summary').click();
     await page.locator('.project .thread').filter({ hasText: 'Stream test' }).click();
     await page.waitForFunction(() => document.querySelectorAll('#messages .bubble').length === 1);
+    // Tag the sidebar thread button to verify clicking another thread toggles .active in-place without rebuilding sidebar.
+    await page.evaluate(() => { document.querySelector('.project .thread')._sidebarKeep = 'kept'; });
     // Wait for SSE client connection for threadId.
     const start = Date.now();
     while (!sseClients.has(threadId) && Date.now() - start < 3000) await new Promise(r => setTimeout(r, 20));
@@ -181,13 +186,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       return vp.scrollHeight - vp.scrollTop - vp.clientHeight < 10 && document.querySelector('#jumpBottom').classList.contains('hidden');
     });
 
-    // Open second thread mid-stream and verify snapshot catchup works immediately.
+    // Open second thread mid-stream and verify snapshot catchup works immediately & sidebar was NOT rebuilt.
     await page.locator('#back').click();
     await page.locator('.project .thread').filter({ hasText: 'Snapshot test' }).click();
     await page.waitForFunction(() => {
       const n = document.querySelector('[data-message-id="snap-1"]');
       return n && n.classList.contains('streaming') && n._rawText === 'Already streaming...';
     });
+    assert.equal(await page.evaluate(() => document.querySelector('.project .thread')._sidebarKeep), 'kept', 'switching threads should highlight in-place without rebuilding sidebar');
 
     // Verify Ctrl+Enter shortcut opens confirmation dialog cleanly.
     await page.fill('#reply', 'Shortcut submit test');

@@ -482,6 +482,23 @@ class BridgeTests(unittest.TestCase):
             server.server_close()
             serving.join(5)
 
+    def test_targeted_save_does_not_push_history_change_to_other_threads(self):
+        b = self.bridge
+        first = self.submit()
+        second = self.submit()
+        sub_a = b.subscribe_events(first['thread_id'])
+        sub_b = b.subscribe_events(second['thread_id'])
+        try:
+            with b.LOCK:
+                b.save({'history': True}, thread_ids={first['thread_id']})
+            ev_a = sub_a.drain(0.05)
+            ev_b = sub_b.drain(0.05)
+            self.assertTrue(any(k == 'changes' and p.get('history') for k, p in ev_a))
+            self.assertFalse(any(k == 'changes' and p.get('history') for k, p in ev_b))
+        finally:
+            b.unsubscribe_events(sub_a)
+            b.unsubscribe_events(sub_b)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -83,12 +83,19 @@ def unsubscribe_events(subscriber):
         EVENT_SUBSCRIBERS.discard(subscriber)
 
 
-def publish_changes(changes=None):
-    payload = changes or {'projects': True, 'history': True, 'jobs': True}
+def publish_changes(changes=None, thread_ids=None):
+    base = {'projects': True, 'history': True, 'jobs': True} if changes is None else changes
+    if not base:
+        return
     with STREAM_LOCK:
         subscribers = list(EVENT_SUBSCRIBERS)
     for subscriber in subscribers:
-        subscriber.push('changes', payload)
+        if thread_ids is not None and subscriber.thread_id not in thread_ids:
+            filtered = {k: v for k, v in base.items() if k != 'history'}
+            if filtered:
+                subscriber.push('changes', filtered)
+        else:
+            subscriber.push('changes', base)
 
 
 def emit_stream_delta(thread_id, message_id, delta, phase=''):
@@ -151,7 +158,7 @@ def prune_jobs():
         STATE['jobs'].pop(stale['id'], None)
 
 
-def save():
+def save(changes=None, thread_ids=None):
     prune_jobs()
     STATE['revision'] += 1
     temporary = STATE_FILE.with_suffix('.tmp')
@@ -159,7 +166,7 @@ def save():
     temporary.chmod(0o600)
     temporary.replace(STATE_FILE)
     LOCK.notify_all()
-    publish_changes()
+    publish_changes(changes, thread_ids=thread_ids)
 
 
 def project_id(provider, cwd):
@@ -191,10 +198,14 @@ def model_catalog():
 
 def snapshot():
     projects = catalog()
+    jobs_by_thread = {}
+    for j in STATE['jobs'].values():
+        if j['status'] in ('running', 'waiting'):
+            jobs_by_thread.setdefault(j['thread_id'], []).append(j)
     for item in STATE['threads'].values():
         provider = item.get('provider', 'claude')
         cwd = item.get('cwd', str(ROOT))
-        jobs = [j for j in STATE['jobs'].values() if j['thread_id'] == item['id']]
+        jobs = jobs_by_thread.get(item['id'], ())
         running = item.get('external_active', False) or any(j['status'] == 'running' for j in jobs)
         waiting = any(j['status'] == 'waiting' for j in jobs)
         active = running or waiting
@@ -220,14 +231,14 @@ def refresh_native():
         found += native_sessions.gemini_discover()
     with LOCK:
         by_native = {(item.get('provider', 'claude'), item.get('native_id', item['id'])): item for item in STATE['threads'].values()}
-        changed = False
+        changed_threads = set()
         for source in found:
             key = (source['provider'], source['native_id'])
             item = by_native.get(key)
             if item is None:
                 item = {**source, 'messages': [], 'imported': True}
                 STATE['threads'][item['id']] = item
-                changed = True
+                changed_threads.add(item['id'])
             else:
                 active = any(j['thread_id'] == item['id'] and j['status'] == 'running' for j in STATE['jobs'].values())
                 for field in ['native_path', 'cwd', 'archived', 'external_active'] + (['updated_at', 'title', 'model'] if item.get('imported') and not active else []):
@@ -236,9 +247,9 @@ def refresh_native():
                         value = False
                     if item.get(field) != value:
                         item[field] = value
-                        changed = True
-        if changed:
-            save()
+                        changed_threads.add(item['id'])
+        if changed_threads:
+            save({'projects': True, 'history': True}, thread_ids=changed_threads)
 
 
 def native_monitor():
@@ -284,7 +295,7 @@ def submit(thread_id, payload, project=None):
     job_id = uuid.uuid4().hex
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
                              'input_text': text, 'model': model, 'created_at': time.time()}
-    save()
+    save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     return {'job_id': job_id, 'thread_id': thread_id, 'status': 'waiting'}
 
 
@@ -297,7 +308,7 @@ def execute(job):
         item['model'] = job['model']
         item['messages'].append({'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']})
         resume = item['resumable']
-        save()
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     provider = item.get('provider', 'claude')
     native_id = item.get('native_id', thread_id)
     cwd = Path(item.get('cwd', str(ROOT)))
@@ -384,7 +395,7 @@ def execute(job):
                     with LOCK:
                         item['native_id'] = codex_thread_id
                         item['resumable'] = True
-                        save()
+                        save({})
                     turn_params = {
                         'threadId': codex_thread_id,
                         'input': [{'type': 'text', 'text': job['input_text']}],
@@ -419,7 +430,7 @@ def execute(job):
                                 item['messages'].append({'id': msg_id, 'role': 'assistant',
                                                          'phase': phase, 'text': text[:30000]})
                                 item['updated_at'] = time.time()
-                                save()
+                                save({'history': True}, thread_ids={thread_id})
                             last_assistant_id = msg_id
                         emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
                 elif method == 'turn/completed':
@@ -462,7 +473,7 @@ def execute(job):
                         with LOCK:
                             item['native_id'] = event['conversation_id']
                             item['resumable'] = True
-                            save()
+                            save({})
                     elif event.get('event') == 'step_update':
                         su = event.get('step_update') or {}
                         if su.get('step_type') == 'agent_response':
@@ -479,7 +490,7 @@ def execute(job):
                                         item['messages'].append({'id': msg_id, 'role': 'assistant',
                                                                  'phase': 'commentary', 'text': text[:30000]})
                                         item['updated_at'] = time.time()
-                                        save()
+                                        save({'history': True}, thread_ids={thread_id})
                                     last_assistant_id = msg_id
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
@@ -493,7 +504,7 @@ def execute(job):
                 if event.get('type') == 'system' and event.get('subtype') == 'init':
                     with LOCK:
                         item['resumable'] = True
-                        save()
+                        save({})
                 elif event.get('type') == 'stream_event':
                     inner = event.get('event') or {}
                     itype = inner.get('type')
@@ -523,7 +534,7 @@ def execute(job):
                             item['messages'].append({'id': final_id, 'role': 'assistant',
                                                      'phase': phase, 'text': text[:30000]})
                             item['updated_at'] = time.time()
-                            save()
+                            save({'history': True}, thread_ids={thread_id})
                         last_assistant_id = final_id
                         if claude_stream_id:
                             emit_stream_done(thread_id, claude_stream_id, final_text=text, phase=phase, final_id=final_id)
@@ -580,7 +591,7 @@ def execute(job):
                                      'phase': 'turn_completed' if job['status'] == 'completed' else 'turn_failed',
                                      'text': '本轮已完成' if job['status'] == 'completed' else job.get('error', '执行失败'),
                                      'completed_at': time.time()})
-            save()
+            save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
 
 
 def claim_job():
@@ -596,7 +607,7 @@ def claim_job():
         return None
     job = waiting[0]
     job['status'] = 'running'
-    save()
+    save({'projects': True, 'jobs': True}, thread_ids={job['thread_id']})
     return job
 
 
