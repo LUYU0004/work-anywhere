@@ -1,7 +1,7 @@
 # 218 Claude、Codex、Gemini 接入
 
 - 设备：`cil-ami-gpu2`，局域网地址 `10.96.176.218`，Linux 用户 `jghuang`。217 可用密钥免密 SSH 登录。
-- 状态：桥接已安装，在 218 本机验证通过，还没有连到云端。网页上暂时看不到 218。
+- 状态：桥接已安装，在 218 本机验证通过；217/218 切换功能已发布（2026-12-05）。云端隧道还没建立，账号配置也还没改，网页上暂时看不到 218。
 
 ## 运行方式
 
@@ -25,12 +25,14 @@
 
 ## 待办
 
-1. 云端隧道：把云端 `127.0.0.1:18999` 转发到 218 的 `127.0.0.1:18998`。这一步需要管理员操作，有两种做法：
-   - 218 登录 Tailscale 后由云端直连，与 217 的做法相同。218 已安装 Tailscale 但未登录，`tailscale up` 需要 sudo。
-   - 经 217 跳转：`ssh -J jghuang@100.81.183.30 jghuang@10.96.176.218`。不需要在 218 登录 Tailscale，但 217 关机时 218 也会断开。
-
-   两种做法都需要：把云端隧道私钥对应的公钥加入 218 的 `~/.ssh/authorized_keys`；把 218 的令牌 `~/.config/workanywhere/token` 通过安全途径复制到云端的一个 root 专属文件中。令牌不得提交到仓库。
-2. 多机器路由：代码已完成（设计见 `docs/superpowers/specs/2026-12-05-machine-switch-design.md`），等待发布。发布 `app.py` 和网页后，由管理员把 `/etc/voiceide-workspaces.json` 中的 `jontyhuang` 改为机器列表：
+1. 云端隧道：把云端 `127.0.0.1:18999` 转发到 218 的 `127.0.0.1:18998`，服务名 `workanywhere-jonty-218-tunnel.service`，与 217 的隧道相同，由云端经 Tailscale 直连 218。需要管理员操作。截至 2026-12-05 的进展：
+   - 218 已登录 Tailscale（`100.94.8.104`），并已共享给管理员账号 `lipengwan267@gmail.com`。在 218 上执行 `tailscale status --json`，能看到云端机器 `100.99.240.24` 作为共享对象在线。
+   - 云端隧道私钥（注释 `workanywhere-jonty-6h100`，与 217 上的是同一把）的公钥已加入 218 的 `~/.ssh/authorized_keys`。
+   - 218 的 ED25519 主机指纹：`SHA256:NoGvR0FGY4QOKBNQNyjDE84a3f9K87LTGLECT27kvwc`。
+   - 管理员第一次执行时，在第 1 步失败（云端 `tailscale ping` 返回 `no matching peer`），当时 218 还没共享。共享生效后需要从第 1 步重新执行。
+   - 隧道建立后，还要把 218 的令牌 `~/.config/workanywhere/token` 经 SSH 复制为云端的 `/etc/voiceide-jonty-218-token`，属主和权限与 `/etc/voiceide-jonty-token` 相同。令牌不得提交到仓库。
+   - 判断隧道是否已建立：在 218 上执行 `ss -tn state established "( sport = :22 )"`，看是否有来自 `100.99.240.24` 的连接。
+2. 多机器路由：已发布（2026-12-05，main `694f6ec`，设计见 `docs/superpowers/specs/2026-12-05-machine-switch-design.md`）。隧道和令牌就绪后，由管理员把 `/etc/voiceide-workspaces.json` 中的 `jontyhuang` 改为机器列表：
 
    ```json
    "jontyhuang": {
