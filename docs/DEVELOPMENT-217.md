@@ -456,3 +456,11 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 已部署（2026-12-06）：218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T072718-codex-fixes`）；217 由 `deploy-bridge-when-idle.sh 7a00b98 codex-fixes` 在空闲时替换。网页发布前确认线上文件都与 `0fc8c47` 一致，云端备份 `jonty-20261206T072741-042afa`。
 
 第二批待做：子代理汇报（`agent_message`，无 role）显示为最终回复；旧会话最终回复带 `<oai-mem-citation>` 显示两遍；线程在 rollout 写出前就标为可续接；标题不用 `name`、可跨多行；停止的轮次无「已中断」、`<turn_aborted>` 显示为用户消息；网页任务刚结束约 4 秒误显示为电脑上运行中。
+
+## 2026-12-06 工具切换按钮上显示各工具的新回复和运行中
+
+CLI 工作区的工具切换（Codex / Gemini / Claude Code）每个按钮右上角显示角标：蓝色数字是这台机器上该工具有新回复、尚未查看的会话数，绿色闪烁圆点表示该工具有任务在运行；规则与「已结束 · 未读」「正在运行」分区相同（`completionUnread`、`isRunning`），当前工具也显示。悬停和读屏文字如「Claude Code · 1 条新回复 · 1 个运行中」。`renderToolBadges()` 在每次 `renderSidebar()` 末尾更新；角标绝对定位在按钮角上，不挤占工具名（第一版放在文字后面，1280 宽度下工具名被截成「C…」，改为角标）。其他机器的情况仍在机器按钮上。
+
+验证：新增 `scripts/test_mobile_tool_badges.cjs`（修改前失败），全部浏览器测试和 Python 测试 137 项通过；亮色、暗色 390 与 1280 宽度截图检查。`scripts/test_mobile_scroll_position.cjs` 在高负载下偶发失败（差 26px），改动前的 `3acb712` 跑 4 次全过、改动后 4 次失败 1 次，与此前在 `0fc8c47` 上看到的同一失败一致，本改动不涉及聊天区滚动。
+
+已部署（2026-12-06）：main（`f2fd6ea`）用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `3acb712` 一致，云端备份 `jonty-20261206T073907-1f620b`。只改网页，桥接不变。
