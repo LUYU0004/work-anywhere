@@ -1,10 +1,8 @@
-"""Regenerate the dependency-free Work Anywhere Xcode project and icon."""
+"""Regenerate the dependency-free Work Anywhere Xcode project; the icon comes from scripts/render_app_icon.cjs."""
 
 from pathlib import Path
 import hashlib
 import json
-
-from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
 APP = ROOT / "Working996"
@@ -132,13 +130,6 @@ icon_dir.mkdir(parents=True, exist_ok=True)
     "images": [{"filename": "AppIcon.png", "idiom": "universal", "platform": "ios",
                 "size": "1024x1024"}], "info": {"author": "xcode", "version": 1}
 }, indent=2) + "\n", encoding="utf-8")
-image = Image.new("RGB", (1024, 1024), (247, 248, 245))
-draw = ImageDraw.Draw(image)
-draw.rounded_rectangle((92, 92, 932, 932), radius=210, fill=(46, 60, 52))
-font_paths = (Path("C:/Windows/Fonts/segoeuib.ttf"),
-              Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"))
-font_path = next((path for path in font_paths if path.exists()), None)
-font = ImageFont.truetype(str(font_path), 300) if font_path else ImageFont.load_default()
-draw.text((512, 505), "WA", font=font, anchor="mm", fill=(255, 255, 255))
-image.save(icon_dir / "AppIcon.png")
+if not (icon_dir / "AppIcon.png").is_file():
+    print("AppIcon.png is missing: run `node scripts/render_app_icon.cjs` to draw it from apps/ios/AppIcon.svg")
 print(f"Generated Working996.xcodeproj with {len(sources)} Swift files")
