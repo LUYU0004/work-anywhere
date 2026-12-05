@@ -1303,8 +1303,9 @@
       for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming);
       $('messages').append(fragment);renderQuestions();scrollToBottom(false);
       // A copy read after the session's last activity already shows the finished turn.
-      if(cacheFresh(selectedThread.id))markViewed(selectedThread.id);
-      queueSync({history:true});
+      if(cacheFresh(selectedThread.id)){markViewed(selectedThread.id);queueSync({history:true})}
+      // An older copy may lack turns that the latest page no longer reaches: it stays on screen until a whole first page replaces it.
+      else await loadHistory(false);
     }else{$('messages').replaceChildren(renderHistorySkeleton());await loadHistory(false)}
   }
   async function loadHistory(older=false,automatic=false){
@@ -1324,7 +1325,10 @@
       reconcilePending(id,data.messages);
       if(automatic)$('threadProject').textContent=(selectedProject?.name||'Codex')+' · 自动同步中';
       const box=$('messages'),viewport=$('history'),nearBottom=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<120;
-      if(automatic){
+      // The latest page is merged only when it reaches the cached messages or is the whole history; otherwise it replaces them as a new first page, so no turns go missing in between.
+      const cachedIds=new Set((threadCache.get(id)?.messages||[]).map(item=>item.id));
+      if(automatic&&data.messages.some(item=>item.role==='assistant'||item.phase?.startsWith('turn_')))clearLiveStatus();
+      if(automatic&&(!data.next_cursor||data.messages.some(item=>cachedIds.has(item.id)))){
         const existing=new Map([...box.children].map(node=>[node.dataset.messageId,node]));let changed=false;
         const streamingNodes=[...box.children].filter(node=>node.dataset.streaming);
         const cached=threadCache.get(id)||{messages:[],nextCursor:historyCursor};
@@ -1357,7 +1361,6 @@
           if(index===undefined){cachedById.set(item.id,cached.messages.length);cached.messages.push(item)}
           else cached.messages[index]=item;
         }
-        if(data.messages.some(item=>item.role==='assistant'||item.phase?.startsWith('turn_')))clearLiveStatus();
         cached.updatedAt=listed;cacheThread(id,cached);storeThread(id);renderQuestions();markViewed(id);
         if(changed&&stickToBottom&&nearBottom)scrollToBottom(false);
         else updateJumpButton();

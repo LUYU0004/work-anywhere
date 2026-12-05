@@ -36,7 +36,7 @@ async function start(browser,threads,machines=null){
   if(path.startsWith('/api/codex/threads/')){
    server.active++;server.peak=Math.max(server.peak,server.active);
    // A read the page aborted (a machine switch) can no longer be answered.
-   try{if(server.delay)await sleep(server.delay);return await route.fulfill({json:server.reply(path.split('/').pop(),entry.machine)}).catch(()=>{})}finally{server.active--}
+   try{if(server.delay)await sleep(server.delay);return await route.fulfill({json:server.reply(path.split('/').pop(),entry.machine,url.searchParams)}).catch(()=>{})}finally{server.active--}
   }
   if(path==='/api/auth/session')return route.fulfill({json:{remembered:true}});
   return route.fulfill({json:{}});
@@ -269,6 +269,55 @@ async function twoMachines(browser){
  }finally{await context.close()}
 }
 
+// A session that moved on while its cached copy aged: the page must never show the copy and the latest page with turns missing between.
+// codex: the Windows bridge, limit=N is the last N turns. multi: the CLI bridge, limit=N is the last N*10 messages.
+async function staleCacheGap(browser,backend){
+ const recent=Array.from({length:7},(_,i)=>thread(i+2,{updated_at:5000+i,...(backend==='multi'?{provider:'claude'}:{})}));
+ const quiet=thread(1,{updated_at:1001,...(backend==='multi'?{provider:'claude'}:{})});// never running, unread or among the five most recent
+ const {context,page,server,errors}=await start(browser,[quiet,...recent]);
+ if(backend==='multi')server.listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true}],
+  projects:[{id:'c',name:'project',provider:'claude',root:'/home/u/project',threads:server.listing.projects[0].threads}]};
+ const per=backend==='multi'?10:1,cursorAt=start=>start?(backend==='multi'?String(start):'c'+start):null;
+ let total=5*per;
+ const all=()=>Array.from({length:total},(_,i)=>({id:backend==='multi'?'m'+(i+1):'turn'+(i+1)+':item',role:i%2?'assistant':'user',text:'Message '+(i+1)}));
+ server.reply=(id,machine,query)=>{
+  if(id!==tid(1))return {messages:[{id:'x-'+id,role:'assistant',text:'x'}],next_cursor:null};
+  const messages=all(),end=query.has('cursor')?Number(String(query.get('cursor')).replace('c','')):messages.length,start=Math.max(0,end-Number(query.get('limit'))*per);
+  return {messages:messages.slice(start,end),next_cursor:cursorAt(start)};
+ };
+ const advance=(count,time)=>{total+=count*per;server.listing.projects[0].threads[0].updated_at=time};
+ const settled=()=>page.waitForFunction(()=>!projectBusy&&!historyBusy&&!prefetchActive&&!prefetchQueue.length).then(()=>sleep(400));
+ const check=async label=>{
+  const shown=await page.evaluate(()=>[...document.querySelectorAll('#messages [data-message-id]')].map(node=>node.dataset.messageId));
+  const cached=await page.evaluate(id=>{const entry=threadCache.get(id);return {ids:entry.messages.map(m=>m.id),cursor:entry.nextCursor}},tid(1));
+  const ids=all().map(m=>m.id),first=ids.length-shown.length;
+  assert.deepEqual(shown,ids.slice(first),label+': the page shows the newest messages without a gap: '+shown.join(','));
+  assert.deepEqual(cached,{ids:ids.slice(first),cursor:cursorAt(first)},label+': the cache matches, with the cursor of its first message');
+ };
+ try{
+  await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length===1);
+  await openSession(page,tid(1));await page.waitForSelector(`[data-message-id="${all().at(-1).id}"]`);await settled();
+
+  // The session advances on the computer; the page comes back with no session open and opens the old copy.
+  advance(5,2000);
+  await page.evaluate(()=>sessionStorage.clear());await page.reload();
+  await page.waitForFunction(id=>projects.length===1&&threadCache.has(id),tid(1));await settled();
+  await openSession(page,tid(1));await settled();
+  await check('opening an out-of-date copy');
+
+  // It advances again and the page reloads into it: the remembered tail and the early request meet the same way.
+  advance(15,3000);
+  await page.reload();await page.waitForFunction(()=>projects.length===1);await settled();
+  await check('reloading into an out-of-date session');
+
+  // A latest page that overlaps the copy is merged into it.
+  advance(1,4000);
+  await page.evaluate(()=>queueSync({history:true}));await page.waitForSelector(`[data-message-id="${all().at(-1).id}"]`);await settled();
+  await check('a sync that overlaps');
+  assert.deepEqual(errors,[]);
+ }finally{await context.close()}
+}
+
 async function withoutIndexedDb(browser){
  const {context,page,errors}=await start(browser,[thread(1)]);
  try{
@@ -291,6 +340,8 @@ async function withoutIndexedDb(browser){
   await withoutIndexedDb(browser);
   await backgroundPrefetch(browser);
   await twoMachines(browser);
-  console.log('PASS: switching back syncs before the stream reconnects and again after; a reload requests the open session with the list, once; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out; running, unread and recent sessions are prefetched 8 per round, 2 at a time, only while visible; with two machines prefetches follow the machine on screen and stop at a switch');
+  await staleCacheGap(browser,'codex');
+  await staleCacheGap(browser,'multi');
+  console.log('PASS: switching back syncs before the stream reconnects and again after; a reload requests the open session with the list, once; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out; running, unread and recent sessions are prefetched 8 per round, 2 at a time, only while visible; with two machines prefetches follow the machine on screen and stop at a switch; an out-of-date copy never shows with turns missing');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
