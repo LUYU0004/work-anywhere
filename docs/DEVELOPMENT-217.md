@@ -277,7 +277,7 @@ git -c core.whitespace=cr-at-eol diff --check
 
 验证：新增 `scripts/test_mobile_command_fold.cjs`（手机 CLI 工作区与电脑 Windows 工作区：分组与摘要、展开与单项输出、选中文字不收回、键盘、重新渲染保留状态、切换会话收起、运行中提示、停在底部、加载更早消息时视口不动）。去掉恢复滚动的那一行，测试报告位移 640px。`scripts/test_mobile_jobs.cjs` 在 Node vm 里运行页面脚本，补上了 `MutationObserver` 和 `queueMicrotask`。Python 测试、22 个浏览器测试、`test_web_login.py` 全部通过；手机和电脑、浅色和深色主题截图检查过。
 
-main 上原本就有的两个滚动问题，与折叠无关，这次没有改：
+main 上原本就有的两个滚动问题，与折叠无关，当时没有改（已在下文「滚动位置修复」中修复）：
 
 - 打开长会话后不在最底部：屏幕外的气泡用 `content-visibility:auto`，按 84px 估算高度，真实高度算出来后底部位置会变。同样 60 条消息的测试会话，main 上离底部 988px，折叠后 71px（大部分命令气泡已隐藏，估算误差变小）。
 - 加载到最早一页时，「加载更早的消息」按钮隐藏，视图上移约 52px。
@@ -285,3 +285,15 @@ main 上原本就有的两个滚动问题，与折叠无关，这次没有改：
 部署只需发布 `apps/mobile/index.html`，桥接不重启。
 
 已部署（2026-12-05 21:48）：在 main（`beec94d`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希都与该提交一致。发布前发现线上 `index.html`（sha256 `ba17c036…`）已不是 21:00 发布的 main 版本，本机所有提交、worktree 和 GitHub `origin` 里都找不到它，其余 7 个文件仍与 main 一致；推测是从这台机器以外发布的。Jonty 要求更新后，用 `--prepare` 接受当时的线上版本再发布，被替换的文件在云端备份 `jonty-20261205T214841-ec32ed` 里，需要时由管理员取回合并。
+
+## 2026-12-05 滚动位置修复
+
+修了两个滚动问题：打开长会话时不在最底部；往上加载到最早一页时画面会跳。查下来有三个原因，各修一处：
+
+- **「停在底部」只滚一次**：页面只在画出消息时滚到底一次，之后内容或可视区域再变高或变矮（输入框上方出现提示、输入框变高、高度晚到），就离开了底部，`stickToBottom` 却仍为 true。现在用 `ResizeObserver` 观察 `#history`、`#messages`、`#live`，只要还处于「停在底部」，大小一变就重新滚到底；用户已往上翻时不动。
+- **「加载更早的消息」按钮隐藏太晚**：加载到最早一页时，代码先按新增内容补偿滚动位置，之后才隐藏按钮（32px 加 20px 间距），画面上移 52px。现在先切换按钮，再测量和补偿。
+- **`content-visibility:auto`**：屏幕外的气泡按 84px 估算高度，真实高度出来后画面会移动。Chrome 有滚动锚定，能掩盖这一点；Safari 的滚动锚定直到 2025 年仍不可靠。模拟 Safari（关掉锚定）时，加载最早一页画面跳 745px，打开长会话离底部 2449px。所以去掉了这条规则，并在原位置留注释说明原因。代价：200 条带格式的长回复，在 CPU 降速 4 倍时整页重新排版约 60ms（原来约 10ms），只在打开会话、弹出键盘、旋转屏幕时发生；命令折叠已经让大部分命令气泡不参与排版。
+
+验证：新增 `scripts/test_mobile_scroll_position.cjs`（手机和电脑，关掉 Chrome 的滚动锚定以模拟 Safari）：打开长会话停在底部、输入框变高仍在底部、往上翻后不被拉动、加载最早一页时画面不动。三处修复分别撤掉时，测试分别报告差 26px、跳 52px、跳 745px。`scripts/test_mobile_command_fold.cjs` 去掉了原先绕开这两个问题的写法，改按真实配置测试。`scripts/test_mobile_jobs.cjs` 的 vm 环境补上 `ResizeObserver`。Python 104 项、浏览器 25 个、`test_web_login.py` 全部通过。
+
+部署只需发布 `apps/mobile/index.html`，桥接不重启。
