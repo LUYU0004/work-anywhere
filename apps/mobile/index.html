@@ -812,9 +812,14 @@
   $('newReview').onclick=()=>{const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   $('clear').onclick=()=>{$('reply').value='';resizeReply();$('reply').focus()};
   $('reply').addEventListener('input',resizeReply);
-  $('reply').addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();$('send').click()}});
+  // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline.
+  function enterSends(){return !!window.matchMedia?.('(hover:hover) and (pointer:fine)')?.matches}
+  // Skip Enter that commits an IME candidate, and auto-repeat so a held key cannot pass the confirmation too.
+  function isSendKey(event){if(event.key!=='Enter')return false;if(event.metaKey||event.ctrlKey)return true;return enterSends()&&!event.shiftKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229&&!event.repeat}
+  if(enterSends())$('jobStatus').textContent='Enter 发送，Shift+Enter 换行；发送前会显示确认。';
+  $('reply').addEventListener('keydown',event=>{if(isSendKey(event)){event.preventDefault();if($('reply').value.trim())$('send').click()}});
   $('newTask').addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();$('newReview').click()}});
-  $('confirmText').addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key==='Enter'&&!$('confirmSend').disabled){event.preventDefault();$('confirmSend').click()}});
+  $('confirmText').addEventListener('keydown',event=>{if(isSendKey(event)&&!$('confirmSend').disabled){event.preventDefault();$('confirmSend').click()}});
   $('send').onclick=()=>{if(!selectedThread||!$('reply').value.trim()){alert('请先输入任务');return}pending={kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};showConfirmation()};
   function showConfirmation(){$('confirmTarget').textContent=pending.kind==='new'?'新会话 · '+pending.projectName:'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{
