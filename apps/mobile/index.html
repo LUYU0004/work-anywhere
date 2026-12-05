@@ -461,14 +461,15 @@
       .then(data=>{
         if(data&&Array.isArray(data.messages)&&(refresh?selectedThread?.id!==id:!threadCache.has(id))){
           reconcilePending(id,data.messages);const localPending=(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
-          cacheThread(id,{messages:[...data.messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed});storeThread(id);
+          cacheThread(id,{messages:[...data.messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed,rev:listedRev(id)});storeThread(id);
         }
         return data})
       .catch(()=>null)
       .finally(()=>prefetchCache.delete(id));
     prefetchCache.set(id,req);return req;
   }
-  function cacheFresh(id){return threadCache.get(id)?.updatedAt>=listedTime(id)}
+  // A copy saved under another history_rev was read in a format the bridge no longer uses, however recent it is.
+  function cacheFresh(id){const entry=threadCache.get(id);return entry?.updatedAt>=listedTime(id)&&(entry.rev||0)===listedRev(id)}
   // After each list refresh: running, then unread, then the five most recent sessions, two requests at a time and none while hidden.
   let prefetchQueue=[],prefetchActive=0;
   async function prefetchRecent(){
@@ -487,6 +488,7 @@
   // updatedAt is the list's activity time when the content was read, so a later list shows whether the copy is out of date.
   let threadDbOpen=null,lastUsedAt=0;
   function listedTime(id){const found=findThread(id);return found?activityTime(found.thread):0}
+  function listedRev(id){return findThread(id)?.thread.history_rev||0}
   function threadDb(){
     return threadDbOpen??=new Promise(resolve=>{
       // An open that never answers (seen on iOS WebKit) counts as no IndexedDB for this page load; a late connection is closed.
@@ -502,7 +504,7 @@
   }
   function storeThread(id){
     const entry=threadCache.get(id);if(!entry)return;
-    const record={id,messages:entry.messages.filter(item=>!item.pending),nextCursor:entry.nextCursor??null,updatedAt:entry.updatedAt||0,usedAt:lastUsedAt=Math.max(Date.now(),lastUsedAt+1)};
+    const record={id,messages:entry.messages.filter(item=>!item.pending),nextCursor:entry.nextCursor??null,updatedAt:entry.updatedAt||0,rev:entry.rev||0,usedAt:lastUsedAt=Math.max(Date.now(),lastUsedAt+1)};
     let size=Infinity;try{size=JSON.stringify(record).length}catch{}
     void threadDb().then(db=>{
       if(!db)return;
@@ -523,7 +525,7 @@
       const request=db.transaction('threads').objectStore('threads').index('usedAt').getAll();
       request.onsuccess=()=>{
         const current=[...threadCache];threadCache.clear();
-        for(const record of request.result){threadCache.set(record.id,{messages:record.messages,nextCursor:record.nextCursor,updatedAt:record.updatedAt});lastUsedAt=Math.max(lastUsedAt,record.usedAt||0)}
+        for(const record of request.result){threadCache.set(record.id,{messages:record.messages,nextCursor:record.nextCursor,updatedAt:record.updatedAt,rev:record.rev||0});lastUsedAt=Math.max(lastUsedAt,record.usedAt||0)}
         for(const [id,entry] of current){threadCache.delete(id);threadCache.set(id,entry)}
         while(threadCache.size>maxCachedThreads)threadCache.delete(threadCache.keys().next().value);
         resolve();
@@ -1587,6 +1589,8 @@
   }
   async function loadHistory(older=false,automatic=false){
     if(!selectedThread||(older&&!historyCursor)||(automatic&&(document.hidden||jobId||historyBusy)))return;
+    // What is on screen was read in another history format: replace it with a whole first page instead of merging.
+    if(automatic&&(threadCache.get(selectedThread.id)?.rev||0)!==listedRev(selectedThread.id))automatic=false;
     historyBusy++;
     const id=selectedThread.id,version=++historyVersion,listed=listedTime(id);
     try{
@@ -1677,7 +1681,7 @@
       historyCursor=data.next_cursor;$('older').classList.toggle('hidden',!historyCursor);
       const previous=older?threadCache.get(id)?.messages||[]:[];
       const seen=new Set(data.messages.map(item=>item.id));
-      cacheThread(id,{messages:[...data.messages,...localPending,...previous.filter(item=>!seen.has(item.id))],nextCursor:historyCursor,updatedAt:older?threadCache.get(id)?.updatedAt||0:listed});storeThread(id);renderQuestions();markViewed(id);
+      cacheThread(id,{messages:[...data.messages,...localPending,...previous.filter(item=>!seen.has(item.id))],nextCursor:historyCursor,updatedAt:older?threadCache.get(id)?.updatedAt||0:listed,rev:older?threadCache.get(id)?.rev||0:listedRev(id)});storeThread(id);renderQuestions();markViewed(id);
     }catch(error){if(version!==historyVersion||selectedThread?.id!==id)return;if(automatic)$('threadProject').textContent='暂时未同步，正在重试';else bubble('system','读取历史失败：'+error.message,$('live'));retrySync({history:true})}
     finally{historyBusy--;scheduleSync()}
   }

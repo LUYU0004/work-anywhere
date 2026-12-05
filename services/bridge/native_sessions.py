@@ -661,6 +661,9 @@ def codex_binary():
 
 
 GEMINI_CLI_STORE = 'antigravity-cli'
+# Listed with every Gemini thread. Bump it when Gemini history ids or contents change shape:
+# the page then replaces its saved copies instead of mixing them with the new ones.
+GEMINI_HISTORY_REV = 2
 
 
 def _gemini_first_prompt(transcript):

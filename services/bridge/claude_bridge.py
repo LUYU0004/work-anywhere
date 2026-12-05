@@ -247,6 +247,8 @@ def snapshot():
             thread['title'] += ' · 已归档'
         if item.get('desktop_only'):
             thread['desktop_only'] = True
+        if provider == 'gemini':
+            thread['history_rev'] = native_sessions.GEMINI_HISTORY_REV
         # Running in a terminal or editor on this machine: submit() turns away even a queued reply.
         if item.get('external_active'):
             thread['external_active'] = True

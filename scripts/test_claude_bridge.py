@@ -182,6 +182,15 @@ class BridgeTests(unittest.TestCase):
                                         'native_path': str(native_path), 'archived': False, 'external_active': False}
         return log_dir / 'transcript.jsonl'
 
+    def test_gemini_threads_carry_the_history_format(self):
+        # The page replaces its saved copy of a session when the bridge reads that history differently.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        listed = {t['id']: t for p in b.snapshot()['projects'] for t in p['threads']}
+        self.assertEqual(listed['desk-1']['history_rev'], b.native_sessions.GEMINI_HISTORY_REV)
+
     def test_desktop_gemini_conversation_is_read_only_and_continues_in_a_new_session(self):
         b = self.bridge
         b.GEMINI = True
