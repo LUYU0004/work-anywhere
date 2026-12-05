@@ -144,7 +144,7 @@
     .empty:before{content:"";display:block;width:52px;height:52px;margin:0 auto 20px;background:var(--text-gradient);-webkit-mask:var(--brand-mark) center/contain no-repeat;mask:var(--brand-mark) center/contain no-repeat}
     .older{align-self:center;font-size:12px;min-height:32px;color:var(--ink-2);border-color:var(--line-strong)}
     .bubble{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:15px}
-    .bubble:not(.streaming){content-visibility:auto;contain-intrinsic-size:auto 84px}
+    /* No content-visibility on bubbles: its 84px size guesses move the view when real heights arrive, and Safari has no scroll anchoring to hide that. */
     .bubble.bubble-enter{animation:msg-in .14s ease-out both}
     .bubble .role{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px;letter-spacing:.02em}
     .bubble.user{align-self:flex-end;max-width:85%;background:var(--user-bubble);padding:12px 18px;border-radius:22px 6px 22px 22px;color:var(--on-user-bubble);box-shadow:var(--user-bubble-shadow)}
@@ -694,6 +694,10 @@
     lastScrollTop=top;updateJumpButton();
   },{passive:true});
   $('jumpBottom').onclick=()=>scrollToBottom(true);
+  // Staying at the bottom is a state, not a one-off scroll: the composer or a warning above it resizes the viewport,
+  // and fonts or folded rows change heights, all after the last scrollToBottom().
+  const bottomPin=new ResizeObserver(()=>{if(stickToBottom)scrollToBottom(false)});
+  for(const id of ['history','messages','live'])bottomPin.observe($(id));
 
   function splitStableMarkdown(text){
     if(!text)return ['',''];
@@ -1644,7 +1648,8 @@
       for(const prev of liveBefore){
         if(!incomingIds.has(prev.dataset.messageId)&&prev._rawText)bubble(bubbleRole(prev.dataset.role||'assistant'),prev._rawText,fragment,prev.dataset.messageId,prev.dataset.phase||'',true);
       }
-      if(older){box.prepend(fragment);viewport.scrollTop=oldTop+viewport.scrollHeight-oldHeight;lastScrollTop=viewport.scrollTop;updateJumpButton()}
+      // Hide the "load older" button before measuring: on the oldest page it disappears from above what is on screen.
+      if(older){$('older').classList.toggle('hidden',!data.next_cursor);box.prepend(fragment);viewport.scrollTop=oldTop+viewport.scrollHeight-oldHeight;lastScrollTop=viewport.scrollTop;updateJumpButton()}
       else{
         box.replaceChildren(fragment);scrollToBottom(false);
         if(deferredItems.length){

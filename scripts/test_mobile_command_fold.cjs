@@ -37,8 +37,7 @@ async function newPage(browser,mode,viewport){
   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects')return route.fulfill({json:listing(mode)});
-  // The older page still has a cursor: hiding the "older" button on the last page moves the view by itself (on main too).
-  if(path==='/api/codex/threads/'+T3)return route.fulfill({json:url.searchParams.get('cursor')?{messages:older3,next_cursor:'older2'}:{messages:page3,next_cursor:'older'}});
+  if(path==='/api/codex/threads/'+T3)return route.fulfill({json:url.searchParams.get('cursor')?{messages:older3,next_cursor:null}:{messages:page3,next_cursor:'older'}});
   if(path.startsWith('/api/codex/threads/')&&history[id])return route.fulfill({json:{messages:history[id],next_cursor:null}});
   return route.fulfill({json:{}});
  });
@@ -135,8 +134,7 @@ async function checkRunning(page){
 }
 async function checkScroll(page){
  // Safari has no scroll anchoring; switch Chromium's off so the test sees what an iPhone sees.
- // content-visibility's 84px size guesses move the bottom by themselves (on main too), so turn them off to measure folding alone.
- await page.addStyleTag({content:'#history{overflow-anchor:none}.bubble{content-visibility:visible!important}'});
+ await page.addStyleTag({content:'#history{overflow-anchor:none}'});
  const viewport=page.locator('#history');
  const distance=()=>viewport.evaluate(v=>v.scrollHeight-v.scrollTop-v.clientHeight);
  await open(page,T3);
