@@ -454,6 +454,10 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
                 raise ValueError("Invalid project")
         except (ValueError, TypeError, KeyError):
             return self.send_json(400, {"error": "Invalid request"})
+        # The archive is per login, whichever machine is on screen; an unknown ?machine= is refused like elsewhere.
+        error = self.machine_target()[2]
+        if error and error[0] == 404:
+            return self.send_json(*error)
         try:
             keys = self.archive_store.set(self.workspace()[0], key, archived)
         except ArchiveFull:

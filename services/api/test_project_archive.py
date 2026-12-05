@@ -91,7 +91,10 @@ class ApiTests(unittest.TestCase):
         app.WORKSPACES.write_text(json.dumps({
             "alice": {"bridge_port": cls.bridge.server_address[1], "bridge_token_file": str(token)},
             "bob": {"bridge_port": unused_port(), "bridge_token_file": str(token)},
-            "carol": {}, "erin": {}}))
+            "carol": {}, "erin": {},
+            "gina": {"machines": [
+                {"id": "217", "bridge_port": cls.bridge.server_address[1], "bridge_token_file": str(token)},
+                {"id": "218", "label": "GPU", "bridge_port": unused_port(), "bridge_token_file": str(token)}]}}))
         app.Handler.archive_store = ArchiveStore(root / "preferences")
         cls.server = app.ApiHTTPServer(("127.0.0.1", 0), app.Handler)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -114,10 +117,10 @@ class ApiTests(unittest.TestCase):
         conn.close()
         return result
 
-    def archive(self, payload, user="alice", **headers):
+    def archive(self, payload, user="alice", path="/api/codex/archive", **headers):
         headers = {"Origin": app.ALLOWED_ORIGIN, "Content-Type": "application/json", **headers}
         body = payload if isinstance(payload, (str, bytes)) else json.dumps(payload)
-        return self.request("/api/codex/archive", "POST", body, user, **headers)
+        return self.request(path, "POST", body, user, **headers)
 
     def test_project_listing_carries_the_archive_even_when_offline(self):
         app.Handler.archive_store.set("bob", "folder:/home/bob/x", True)
@@ -159,6 +162,26 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.archive({"project": "p1", "archived": True}, user=None)[0], 401)
         self.assertEqual(self.archive({"project": "p1", "archived": True}, user="mallory")[0], 401)
         self.assertEqual(app.Handler.archive_store.get("alice"), [])
+
+    def test_archive_is_per_login_on_every_machine(self):
+        machines = [{"id": "217", "label": "217"}, {"id": "218", "label": "GPU"}]
+        self.assertEqual(self.archive({"project": "218:folder:/home/g/x", "archived": True}, user="gina",
+                                      path="/api/codex/archive?machine=218"),
+                         (200, {"archived_projects": ["218:folder:/home/g/x"]}))
+        self.assertEqual(self.archive({"project": "folder:/home/g/y", "archived": True}, user="gina",
+                                      path="/api/codex/archive?machine=217"),
+                         (200, {"archived_projects": ["218:folder:/home/g/x", "folder:/home/g/y"]}))
+        status, data = self.request("/api/codex/projects?machine=217", user="gina")
+        self.assertEqual((status, data["machines"], data["machine"]), (200, machines, "217"))
+        self.assertEqual(data["archived_projects"], ["218:folder:/home/g/x", "folder:/home/g/y"])
+        status, data = self.request("/api/codex/projects?machine=218", user="gina")
+        self.assertEqual((status, data["machines"], data["machine"]), (503, machines, "218"))
+        self.assertEqual(data["archived_projects"], ["218:folder:/home/g/x", "folder:/home/g/y"])
+        # An unknown machine is refused as on the other /api/codex/ routes, and changes nothing.
+        self.assertEqual(self.archive({"project": "z", "archived": True}, user="gina",
+                                      path="/api/codex/archive?machine=219"),
+                         (404, {"error": "没有这台机器", "machines": machines}))
+        self.assertEqual(app.Handler.archive_store.get("gina"), ["218:folder:/home/g/x", "folder:/home/g/y"])
 
     def test_too_many_archived_projects(self):
         store = app.Handler.archive_store
