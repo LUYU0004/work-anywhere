@@ -364,6 +364,51 @@ class NativeTests(unittest.TestCase):
             messages = native.gemini_history(item)
         self.assertEqual([m['text'] for m in messages], ['继续', '终端的回复', '看看结果', '结果', '继续', 'AI 执行未成功'])
 
+    def test_gemini_history_pairs_web_turns_agy_recorded_before_any_reply(self):
+        # agy writes the prompt before it answers: a turn that failed, was stopped while thinking, or is
+        # still running has a transcript turn too, and must replace it rather than show twice.
+        prompt = lambda text: {'step_index': 0, 'type': 'USER_INPUT', 'content': f'<USER_REQUEST>\n{text}\n</USER_REQUEST>'}
+        first = self._turn_rows(('一', '一回'))
+        cases = {
+            'quota': ([prompt('二'), {'step_index': 1, 'type': 'ERROR_MESSAGE', 'content': '额度用完了'}],
+                      self._web_turn('b', '二', failed='AI 执行未成功：额度用完了')),
+            'stopped': ([prompt('二')], self._web_turn('b', '二')[:1] + [{'id': 'b:end', 'role': 'system', 'phase': 'turn_interrupted', 'text': '已停止'}]),
+            'running': ([prompt('二'), {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"sleep 100"'}}]}],
+                        self._web_turn('b', '二')[:1]),
+        }
+        for name, (rows, web) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                item = self._gemini_store(directory, 'gem-' + name, [], first + rows)
+                item['messages'] = self._web_turn('a', '一', '一回（桥接）') + web
+                users = [m['text'] for m in native.gemini_history(item) if m['role'] == 'user']
+                self.assertEqual(users, ['一', '二'])
+
+    def test_gemini_history_keeps_a_terminal_reply_when_the_same_web_prompt_never_ran(self):
+        rows = self._turn_rows(('看看结果', '结果'), ('继续', '终端的回复'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-again2', [], rows)
+            item['messages'] = self._web_turn('f', '继续', failed='AI 执行未成功')
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['看看结果', '结果', '继续', '终端的回复', '继续', 'AI 执行未成功'])
+
+    def test_gemini_pending_question_is_the_question_of_the_current_turn(self):
+        ask = lambda q: {'name': 'ask_question', 'args': {'questions': json.dumps([{'question': q, 'options': 3}], ensure_ascii=False)}}
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            base.mkdir(parents=True)
+            self._gemini_store(str(base), 'gem-par', [], [
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n一\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [ask('旧问题？')]},
+                {'step_index': 2, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n二\n</USER_REQUEST>'},
+                {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'tool_calls': [ask('现在的问题？'), {'name': 'run_command', 'args': {'CommandLine': '"ls"'}}]}])
+            self._gemini_store(str(base), 'gem-none', [], [
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n一\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [ask('旧问题？')]},
+                {'step_index': 2, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n二\n</USER_REQUEST>'},
+                {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"ls"'}}]}])
+            self.assertEqual(native.gemini_pending_question('gem-par')['text'], 'Gemini 提问：现在的问题？\n（网页上无法作答，Gemini 会自行继续）')
+            self.assertIsNone(native.gemini_pending_question('gem-none'), "an earlier turn's question is not this step's")
+
     def test_gemini_history_leaves_out_failed_web_tries_on_a_desktop_session(self):
         rows = self._turn_rows(('桌面', '桌面回复'))
         with tempfile.TemporaryDirectory() as directory:
@@ -424,19 +469,6 @@ class NativeTests(unittest.TestCase):
             ('user', None, '搭环境'),
             ('assistant', 'commentary', 'Gemini 提问：搭建哪部分？\n- 本机环境\n- 远端沙箱\n（网页上无法作答，Gemini 会自行继续）'),
             ('assistant', 'final_answer', '没有选，我先按本机来')])
-
-    def test_gemini_last_tool_call_finds_the_question_a_live_turn_just_asked(self):
-        # agy streams ask_question as step_type 'unknown' with no name or arguments; the transcript has them.
-        questions = [{'question': '红还是蓝？', 'options': ['红', '蓝']}]
-        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
-            base = Path(directory) / '.gemini' / 'antigravity-cli'
-            base.mkdir(parents=True)
-            self._gemini_store(str(base), 'gem-live-ask', [], [
-                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n问我\n</USER_REQUEST>'},
-                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'ask_question', 'args': {'questions': json.dumps(questions, ensure_ascii=False)}}]}])
-            record = native.gemini_last_tool_call('gem-live-ask')
-            self.assertIsNone(native.gemini_last_tool_call('no-such-conversation'))
-        self.assertEqual((record['role'], record['text']), ('assistant', 'Gemini 提问：红还是蓝？\n- 红\n- 蓝\n（网页上无法作答，Gemini 会自行继续）'))
 
     def test_gemini_history_takes_steps_before_the_transcript_from_the_index(self):
         rows = [{'step_index': 4, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n第二轮\n</USER_REQUEST>'},

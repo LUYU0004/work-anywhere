@@ -210,6 +210,18 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual([(m['phase'], m['text']) for m in messages if m['role'] == 'assistant'],
                          [('commentary', 'Starting.'), ('final_answer', 'DONE')])
 
+    def test_gemini_answer_that_was_not_streamed_still_shows(self):
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'agent_response', text_delta='我先看一下'),
+            step(2, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'ls'}, 'output': 'a'}),
+            step(2, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'ls'}, 'output': 'a'}),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': '我先看一下\n答案是 a'}}])
+        self.assertEqual([(m['phase'], m['text']) for m in messages if m['role'] == 'assistant'],
+                         [('commentary', '我先看一下'), ('final_answer', '我先看一下\n答案是 a')])
+        self.assertEqual(len([m for m in messages if m['role'] == 'command']), 1, 'a repeated DONE saves the command once')
+
     def test_stopping_a_gemini_turn_keeps_the_step_in_progress(self):
         step = self._gemini_step
         job, messages = self._run_gemini([
@@ -225,7 +237,7 @@ class BridgeTests(unittest.TestCase):
         b = self.bridge
         step = self._gemini_step
         question = {'id': 'x', 'role': 'assistant', 'phase': 'commentary', 'text': 'Gemini 提问：红还是蓝？\n- 红\n- 蓝'}
-        with patch.object(b.native_sessions, 'gemini_last_tool_call', return_value=question) as lookup:
+        with patch.object(b.native_sessions, 'gemini_pending_question', return_value=question) as lookup:
             job, messages = self._run_gemini([
                 {'event': 'init', 'conversation_id': 'g'},
                 step(1, 'unknown', 'ACTIVE'),

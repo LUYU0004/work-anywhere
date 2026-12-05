@@ -125,8 +125,9 @@ def _ask_question_text(args):
     lines = []
     for question in questions if isinstance(questions, list) else []:
         if isinstance(question, dict) and str(question.get('question') or '').strip():
+            options = question.get('options')
             lines.append(str(question['question']).strip())
-            lines += ['- ' + str(option).strip() for option in question.get('options') or [] if str(option).strip()]
+            lines += ['- ' + str(option).strip() for option in (options if isinstance(options, list) else []) if str(option).strip()]
     return 'Gemini 提问：' + '\n'.join(lines) + '\n（网页上无法作答，Gemini 会自行继续）' if lines else None
 
 
@@ -959,14 +960,21 @@ def _turn_ran(turn):
     return any(message['role'] in ('assistant', 'command') for message in turn[1:])
 
 
+def _turn_ended(turn):
+    """The bridge closes each web turn it ran with a note: completed, stopped or failed."""
+    return any(message['role'] == 'system' and str(message.get('phase') or '').startswith('turn_') for message in turn[1:])
+
+
 def _merge_bridge_turns(records, own, desktop_only=False):
     """Put the bridge's copy of each web-run turn (it has the command output) in place of that turn as
     read from Antigravity.
 
     Turns pair one by one from the newest back, so terminal turns between web turns stay where they are
-    and a repeated short prompt like "继续" pairs with its latest occurrence. A web turn that never ran has
-    no record in agy to pair with: it stays next to the web turns around it, and is left out of a
-    desktop-app session, which the web cannot run at all.
+    and a repeated short prompt like "继续" pairs with its latest occurrence. agy records a prompt before
+    answering, so a web turn with no reply pairs too: while it runs, with the newest transcript turn; once
+    it failed or was stopped, only with a transcript turn that has no reply either (never with an earlier
+    answered turn of the same prompt). One with nothing to pair with stays next to the web turns around
+    it, and is left out of a desktop-app session, which the web cannot run at all.
     """
     head, turns = _split_turns(records)
     own_head, own_turns = _split_turns(own)
@@ -974,11 +982,17 @@ def _merge_bridge_turns(records, own, desktop_only=False):
     match, limit = [None] * len(own_turns), len(turns)
     for index in range(len(own_turns) - 1, -1, -1):
         turn = own_turns[index]
-        if _turn_ran(turn):
-            key = _prompt_key(turn[0].get('prompt') or turn[0]['text'])
-            found = next((i for i in range(limit - 1, -1, -1) if keys[i] == key), None)
-            if found is not None:
-                match[index] = limit = found
+        ran, ended = _turn_ran(turn), _turn_ended(turn)
+        key = _prompt_key(turn[0].get('prompt') or turn[0]['text'])
+        def fits(i):
+            if keys[i] != key:
+                return False
+            if ran:
+                return True
+            return i == len(turns) - 1 if not ended else not _turn_ran(turns[i])
+        found = next((i for i in range(limit - 1, -1, -1) if fits(i)), None)
+        if found is not None:
+            match[index] = limit = found
     before, after, tail = defaultdict(list), defaultdict(list), []
     for index, turn in enumerate(own_turns):
         if match[index] is not None:
@@ -1020,13 +1034,17 @@ def gemini_history(item):
     # Before 2026-12-06 the bridge saved agy's prompt and note steps as commands too.
     own = _drop_joined_finals([_visible_prompt(m) for m in item.get('messages', [])
                                if not (m['role'] == 'command' and m.get('text') in ('▶ user_input', '▶ system_message'))])
-    merged = _merge_bridge_turns(records, own, bool(item.get('desktop_only')))
-    return [{k: v for k, v in m.items() if k != 'prompt'} if 'prompt' in m else m for m in merged]
+    return visible_messages(_merge_bridge_turns(records, own, bool(item.get('desktop_only'))))
 
 
-def gemini_last_tool_call(native_id):
-    """The newest tool call of a CLI conversation as a page message. agy streams some tools (ask_question)
-    as step_type 'unknown' with neither name nor arguments; the transcript has both."""
+def visible_messages(messages):
+    """Messages as the page shows them: a handoff prompt as what the user typed, without the agent's copy."""
+    return [{k: v for k, v in m.items() if k != 'prompt'} if 'prompt' in m else m for m in map(_visible_prompt, messages)]
+
+
+def gemini_pending_question(native_id):
+    """The question Gemini asked in the current turn of a CLI conversation, as a page message, or None.
+    agy streams ask_question as step_type 'unknown' with neither name nor arguments; the transcript has them."""
     transcript = HOME / '.gemini' / GEMINI_CLI_STORE / 'brain' / str(native_id) / '.system_generated' / 'logs' / 'transcript.jsonl'
     try:
         with transcript.open(encoding='utf-8', errors='replace') as handle:
@@ -1034,11 +1052,20 @@ def gemini_last_tool_call(native_id):
     except OSError:
         return None
     for line, text in reversed(lines):
-        if '"tool_calls"' not in text:
+        try:
+            row = json.loads(text)
+        except ValueError:
             continue
-        calls = [r for r in _parse_antigravity_lines([(line, text)], str(native_id), transcript) if ':tool:' in r['id']]
-        if calls:
-            return {k: v for k, v in calls[-1].items() if k != '_order'}
+        if not isinstance(row, dict):
+            continue
+        if row.get('type') == 'USER_INPUT':
+            return None
+        if row.get('type') != 'PLANNER_RESPONSE' or '"ask_question"' not in text:
+            continue
+        questions = [r for r in _parse_antigravity_lines([(line, text)], str(native_id), transcript)
+                     if ':tool:' in r['id'] and r['role'] == 'assistant']
+        if questions:
+            return {k: v for k, v in questions[-1].items() if k != '_order'}
     return None
 
 

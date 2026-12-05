@@ -740,6 +740,7 @@ def execute(job):
             gemini_steps = {}
             gemini_cmd_steps = {}
             gemini_cmd_streamed = set()
+            gemini_saved = set()
             claude_stream_seq = 0
             claude_stream_id = None
             claude_has_text = False
@@ -778,11 +779,17 @@ def execute(job):
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
                                     emit_stream_done(thread_id, msg_id, phase='commentary')
-                        # agy streams some tools (ask_question) with neither name nor arguments; its transcript has them.
+                        # agy streams ask_question with neither name nor arguments; the transcript has the question.
                         elif step_type == 'unknown' and not su.get('tool_name') and not su.get('tool_info'):
-                            found = native_sessions.gemini_last_tool_call(item.get('native_id') or native_id) if su.get('state') == 'DONE' else None
+                            msg_id = f"{job['id']}:ask:{step_index}"
+                            found = None
+                            if su.get('state') == 'DONE' and msg_id not in gemini_saved:
+                                try:
+                                    found = native_sessions.gemini_pending_question(item.get('native_id') or native_id)
+                                except Exception:  # showing the question must never fail the turn
+                                    found = None
                             if found:
-                                msg_id = f"{job['id']}:{'ask' if found['role'] == 'assistant' else 'cmd'}:{step_index}"
+                                gemini_saved.add(msg_id)
                                 with LOCK:
                                     item['messages'].append({**found, 'id': msg_id})
                                     item['updated_at'] = time.time()
@@ -808,7 +815,8 @@ def execute(job):
                                 emit_stream_delta(thread_id, msg_id, '\n' + output[-2000:], phase='command', role='command')
                             if su.get('state') == 'DONE':
                                 final_cmd = gemini_cmd_steps.pop(step_index, '').strip()
-                                if final_cmd:
+                                if final_cmd and msg_id not in gemini_saved:
+                                    gemini_saved.add(msg_id)
                                     with LOCK:
                                         item['messages'].append({'id': msg_id, 'role': 'command',
                                                                  'phase': 'command', 'text': final_cmd[:4000]})
@@ -903,7 +911,7 @@ def execute(job):
                     claude_has_text = False
                 elif event.get('type') == 'result':
                     result = event
-            if provider == 'gemini':
+            if provider == 'gemini' and (job.get('cancel_requested') or not result or result.get('is_error')):
                 # A stopped or broken run ends mid-step: keep what was already streamed of that step.
                 unfinished = sorted([(index, 'assistant', text) for index, text in gemini_steps.items()]
                                     + [(index, 'command', text) for index, text in gemini_cmd_steps.items()])
@@ -932,8 +940,9 @@ def execute(job):
             last = next((m for m in reversed(item['messages']) if m['id'] == last_assistant_id), None) if last_assistant_id else None
             if last is None:
                 last = next((m for m in reversed(item['messages']) if m['id'].startswith(job['id']) and m['role'] == 'assistant'), None)
-            # agy's response joins every reply of the turn, so for Gemini the last stored reply is the answer.
-            if last and (not final or last['text'].strip() == final.strip() or provider == 'gemini'):
+            # agy's response joins every reply of the turn: when it ends with the last stored reply, that is the answer.
+            if last and (not final or last['text'].strip() == final.strip()
+                         or (provider == 'gemini' and final.strip().endswith(last['text'].strip()))):
                 last['phase'] = 'final_answer'
             elif final:
                 item['messages'].append({'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
@@ -1113,7 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
             except ValueError:
                 return self.send_json(400, {'error': 'Invalid cursor'})
-            messages = item['messages']
+            messages = native_sessions.visible_messages(item['messages']) if item.get('provider') == 'gemini' else item['messages']
             # Parsing large transcripts and writing to slow clients must never
             # hold the state lock needed by jobs, events and other requests.
             if item.get('native_path') and Path(item['native_path']).exists():
@@ -1121,7 +1130,7 @@ class Handler(BaseHTTPRequestHandler):
                     native = native_sessions.history(item)
                     if native:
                         messages = native
-                except (OSError, ValueError, sqlite3.Error):
+                except (OSError, ValueError, sqlite3.Error, KeyError, TypeError):
                     pass
             live = live_stream_snapshot(match[1])
             if live:
