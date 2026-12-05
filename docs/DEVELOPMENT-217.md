@@ -190,3 +190,20 @@ git -c core.whitespace=cr-at-eol diff --check
 部署要求：发布 `services/bridge/claude_bridge.py` 和 `services/bridge/native_sessions.py` 到 `~/.local/share/workanywhere/`，在无运行或排队任务时重启 `workanywhere-claude.service`。云端无改动。
 
 已部署（2026-12-05）：217 与 218 都已发布并重启，部署前两台机器运行的都是 main 上的版本。217 去掉了上述 7 条会话；218 去掉了 1 条（Codex，`~/Part2_Simulation`，目录已不存在）。两台机器的备份都在 `~/.local/share/workanywhere/backup-*-drop-gone-sessions/`，含部署前的 `state.json`。
+
+## 2026-12-05 CLI 工作区恢复顶部工具切换
+
+「CLI 模式简化」（`dabe0b5`）在 CLI 工作区隐藏了侧栏顶部的 Codex / Gemini / Claude 切换栏，会话列表改为三个工具按文件夹合并。Jonty 要求恢复原样：保留顶部三个按钮，列表只列当前选中工具的会话。
+
+现在 CLI 工作区：
+
+- 侧栏顶部显示工具切换栏，未就绪的工具不可点；选中的工具记在 `localStorage` 的 `workanywhere-provider`，新建会话对话框默认选它。
+- 项目分组只列当前工具的项目，仍按文件夹分组（同名文件夹显示上级目录），折叠只数当前工具的文件夹；搜索只搜当前工具。
+- 「正在运行」「已结束 · 未读」两个分区和手机返回按钮上的未读数仍覆盖所有工具。
+- 刷新、运行摘要按钮和侧栏底部仍隐藏，新建会话仍在一个对话框里选工具、项目和模型。Windows Codex 桌面版工作区不变。
+
+改动：`apps/mobile/index.html`（不再隐藏 `#providerSwitch`；`visibleProjects()` 在 CLI 工作区按当前工具过滤；侧栏按文件夹分组时只用当前工具的项目；侧栏重绘指纹中的折叠集合也按当前工具计算）；`apps/mobile/README.md`。
+
+验证：改写 `scripts/test_mobile_providers.cjs`、`scripts/test_mobile_cli_list.cjs`、`scripts/test_mobile_project_fold.cjs` 的 CLI 部分，三者先确认在修改前失败（切换栏不可见）。折叠测试新增一项：当前工具的折叠集合变化而所有工具合计的折叠集合不变时侧栏要重绘；把指纹改回按所有工具计算会使该项失败。20 个浏览器测试全部通过（Playwright 1.58.2，本机 Chromium），Python 测试 70 项通过；桌面 1280 与手机 390 宽度截图检查切换栏显示正常。
+
+部署要求：只发布 `apps/mobile/index.html`，桥接不重启。
