@@ -977,6 +977,15 @@ class BridgeTests(unittest.TestCase):
         self.assertIs(self._thread_status(local).get('external_active'), True)
         self.assertEqual(self._thread_status(web['thread_id'])['runtime_phase'], 'running')
         self.assertNotIn('external_active', self._thread_status(web['thread_id']))
+        # Open in VS Code but idle: the web may send, and the page says the open window won't see it.
+        idle = {**self._native_claude(local, time.time() - 600, False), 'local_open': True}
+        with patch.object(b.native_sessions, 'discover', return_value=[idle]):
+            b.refresh_native()
+        self.assertIs(self._thread_status(local).get('local_open'), True)
+        self.assertNotIn('external_active', self._thread_status(local))
+        with patch.object(b.native_sessions, 'discover', return_value=[{**idle, 'local_open': False}]):
+            b.refresh_native()
+        self.assertNotIn('local_open', self._thread_status(local))
 
     def test_explicit_codex_in_progress_status_is_never_suppressed(self):
         b = self.bridge

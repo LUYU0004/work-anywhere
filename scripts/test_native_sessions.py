@@ -396,6 +396,45 @@ class NativeTests(unittest.TestCase):
             self.assertTrue(found['desk-1']['desktop_only'])
             self.assertFalse(found['cli-1']['desktop_only'])
 
+    def test_sessions_open_on_the_computer_come_from_claude_codes_own_registry(self):
+        # ~/.claude/sessions/<pid>.json lists the processes that have a session open. A live process other than the
+        # bridge's own `claude -p` runs means the session is open on the computer; busy if it says so or just wrote.
+        import subprocess
+        def start_time(pid):
+            return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+        child = subprocess.Popen(['sleep', '30'])  # stands for a run this bridge started
+        try:
+            with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+                home = Path(directory)
+                (home / 'proj').mkdir()
+                sessions = home / '.claude' / 'projects' / 'p'
+                sessions.mkdir(parents=True)
+                ids = {name: f'{n}{n}{n}{n}{n}{n}{n}{n}-1111-1111-1111-111111111111' for n, name in enumerate(
+                    ['idle', 'busy', 'bridge', 'gone', 'reused', 'closed'], 1)}
+                for sid in ids.values():
+                    (sessions / f'{sid}.jsonl').write_text(json.dumps({'type': 'user', 'cwd': str(home / 'proj'), 'message': {'content': 'hi'}}) + '\n')
+                old = time.time() - 600
+                for name, sid in ids.items():
+                    if name != 'closed':
+                        os.utime(sessions / f'{sid}.jsonl', (old, old))
+                registry = home / '.claude' / 'sessions'
+                registry.mkdir()
+                me = os.getpid()
+                entries = {'idle': (me, start_time(me), 'idle'), 'busy': (me, start_time(me), 'busy'),
+                           'bridge': (child.pid, start_time(child.pid), 'busy'), 'gone': (2 ** 22 + 7, '1', 'busy'),
+                           'reused': (me, '1', 'busy')}
+                for name, (pid, start, status) in entries.items():
+                    (registry / f'{name}.json').write_text(json.dumps({'pid': pid, 'sessionId': ids[name], 'procStart': start, 'status': status}))
+                # The bridge is the parent of its own runs; here that is this test process.
+                found = {item['native_id']: item for item in native.discover() if item['provider'] == 'claude'}
+            flags = {name: (found[sid].get('local_open', False), found[sid]['external_active']) for name, sid in ids.items()}
+            self.assertEqual(flags, {'idle': (True, False), 'busy': (True, True), 'bridge': (False, False),
+                                     'gone': (False, False), 'reused': (False, False),
+                                     'closed': (False, False)})  # written just now, but no process has it open
+        finally:
+            child.kill()
+            child.wait()
+
     def test_discover_skips_claude_and_codex_sessions_whose_project_folder_was_deleted(self):
         import sqlite3
         with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
@@ -691,6 +730,44 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
             if worktree.exists():
                 worktree.rmdir()
 
+    def test_history_shows_tool_calls_with_their_output(self):
+        # Reloaded history shows the same command rows the live run did, under the tool call's own id.
+        tool = lambda uid, parent, tid, name, args: {'uuid': uid, 'parentUuid': parent, 'type': 'assistant', 'message': {
+            'content': [{'type': 'tool_use', 'id': tid, 'name': name, 'input': args}], 'stop_reason': 'tool_use'}}
+        result = lambda uid, parent, tid, out, error=False: {'uuid': uid, 'parentUuid': parent, 'type': 'user', 'message': {
+            'content': [{'type': 'tool_result', 'tool_use_id': tid, 'content': out, 'is_error': error}]}}
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Check'), claude_row('a1', 'u1', text='Checking', stop='tool_use'),
+                                    tool('a2', 'a1', 'toolu_1', 'Bash', {'command': 'ls'})))
+        running = self.assertMatchesFullRead()
+        self.assertEqual(running[-1], {'id': 'tool:toolu_1', 'role': 'command', 'text': '$ ls', 'phase': 'command'})
+        self.append(jsonl(result('r1', 'a2', 'toolu_1', '\x1b[1mfile.txt\x1b[0m'),
+                          tool('a3', 'r1', 'toolu_2', 'Read', {'file_path': '/x/app.py'}), result('r2', 'a3', 'toolu_2', 'print(1)'),
+                          tool('a4', 'r2', 'toolu_3', 'Edit', {'file_path': '/x/app.py'}), result('r3', 'a4', 'toolu_3', 'no match', True),
+                          claude_row('a5', 'r3', text='Done', stop='end_turn')))
+        done = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['role'], m['text']) for m in done], [
+            ('u1', 'user', 'Check'), ('a1', 'assistant', 'Checking'), ('tool:toolu_1', 'command', '$ ls\nfile.txt'),
+            ('tool:toolu_2', 'command', '▶ Read · app.py'), ('tool:toolu_3', 'command', '▶ Edit · app.py\nno match'),
+            ('a5', 'assistant', 'Done')])
+
+    def test_web_turns_stay_visible_when_a_stale_window_forks_the_session(self):
+        # A VS Code window that was open while the web carried on continues from what it last saw, so the file forks.
+        # History follows the newest branch, and turns the web wrote on the other one are put back in by time;
+        # a branch the user rewound away locally stays hidden.
+        def row(uid, parent, role, text, ts, entry):
+            r = claude_row(uid, parent, role, text, stop='end_turn' if role == 'assistant' else None)
+            return {**r, 'timestamp': ts, 'entrypoint': entry}
+        self.path.write_bytes(jsonl(row('u1', None, 'user', 'Start', '2026-12-06T01:00:00Z', 'claude-vscode'),
+                                    row('a1', 'u1', 'assistant', 'Hi', '2026-12-06T01:00:05Z', 'claude-vscode'),
+                                    row('x1', 'a1', 'user', 'rewound away', '2026-12-06T01:00:10Z', 'claude-vscode')))
+        self.assertMatchesFullRead()
+        self.append(jsonl(row('w1', 'a1', 'user', 'From the phone', '2026-12-06T02:00:00Z', 'sdk-cli'),
+                          row('w2', 'w1', 'assistant', 'Done on the phone', '2026-12-06T02:00:30Z', 'sdk-cli'),
+                          row('v1', 'a1', 'user', 'Back at the desk', '2026-12-06T03:00:00Z', 'claude-vscode'),
+                          row('v2', 'v1', 'assistant', 'Desk answer', '2026-12-06T03:00:20Z', 'claude-vscode')))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([m['id'] for m in result], ['u1', 'a1', 'w1', 'w2', 'v1', 'v2'])
+
     def test_rewound_branch_and_repeated_uuid_match_a_full_read(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('old', 'u1', text='Old branch'),
                                     claude_row('u2', 'old', 'user', 'Follow up')))
@@ -795,8 +872,9 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['w1', 'w2'])
 
     def test_first_read_of_a_large_file_is_parsed_in_chunks(self):
-        # Most of a real session's bytes are tool input and output that the node table does not keep.
-        tool = [{'type': 'tool_use', 'id': 't', 'name': 'Bash', 'input': {'command': 'y' * 2000}}]
+        # Most of a real session's bytes are tool input and output that the node table does not keep
+        # (a file write keeps only '▶ Write · name').
+        tool = [{'type': 'tool_use', 'id': 't', 'name': 'Write', 'input': {'file_path': '/x/a.py', 'content': 'y' * 2000}}]
         rows = [{'uuid': f'n{i}', 'parentUuid': f'n{i - 1}' if i else None, 'type': 'assistant', 'message': {'content': tool}}
                 for i in range(4000)]
         self.path.write_bytes(jsonl(*rows) + jsonl(claude_row('end', 'n3999', text='Done')))

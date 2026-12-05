@@ -6,11 +6,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
  const errors=[];
- const busy='22222222-2222-2222-2222-222222222222',idle='11111111-1111-1111-1111-111111111111',local='12121212-1212-1212-1212-121212121212';
+ const busy='22222222-2222-2222-2222-222222222222',idle='11111111-1111-1111-1111-111111111111',local='12121212-1212-1212-1212-121212121212',vscode='13131313-1313-1313-1313-131313131313';
  const thread=(id,title,running,extra={})=>({id,title,provider:'claude',model:'default',status:{type:running?'active':'idle'},runtime_phase:running?'running':'idle',queued_count:0,updated_at:300,...extra});
  const providers=[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true}];
  const cli={provider:'multi',device:'217',providers,projects:[{id:'claude-mat',name:'mat_llm',provider:'claude',root:'/home/u/mat_llm',threads:[
-  thread(busy,'Busy chat',true),thread(idle,'Idle chat',false),thread(local,'Terminal chat',true,{external_active:true})]}]};
+  thread(busy,'Busy chat',true),thread(idle,'Idle chat',false),thread(local,'Terminal chat',true,{external_active:true}),thread(vscode,'Open in VS Code',false,{local_open:true})]}]};
  const windows={provider:'codex',device:'Windows',projects:[{id:'p1',name:'work',threads:[{...thread(busy,'Busy desktop chat',true),provider:'codex'}]}]};
  let listing=cli,stopReply={status:200,json:{stopped:'s'.repeat(32),cancelled:[]}};
  const posts=[],jobs={};
@@ -85,9 +85,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await sendText(page),'发送');
  assert.equal(await stopShown(page),false);
  assert.notEqual(await page.locator('#send').getAttribute('data-mode'),'stop');
+ assert.equal(await page.locator('#localNote').isVisible(),false);
  await open(page,local);
  assert.equal(await sendText(page),'终端运行中');
  assert.equal(await stopShown(page),false);
+ assert.equal(await page.locator('#localNote').isVisible(),false,'a session running on the computer says so instead');
+ // Open on the computer but idle: the web can send, and says the open window won't see it until reopened.
+ await open(page,vscode);
+ assert.equal(await sendText(page),'发送');
+ assert.equal(await page.locator('#localNote').isVisible(),true);
+ assert.match(await page.locator('#localNote').innerText(),/回到电脑后请重新打开/);
  await page.close();
 
  // The Windows Codex desktop workspace has no stop.

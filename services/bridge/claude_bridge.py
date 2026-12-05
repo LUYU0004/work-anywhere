@@ -254,6 +254,8 @@ def snapshot():
         # Running in a terminal or editor on this machine: submit() turns away even a queued reply.
         if item.get('external_active'):
             thread['external_active'] = True
+        elif item.get('local_open'):
+            thread['local_open'] = True  # open on the computer but idle: that window won't see what the web sends
         thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
                       runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
@@ -292,6 +294,7 @@ def refresh_native():
             else:
                 active = any(j['thread_id'] == item['id'] and j['status'] == 'running' for j in STATE['jobs'].values())
                 for field in (['native_path', 'cwd', 'archived', 'external_active'] + (['desktop_only'] if source['provider'] == 'gemini' else [])
+                              + (['local_open'] if 'local_open' in source else [])
                               + (['updated_at', 'title', 'model'] if item.get('imported') and not active else [])):
                     value = source[field]
                     # Claude activity is inferred from a recent session-file write, and the
@@ -829,7 +832,7 @@ def execute(job):
                             emit_stream_delta(thread_id, claude_stream_id, '\n', phase='')
                         elif cb.get('type') == 'tool_use':
                             tool_id = cb.get('id') or f'{claude_stream_seq}:{cidx}'
-                            msg_id = f"{job['id']}:tool:{tool_id}"
+                            msg_id = 'tool:' + tool_id  # the same id the session's history gives this call
                             info = {'tool_id': tool_id, 'msg_id': msg_id, 'name': cb.get('name') or 'tool', 'input_buf': ''}
                             claude_blocks[cidx] = info
                             claude_tool_msgs[tool_id] = info
@@ -865,10 +868,8 @@ def execute(job):
                             info = claude_tool_msgs.pop(tool_id, None)
                             if info is None:
                                 continue
-                            out = ANSI_ESCAPE.sub('', native_sessions.text_parts(part.get('content'))).strip()
-                            summary = info.get('summary') or f"▶ {info['name']}"
-                            if out and (info['name'] in ('Bash', 'bash', 'run_command') or part.get('is_error')):
-                                summary = (summary + '\n' + out[-2000:])[:4000]
+                            summary = native_sessions.command_text(info.get('summary') or f"▶ {info['name']}", info['name'],
+                                                                   native_sessions.tool_output(part))
                             with LOCK:
                                 item['messages'].append({'id': info['msg_id'], 'role': 'command',
                                                          'phase': 'command', 'text': summary})

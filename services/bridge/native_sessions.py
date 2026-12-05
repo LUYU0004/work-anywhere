@@ -196,6 +196,21 @@ def text_parts(content):
     return ''
 
 
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+COMMAND_TOOLS = ('Bash', 'bash', 'run_command')
+
+
+def tool_output(part):
+    """(output, is_error) of a tool_result part, as the command row shows it."""
+    return ANSI.sub('', text_parts(part.get('content'))).strip()[-2000:], bool(part.get('is_error'))
+
+
+def command_text(summary, name, result=None):
+    """A tool call's command row: its summary, plus the output for shell commands and failures."""
+    out, error = result or ('', False)
+    return (summary + '\n' + out)[:4000] if out and (name in COMMAND_TOOLS or error) else summary
+
+
 IDE_CONTEXT = re.compile(r'<(ide_opened_file|ide_selection)>.*</\1>', re.S)
 
 
@@ -315,16 +330,44 @@ def claude_metadata(path):
     return dict(value)
 
 
+def local_claude_sessions():
+    """Sessions open on this computer, from Claude Code's own registry (~/.claude/sessions/<pid>.json): session id ->
+    whether it says it is busy. Only live processes count, and not this bridge's own `claude -p` runs (its children).
+    None when this Claude Code keeps no registry."""
+    registry = HOME / '.claude/sessions'
+    if not registry.is_dir():
+        return None
+    found, me = {}, os.getpid()
+    for path in registry.glob('*.json'):
+        try:
+            entry = json.loads(path.read_text())
+            pid, session = int(entry['pid']), str(entry['sessionId'])
+            fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+        if int(fields[1]) == me or str(entry.get('procStart')) != fields[19]:
+            continue  # this bridge's own run, or the pid now belongs to another process
+        found[session] = found.get(session, False) or entry.get('status') == 'busy'
+    return found
+
+
 def discover():
     found = []
     seen_claude = set()
+    local = local_claude_sessions()
     for path in (HOME / '.claude/projects').glob('*/*.jsonl'):
         seen_claude.add(str(path))
         try:
             uuid.UUID(path.stem)
             item = claude_metadata(path)
             if item and project_root(item['cwd']):
-                item['external_active'] = time.time() - item['updated_at'] < 12
+                written = time.time() - item['updated_at'] < 12
+                if local is None:  # no registry: a recent write is all there is to go on
+                    item['external_active'] = written
+                else:
+                    # Open in a terminal or VS Code. Busy if it says so or just wrote (a long command writes nothing).
+                    item['local_open'] = item['native_id'] in local
+                    item['external_active'] = item['local_open'] and (local[item['native_id']] or written)
                 found.append(item)
         except (OSError, ValueError):
             continue
@@ -429,7 +472,7 @@ class _ClaudeHistory:
     The file stays open between reads: on 217 an on-access virus scanner makes the
     first open of a large file after each change take about half a second.
     """
-    __slots__ = ('lock', 'ident', 'offset', 'head', 'tail', 'nodes', 'last', 'stamp', 'messages', 'weight',
+    __slots__ = ('lock', 'ident', 'offset', 'head', 'tail', 'nodes', 'outputs', 'last', 'stamp', 'messages', 'weight',
                  'handle', 'closer', '__weakref__')
 
     def __init__(self):
@@ -441,7 +484,7 @@ class _ClaudeHistory:
         if self.closer:
             self.closer()
         self.handle = self.closer = None
-        self.ident, self.offset, self.head, self.tail, self.nodes, self.last = ident, 0, b'', b'', {}, None
+        self.ident, self.offset, self.head, self.tail, self.nodes, self.outputs, self.last = ident, 0, b'', b'', {}, {}, None
         self.stamp, self.messages, self.weight = None, [], 0
 
     def resume(self, path):
@@ -488,10 +531,11 @@ def _claude_history(key, path):
 
 
 def _claude_node(row):
-    """uuid and (parentUuid, type, isMeta, text, stop_reason, shown role) of a row _read_history() keeps, else None."""
+    """uuid and (parentUuid, type, isMeta, text, stop_reason, shown role, tool calls, written by the web, timestamp)
+    of a row history keeps, else None. Tool calls are (id, name, summary)."""
     if row.get('isSidechain') or not row.get('uuid'):
         return None
-    role, meta, text, stop, shown = row.get('type'), bool(row.get('isMeta')), '', None, row.get('type')
+    role, meta, text, stop, shown, tools = row.get('type'), bool(row.get('isMeta')), '', None, row.get('type'), ()
     if role in ('user', 'assistant') and not meta:
         message = row.get('message', {})
         if isinstance(message, dict):
@@ -499,18 +543,28 @@ def _claude_node(row):
             note = claude_notice(row, text) if role == 'user' else None
             if note is not None:
                 text, shown = note, 'system'
-    return row['uuid'], (row.get('parentUuid'), role, meta, text, stop, shown)
+            if role == 'assistant' and isinstance(message.get('content'), list):
+                tools = tuple((part['id'], part.get('name'), format_tool_summary(part.get('name'), part.get('input')))
+                              for part in message['content'] if isinstance(part, dict) and part.get('type') == 'tool_use' and part.get('id'))
+    return row['uuid'], (row.get('parentUuid'), role, meta, text, stop, shown, tools,
+                         row.get('entrypoint') == 'sdk-cli', str(row.get('timestamp') or ''))
 
 
-def _claude_ingest(lines, nodes, last, weights=None):
-    # Text-mode reading splits lines the way bytes.splitlines() does, and decoding
-    # errors are raised outside the JSON try block, exactly as _read_history() does.
+def _claude_ingest(lines, nodes, last, outputs, weights=None):
+    # Decoding errors are raised outside the JSON try block, so a broken UTF-8 line fails the read.
     for raw in lines:
         line = raw.decode('utf-8')
         try:
             row = json.loads(line)
         except ValueError:
             continue
+        content = (row.get('message') or {}).get('content') if isinstance(row.get('message'), dict) else None
+        if row.get('type') == 'user' and isinstance(content, list) and not row.get('isSidechain'):
+            for part in content:
+                if isinstance(part, dict) and part.get('type') == 'tool_result' and part.get('tool_use_id'):
+                    outputs[part['tool_use_id']] = tool_output(part)
+                    if weights is not None:
+                        weights[0] += 4 * len(outputs[part['tool_use_id']][0])
         node = _claude_node(row)
         if node is None:
             continue
@@ -530,7 +584,7 @@ def _claude_ingest(lines, nodes, last, weights=None):
 
 
 def _node_weight(node):
-    return 4 * len(node[3]) + 400
+    return 4 * (len(node[3]) + sum(len(tool[2]) for tool in node[6])) + 400
 
 
 def _claude_update(state, path, stat):
@@ -552,25 +606,27 @@ def _claude_update(state, path, stat):
         pieces.append(chunk[cut:])
         chunk = state.handle.read(READ_CHUNK)
     partial = b''.join(pieces)
-    nodes, last = state.nodes, state.last
+    nodes, outputs, last = state.nodes, state.outputs, state.last
     if partial:
         # A full read also parses the unfinished last line; it may already be a whole row.
-        overlay = {}
+        overlay, overlay_outputs = {}, {}
         try:
-            last = _claude_ingest(partial.splitlines(), overlay, last)
+            last = _claude_ingest(partial.splitlines(), overlay, last, overlay_outputs)
         except UnicodeDecodeError:
-            overlay = {}
+            overlay, overlay_outputs = {}, {}
             last = state.last
         if overlay:
             nodes = ChainMap(overlay, nodes)
-    state.messages = _claude_messages(nodes, last)
+        if overlay_outputs:
+            outputs = ChainMap(overlay_outputs, outputs)
+    state.messages = _claude_messages(nodes, last, outputs)
     return state.offset + len(partial)
 
 
 def _claude_commit(state, complete):
     """Parse whole lines into the node table and move the offset past them."""
     weights = [state.weight]
-    state.last = _claude_ingest(complete.splitlines(), state.nodes, state.last, weights)
+    state.last = _claude_ingest(complete.splitlines(), state.nodes, state.last, state.outputs, weights)
     state.weight = weights[0]
     state.offset += len(complete)
     if len(state.head) < 64:
@@ -578,7 +634,7 @@ def _claude_commit(state, complete):
     state.tail = (state.tail + complete)[-64:]
 
 
-def _claude_messages(nodes, last):
+def _claude_messages(nodes, last, outputs):
     # Follow the current leaf's parent chain so rewound branches are not duplicated.
     chain = []
     visited = set()
@@ -586,13 +642,40 @@ def _claude_messages(nodes, last):
         visited.add(last)
         chain.append(last)
         last = nodes[last][0]
-    messages = []
-    for uid in reversed(chain):
-        _, role, meta, text, stop, shown = nodes[uid]
-        if role not in ('user', 'assistant') or meta or not text:
+    chain.reverse()
+    # A window left open on the computer continues from what it last saw, so turns the web wrote meanwhile end up on
+    # a side branch. Put those back in by time; side branches written locally were rewound on purpose and stay out.
+    on_chain, extra = set(chain), []
+    for uid, node in nodes.items():
+        if uid in on_chain or not node[7] or node[1] not in ('user', 'assistant') or node[2]:
             continue
-        phase = 'final_answer' if stop == 'end_turn' else 'commentary'
-        messages.append({'id': uid, 'role': shown, 'text': text, 'phase': phase if shown == 'assistant' else None})
+        parent, seen = node[0], set()
+        while parent and parent in nodes and parent not in on_chain and parent not in seen:
+            seen.add(parent)
+            parent = nodes[parent][0]
+        if parent in on_chain:
+            extra.append(uid)
+    order = chain
+    if extra:
+        extra.sort(key=lambda uid: (nodes[uid][8], uid))
+        order, waiting = [], extra
+        for uid in chain:
+            stamp = nodes[uid][8]
+            while waiting and stamp and nodes[waiting[0]][8] < stamp:
+                order.append(waiting.pop(0))
+            order.append(uid)
+        order += waiting
+    messages = []
+    for uid in order:
+        _, role, meta, text, stop, shown, tools, _, _ = nodes[uid]
+        if role not in ('user', 'assistant') or meta:
+            continue
+        if text:
+            phase = 'final_answer' if stop == 'end_turn' else 'commentary'
+            messages.append({'id': uid, 'role': shown, 'text': text, 'phase': phase if shown == 'assistant' else None})
+        for tool_id, name, summary in tools:
+            messages.append({'id': 'tool:' + tool_id, 'role': 'command', 'text': command_text(summary, name, outputs.get(tool_id)),
+                             'phase': 'command'})
     return messages
 
 
@@ -600,45 +683,12 @@ def _read_history(item):
     if item['provider'] == 'gemini':
         return gemini_history(item)
     if item['provider'] == 'claude':
-        path = Path(item['native_path'])
-        nodes = {}
-        last = None
-        with path.open(encoding='utf-8') as handle:
-            for line in handle:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if row.get('isSidechain') or not row.get('uuid'):
-                    continue
-                if row.get('parentUuid') is None and row.get('subtype') == 'compact_boundary':
-                    logical = row.get('logicalParentUuid')
-                    row = {**row, 'parentUuid': logical if logical in nodes else last}
-                nodes[row['uuid']] = row
-                if row.get('type') in ('user', 'assistant'):
-                    last = row['uuid']
-        # Follow the current leaf's parent chain so rewound branches are not duplicated.
-        chain = []
-        visited = set()
-        while last and last in nodes and last not in visited:
-            visited.add(last)
-            row = nodes[last]
-            chain.append(row)
-            last = row.get('parentUuid')
-        messages = []
-        for row in reversed(chain):
-            role = row.get('type')
-            if role not in ('user', 'assistant') or row.get('isMeta'):
-                continue
-            text = claude_text(row)[:30000]
-            note = claude_notice(row, text) if role == 'user' else None
-            if note is not None:
-                text, role = note, 'system'
-            if not text:
-                continue
-            phase = 'final_answer' if row.get('message', {}).get('stop_reason') == 'end_turn' else 'commentary'
-            messages.append({'id': row['uuid'], 'role': role, 'text': text, 'phase': phase if role == 'assistant' else None})
-        return messages
+        # The whole file at once through the same row rules as history(), which reads only what was appended:
+        # comparing the two checks the incremental reading.
+        nodes, outputs = {}, {}
+        with Path(item['native_path']).open('rb') as handle:
+            last = _claude_ingest(handle.read().splitlines(), nodes, None, outputs)
+        return _claude_messages(nodes, last, outputs)
     rollout = Path(item.get('native_path', ''))
     if rollout.is_file():
         return codex_rollout(rollout, item['native_id'])
@@ -974,7 +1024,7 @@ def _parse_claude_tail_lines(lines):
             for idx, part in enumerate(content):
                 if isinstance(part, dict) and part.get('type') == 'tool_use':
                     tid = part.get('id') or str(idx)
-                    messages.append({'id': f"{row['uuid']}:tool:{tid}", 'role': 'command',
+                    messages.append({'id': 'tool:' + tid, 'role': 'command',
                                      'text': format_tool_summary(part.get('name'), part.get('input')), 'phase': 'command'})
     return messages
 
