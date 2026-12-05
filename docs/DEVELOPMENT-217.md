@@ -417,3 +417,13 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 验证：Python 测试 128 项、全部浏览器测试（新增 `scripts/test_mobile_job_failure.cjs`）通过，新增测试均先确认修改前失败。
 
 已部署（2026-12-06）：main（`fd9268c`）。218 替换三个桥接文件并重启（备份 `backup-20261206T051710-claude-fixes`）；217 原先排队的 `fd399e0` 任务尚未执行，已停止，改为 `deploy-bridge-when-idle.sh fd9268c claude-fixes`。网页用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `64d33e8` 一致，云端备份 `jonty-20261206T051734-580e54`。
+
+## 2026-12-06 会话标题用 /rename 的名字，目录跟随 worktree
+
+`claude_metadata()` 改为增量读取会话文件（记住读到的位置，只读新增部分；找到首个目录和问题之后，只解析含 `"custom-title"` 或 `"relocated"` 的行），因为这两种行可能出现在文件任何位置。标题优先用 `/rename` 写入的 `customTitle`；目录优先用最后一次 `relocated` 的 `relocatedCwd`，那个 worktree 已删除时退回最初的目录（否则会话会因目录不存在从列表消失）。标题去掉 `<pasted_content>` 包装。此前移进 worktree 的会话，网页续聊会在主目录里运行 `claude --resume`，改的是主目录的文件。
+
+217 上：`ca96b193` 的目录改为 `.worktrees/machine-switch`，3 个会话用上自定义标题，1 个 `<pasted_content>` 标题改为正文首行；会话数量不变。桥接启动后首次读取全部会话约 5.7 秒（在后台线程），之后每次约 0.05 秒。
+
+验证：新增一项测试（修改前失败），Python 测试 129 项通过。
+
+已部署（2026-12-06）：main（`d05eed9`）。218 替换 `native_sessions.py` 并重启（备份 `backup-20261206T053648-claude-meta`）；217 由 `deploy-bridge-when-idle.sh d05eed9 claude-meta` 在空闲时替换。
