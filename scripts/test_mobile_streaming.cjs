@@ -249,15 +249,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     pushSSE(createdThreadId, 'stream', { op: 'delta', thread_id: createdThreadId, id: 'new-msg-1', role: 'assistant', phase: '', delta: '首屏即时流式输出' });
     await page.waitForFunction(() => document.querySelector('[data-message-id="new-msg-1"]')?.textContent.includes('首屏即时流式输出'));
 
-    // Verify switching provider on desktop clears the previous provider's open chat pane.
-    await page.setViewportSize({ width: 1100, height: 800 });
-    await page.locator('#providerSwitch [data-provider="claude"]').click();
-    await page.waitForFunction(() => !document.querySelector('#empty').classList.contains('hidden')
-      && document.querySelector('#composerWrap').classList.contains('hidden')
-      && document.querySelectorAll('#messages .bubble').length === 0);
-
     assert.deepEqual(errors, []);
-    console.log('PASS: paced streaming, split-tail markdown stability, scroll lock & jump button, no redundant DOM rebuilds, zero-duplicate reconciliation, reconnect snapshot, shortcuts, desktop provider reset');
+    console.log('PASS: paced streaming, split-tail markdown stability, scroll lock & jump button, no redundant DOM rebuilds, zero-duplicate reconciliation, reconnect snapshot, shortcuts');
   } finally {
     await browser.close();
     for (const res of sseClients.values()) res.end();

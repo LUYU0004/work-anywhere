@@ -348,7 +348,7 @@
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop{animation:none}}
-    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}
+    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode #refresh,.cli-mode #runningSummary,.cli-mode .side-foot,.cli-mode #providerSwitch{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
   </style>
 </head>
 <body>
@@ -464,7 +464,8 @@
   // The 217 workspace runs CLI tools through claude_bridge.py ('multi'); the Windows workspace runs Codex Desktop.
   // Only the CLI workspace gets the simplified flows; the Codex Desktop page stays as it was.
   function cliMode(){return workspaceProvider==='multi'}
-  function visibleProjects(){return workspaceProvider==='multi'?projects.filter(p=>p.provider===activeProvider):projects}
+  // Both workspaces list every project: the CLI workspace shows all of its tools together.
+  function visibleProjects(){return projects}
   function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog();return}const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
   // CLI workspaces pick the tool, project and model in the new-task dialog and start without a confirmation step.
   let newTool=null,newRoot=null;
@@ -508,13 +509,13 @@
   }
   function configureProvider(data){
     agentName=providerNames[data.provider]||'Codex';if(usageData)renderUsage(usageData,data.provider);
-    document.title='Work Anywhere · '+agentName;
-    $('projects').setAttribute('aria-label',agentName+' 项目和会话');
+    document.title=cliMode()&&!selectedThread?'Work Anywhere':'Work Anywhere · '+agentName;if(cliMode()&&!$('shell').classList.contains('chat-open'))$('threadProject').textContent='从左侧打开一条会话';
+    $('projects').setAttribute('aria-label',cliMode()?'项目和会话':agentName+' 项目和会话');
     $('newDialog').querySelector('h2').textContent=cliMode()?'新建任务':'新建 '+agentName+' 任务';$('newReview').textContent=cliMode()?'开始执行':'核对任务';$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode());
     $('confirmDialog').querySelector('h2').textContent='确认发送给 '+agentName;
     $('newTask').placeholder=cliMode()?'描述要完成的任务':'描述要 '+agentName+' 完成的任务';
     $('reply').setAttribute('aria-label','发送给当前 '+agentName+' 会话');
-    $('empty').querySelector('strong').textContent='继续你的 '+agentName+' 工作';
+    $('empty').querySelector('strong').textContent=cliMode()?'继续你的工作':'继续你的 '+agentName+' 工作';
     $('deliveryModes').querySelector('input[value="immediate"]').nextElementSibling.textContent=data.provider==='codex'?'立即插入':'立即执行';
   }
   function resetChatPane(){
@@ -525,7 +526,7 @@
     $('empty').classList.remove('hidden');
     $('composerWrap').classList.add('hidden');
     $('threadTitle').textContent='选择一条会话';
-    $('threadProject').textContent='从左侧打开 '+agentName+' 任务';
+    $('threadProject').textContent=cliMode()?'从左侧打开一条会话':'从左侧打开 '+agentName+' 任务';
     renderActivity();updateJumpButton();startEvents();
   }
   function resizeReply(){
@@ -763,7 +764,13 @@
       }
     }
   }
-  function setConnection(text,kind){$('connection').textContent=text;$('connection').className='status '+kind}
+  function setConnection(text,kind){
+    const node=$('connection'),retry=cliMode()&&kind==='offline';
+    node.textContent=retry?'电脑未连接 · 重试':text;node.className='status '+kind+(retry?' retry':'');
+    if(retry){node.setAttribute('role','button');node.tabIndex=0}else if(cliMode()){node.removeAttribute('role');node.removeAttribute('tabindex')}
+  }
+  $('connection').addEventListener('click',()=>{if($('connection').classList.contains('retry'))loadProjects(false)});
+  $('connection').addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&$('connection').classList.contains('retry')){event.preventDefault();loadProjects(false)}});
   function findThread(id){for(const project of projects)for(const thread of project.threads||[])if(thread.id===id)return{project,thread};return null}
   function readActivity(key){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
   const completionSeen=readActivity('working996-seen'),completionUnread=readActivity('working996-unread');
@@ -889,10 +896,16 @@
     for(const btn of nav.querySelectorAll('.thread'))btn.classList.toggle('active',btn.dataset.threadId===id);
   }
   const archivedSuffix=' · 已归档';
-  function threadButton(project,thread,showProject=false){
+  // The tool that ran a session, as a small labelled icon.
+  function providerBadge(project,thread){
+    const provider=thread.provider||project.provider||(workspaceProvider==='multi'?'codex':workspaceProvider),brand=document.createElement('span');
+    brand.className='thread-provider';brand.dataset.provider=provider;brand.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(providerIcons[provider]||providerIcons.codex)+'</svg>';
+    brand.title=providerNames[provider]||'Codex';brand.setAttribute('aria-label',brand.title);brand.setAttribute('role','img');return brand;
+  }
+  function threadButton(project,thread,showProject=false,toolIcon=false){
     const button=document.createElement('button'),name=document.createElement('span'),archived=(thread.title||'').endsWith(archivedSuffix);
     button.type='button';button.dataset.threadId=thread.id;button.className='thread'+(thread.id===selectedThread?.id?' active':'')+(isRunning(thread)?' running':'')+(archived?' archived':'');
-    name.className='thread-name';if(showProject){const provider=thread.provider||project.provider||(workspaceProvider==='multi'?'codex':workspaceProvider),context=document.createElement('span'),brand=document.createElement('span'),projectLabel=document.createElement('span');context.className='thread-project';brand.className='thread-provider';brand.dataset.provider=provider;brand.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(providerIcons[provider]||providerIcons.codex)+'</svg>';brand.title=providerNames[provider]||'Codex';brand.setAttribute('aria-label',brand.title);brand.setAttribute('role','img');projectLabel.className='thread-project-name';projectLabel.textContent=project.name;context.append(brand,projectLabel);name.append(context)}const title=document.createElement('span');title.className='thread-title';title.textContent=archived?thread.title.slice(0,-archivedSuffix.length):thread.title;name.append(title);
+    name.className='thread-name';if(showProject){const context=document.createElement('span'),projectLabel=document.createElement('span');context.className='thread-project';projectLabel.className='thread-project-name';projectLabel.textContent=project.name;context.append(providerBadge(project,thread),projectLabel);name.append(context)}const title=document.createElement('span');title.className='thread-title';title.textContent=archived?thread.title.slice(0,-archivedSuffix.length):thread.title;if(toolIcon)title.prepend(providerBadge(project,thread));name.append(title);
     const meta=document.createElement('span'),time=activityTime(thread);meta.className='thread-meta';let state='';
     if(time){const stamp=document.createElement('span');stamp.className='thread-time';stamp.dataset.time=String(time);stamp.textContent=relativeTime(time);meta.append(stamp)}
     if(archived){const tag=document.createElement('span');tag.className='thread-archived';tag.textContent='已归档';meta.append(tag)}
@@ -924,13 +937,15 @@
   const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8,foldAfter=5;let olderProjectsOpen=false;
   function populateProjectGroup(group,project){
     if(group._populated)return;group._populated=true;
+    // A folder group's cards open each session with its own project, and show the tool instead of the project name.
+    const card=thread=>project.owners?threadButton(project.owners.get(thread.id),thread,false,true):threadButton(project,thread);
     const threads=project.threads.filter(thread=>!listedAbove(thread)).sort(byRecent);
     const limit=expandedProjects.has(project.id)||threads.findIndex(thread=>thread.id===selectedThread?.id)>=groupPreview?threads.length:groupPreview;
     const frag=document.createDocumentFragment();
-    for(const thread of threads.slice(0,limit))frag.append(threadButton(project,thread));
+    for(const thread of threads.slice(0,limit))frag.append(card(thread));
     if(threads.length>limit){
       const more=document.createElement('button');more.type='button';more.className='show-more';more.textContent='显示其余 '+(threads.length-limit)+' 个会话';
-      more.onclick=()=>{expandedProjects.add(project.id);const rest=document.createDocumentFragment();for(const thread of threads.slice(limit))rest.append(threadButton(project,thread));more.replaceWith(rest)};
+      more.onclick=()=>{expandedProjects.add(project.id);const rest=document.createDocumentFragment();for(const thread of threads.slice(limit))rest.append(card(thread));more.replaceWith(rest)};
       frag.append(more);
     }
     group.append(frag);
@@ -970,6 +985,26 @@
     fold.addEventListener('toggle',()=>{if(fold.isConnected)olderProjectsOpen=fold.open});
     return fold;
   }
+  // CLI workspaces: one group per folder, whichever tools ran there. A folder stands in for a project in
+  // projectGroup(): its id keys the open state, its threads are every tool's sessions in the folder, and
+  // owners maps each session back to its own project.
+  function folderProjects(source=projects){
+    const folders=new Map();
+    for(const project of source){
+      const key=project.root||project.id;let folder=folders.get(key);
+      if(!folder){folder={id:'folder:'+key,name:project.name,root:project.root,threads:[],owners:new Map()};folders.set(key,folder)}
+      for(const thread of project.threads){folder.threads.push(thread);folder.owners.set(thread.id,project)}
+    }
+    const list=[...folders.values()],label=folderLabels(list),names=list.map(label);
+    list.forEach((folder,index)=>{folder.name=names[index]});
+    return list;
+  }
+  // Phones: the back button counts the other sessions with unread results.
+  function renderBackLabel(){
+    const unread=Object.keys(completionUnread).filter(id=>id!==selectedThread?.id&&findThread(id)).length;
+    $('back').textContent=unread?'‹ 会话 · '+unread:'‹ 会话';
+    $('back').setAttribute('aria-label',unread?'返回会话列表，'+unread+' 个会话有新消息':'返回会话列表');
+  }
   function renderSidebar(){
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
@@ -979,16 +1014,15 @@
     $('runningSummary').setAttribute('aria-label','共 '+running.length+' 个任务正在运行，查看最近会话'+(done.length?'，'+done.length+' 个会话有新消息':''));
     if(query)renderSearchResults(fragment,query);
     else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['已结束 · 未读',done,'completedTasks']]){
-      const scoped=items.filter(e=>workspaceProvider!=='multi'||e.project.provider===activeProvider);
-      if(!scoped.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+scoped.length;section.append(head);
-      for(const {project,thread} of scoped)section.append(threadButton(project,thread,true));fragment.append(section);
+      if(!items.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+items.length;section.append(head);
+      for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
     }
-    const {listed,older}=query?{listed:[],older:[]}:foldProjects(visibleProjects());
+    const {listed,older}=query?{listed:[],older:[]}:foldProjects(cliMode()?folderProjects():visibleProjects());
     fragment.append(...listed.map(projectGroup));
     if(older.length)fragment.append(olderProjectsGroup(older.map(projectGroup)));
     if(visibleProjects().length||fragment.childNodes.length)nav.replaceChildren(fragment);
-    else nav.textContent='没有找到 '+agentName+' 项目';
-    nav.scrollTop=prevScroll;
+    else nav.textContent=cliMode()?'还没有项目':'没有找到 '+agentName+' 项目';
+    nav.scrollTop=prevScroll;if(cliMode())renderBackLabel();
     $('notificationCount').textContent=done.length>99?'99+':String(done.length);$('notificationCount').classList.toggle('hidden',!done.length);$('runningSummary').classList.toggle('has-unread',done.length>0);
     if($('activityDialog').open)renderActivityPopup();
   }
@@ -1051,21 +1085,21 @@
       const data=await api('/api/codex/projects'),next=data.projects||[];configureWorkspace(data);
       persistWorkspaceSnapshot(data);
       updateActivity(next);
-      // The set of folded projects is part of the fingerprint: new activity alone can move a project in or out of the older group.
+      // The set of folded groups is part of the fingerprint: new activity alone can move a group in or out of the older group.
       // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
-      const scopedNext=next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider);
-      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(scopedNext).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      // The CLI workspace folds folders across every tool, so the fingerprint folds the same groups the sidebar shows.
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(cliMode()?folderProjects(next):next).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;setConnection(data.device?data.device+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
       if(changed||!background)renderSidebar();
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();await loadHistory(false,true)}else await showThread(false)}
       if(changed||!background)refreshNewProjects();
-    }catch(error){setConnection('电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent='打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
+    }catch(error){setConnection('电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
-    pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem('working996-thread',thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);await showThread()}
+    pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem('working996-thread',thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);if(cliMode())renderBackLabel();await showThread()}
   async function showThread(clearDraft=true){
     if(!selectedThread)return;
     configureProvider({provider:selectedThread.provider||selectedProject?.provider||workspaceProvider});
