@@ -319,3 +319,11 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 验证：新增一项测试（修改前失败），Python 测试 106 项通过，浏览器测试通过。对 217 全部 248 个 rollout 比对新旧解析：104 条用户消息不变，271 条纯上下文隐藏，416 条去掉包装，没有残留注入内容；助手和系统消息完全一致；82 个 Codex 会话标题都不再以「#」「<」开头。
 
 已部署（2026-12-05）：main（`200c3f2`）。218 已替换 `native_sessions.py` 并重启（备份 `backup-20261205T223359-codex-rows`）；217 原先排队的 `0fbd3f8` 更新任务尚未执行，已停止，改为 `deploy-bridge-when-idle.sh 200c3f2 codex-rows`，空闲时一并更新。
+
+## 2026-12-06 多机器时把连接状态放到机器按钮上
+
+设计见 `docs/superpowers/specs/2026-12-06-machine-status-dots-design.md`。有多台机器时隐藏 logo 下的状态行 `#connection`（文字照常更新，`.status[hidden]` 补了 `display:none`，因为 `.status` 的 `display:flex` 会盖过 `hidden`）。每个机器按钮名字前加 `.machine-dot`：当前机器取 `setConnection()` 最近的状态（`online` 绿、`pending` 灰色闪烁、`offline` 橙），其他机器取后台轮询结果，未知为灰色。离线时文字为「<名> · 离线」；其他机器运行中的「●N」改为「运行 N」。当前机器离线时点它重新读取列表，代替原状态行的「· 重试」。只有一台机器时不变。
+
+验证：`scripts/test_mobile_machines.cjs` 新增断言（状态行隐藏、圆点状态、切换时先 `pending` 后 `online`、「运行 1」、离线文字和点按重试），修改前失败；全部浏览器测试和 Python 测试 106 项通过；亮色、暗色在 390 和 1280 宽度截图检查。
+
+已部署（2026-12-06）：main（`69198fd`）用 `scripts/publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `8b7f3db` 一致、只有 `index.html` 变化；返回的哈希都与该提交一致，云端备份 `jonty-20261206T010004-bc81b2`。桥接不变。
