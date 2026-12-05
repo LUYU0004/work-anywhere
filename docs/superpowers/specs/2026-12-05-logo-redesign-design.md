@@ -73,4 +73,6 @@
 
 ## 上线
 
-网页只发布 `index.html`（`scripts/publish_cloud.py --deploy`），发布前与用户确认；bridge 不重启。`index.html` 里有尚未提交的主题改版，logo 改动在其基础上进行。
+网页只发布 `index.html`（`scripts/publish_cloud.py --deploy`），发布前与用户确认；bridge 不重启。
+
+logo 改动基于已提交的主题改版（14e0b33）。CLI 模式简化和侧栏项目折叠（见同日的两份设计）也在改 `index.html` 的侧栏；实现时以最新 main 为准，只改标识相关的规则、`<head>` 和 `applyTheme`，不动侧栏其余结构。
