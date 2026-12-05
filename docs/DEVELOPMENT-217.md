@@ -362,3 +362,8 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 以后改变历史的 id 或结构时，提高这个数字即可。新增 `scripts/test_mobile_history_rev.cjs`；去掉 `cacheFresh` 的版本比较或「同步改为整页」任意一处，测试都会失败（各跑 3 次）。`test_mobile_preload.cjs` 的记录字段断言加上 `rev`，`test_claude_bridge.py` 新增列表带 `history_rev` 的检查。
 
 部署顺序：先发布网页（旧 bridge 不带 `history_rev`，页面行为不变），再更新 218 的 bridge，最后用「等空闲」脚本更新 217 的 bridge（Jonty 的对话就跑在 217 的 bridge 下）。
+
+已部署（2026-12-06 01:27）：main（`5fe0129`，含 `8edfa72` 去掉任务时限的改动）。
+- 网页：发布前线上与上一版 main 一致，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希与该提交一致，云端备份 `jonty-20261206T012733-64d307`。
+- 218：替换 `claude_bridge.py`、`native_sessions.py` 并重启，备份 `backup-20261206T012757-gemini-history`。218 的 `/tmp/__pycache__` 属于别的用户，`py_compile` 在那里写不了缓存，改为在 `~/.cache` 下的私有目录暂存，用 `compile()` 检查语法。
+- 217：原来排队的 `workanywhere-deploy-no-timeout`（`8edfa72`）已停止，因为 `5fe0129` 包含它；改为 `systemd-run --user --unit=workanywhere-deploy-gemini-history deploy-bridge-when-idle.sh 5fe0129 gemini-history`，等没有任务在跑时替换并重启。结果看 `~/.local/share/workanywhere/deploy-*.log`。
