@@ -134,6 +134,12 @@ def allowed_root(value):
     return str(root) if root.is_relative_to(HOME) else None
 
 
+def project_root(value):
+    # A session whose project folder was deleted is no longer listed.
+    root = allowed_root(value)
+    return root if root and Path(root).is_dir() else None
+
+
 def text_parts(content):
     if isinstance(content, str):
         return content
@@ -182,7 +188,7 @@ def discover():
         try:
             uuid.UUID(path.stem)
             item = claude_metadata(path)
-            if item:
+            if item and project_root(item['cwd']):
                 item['external_active'] = time.time() - item['updated_at'] < 12
                 found.append(item)
         except (OSError, ValueError):
@@ -196,7 +202,7 @@ def discover():
             with closing(sqlite3.connect(state.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
                 db.row_factory = sqlite3.Row
                 for row in db.execute('SELECT id,cwd,title,updated_at,model,archived,source,rollout_path FROM threads'):
-                    cwd = allowed_root(row['cwd'])
+                    cwd = project_root(row['cwd'])
                     # Hide spawned helper threads; include all user conversations, including archived ones.
                     if not cwd or 'subagent' in (row['source'] or ''):
                         continue
@@ -408,7 +414,7 @@ def gemini_discover():
                     native = base / 'conversations' / (row['conversation_id'] + '.db')
                     if not native.exists():
                         continue
-                    roots = [allowed_root(unquote(urlsplit(uri).path)) for uri in json.loads(row['workspace_uris'])]
+                    roots = [project_root(unquote(urlsplit(uri).path)) for uri in json.loads(row['workspace_uris'])]
                     cwd = next((root for root in roots if root), None)
                     if not cwd:
                         continue

@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import sys
@@ -176,6 +177,43 @@ class NativeTests(unittest.TestCase):
             # The agy CLI cannot resume conversations saved by the Antigravity desktop app.
             self.assertTrue(found['desk-1']['desktop_only'])
             self.assertFalse(found['cli-1']['desktop_only'])
+
+    def test_discover_skips_claude_and_codex_sessions_whose_project_folder_was_deleted(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            home = Path(directory)
+            kept, deleted = home / 'kept', home / 'deleted'
+            kept.mkdir()
+            sessions = home / '.claude' / 'projects' / 'p'
+            sessions.mkdir(parents=True)
+            for name, cwd in [('11111111-1111-1111-1111-111111111111', kept), ('22222222-2222-2222-2222-222222222222', deleted)]:
+                (sessions / (name + '.jsonl')).write_text(json.dumps(
+                    {'type': 'user', 'cwd': str(cwd), 'message': {'content': 'hello'}}) + '\n')
+            (home / '.codex').mkdir()
+            with closing(sqlite3.connect(home / '.codex' / 'state_5.sqlite')) as db, db:
+                db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT)')
+                db.executemany('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)',
+                               [('codex-kept', str(kept), 't', 1, 'm', 0, 'cli', ''),
+                                ('codex-deleted', str(deleted), 't', 1, 'm', 0, 'cli', '')])
+            found = native.discover()
+        self.assertEqual(sorted((item['provider'], item['cwd']) for item in found),
+                         [('claude', str(kept)), ('codex', str(kept))])
+
+    def test_gemini_discover_skips_conversations_whose_project_folder_was_deleted(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            kept, deleted = Path(directory) / 'kept', Path(directory) / 'deleted'
+            kept.mkdir()
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            (base / 'conversations').mkdir(parents=True)
+            with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+                db.execute('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, status TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)')
+                for conv, root in [('gem-kept', kept), ('gem-deleted', deleted)]:
+                    (base / 'conversations' / (conv + '.db')).write_text('')
+                    db.execute('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)',
+                               (conv, conv, json.dumps([root.as_uri()]), 'CASCADE_RUN_STATUS_IDLE', '2026-12-05T02:56:12Z', '', 0))
+            found = [item['id'] for item in native.gemini_discover()]
+        self.assertEqual(found, ['gem-kept'])
 
     def test_gemini_handoff_context_summarizes_the_desktop_conversation(self):
         with tempfile.TemporaryDirectory() as directory:

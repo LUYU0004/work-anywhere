@@ -258,6 +258,14 @@ def snapshot():
                           {'id': 'gemini', 'name': 'Gemini' if GEMINI else 'Gemini · 待登录', 'ready': GEMINI}], 'projects': list(projects.values())}
 
 
+def thread_gone(item):
+    # Gone: its project folder was deleted, or it was imported and its session file was
+    # deleted. Chats the bridge started keep their own messages, so they outlive the file.
+    native_path = item.get('native_path')
+    return (not Path(item.get('cwd', str(ROOT))).is_dir()
+            or bool(item.get('imported') and native_path and not Path(native_path).exists()))
+
+
 def refresh_native():
     if not MULTI:
         return
@@ -292,6 +300,14 @@ def refresh_native():
                 if not active and not item.get('imported') and source['updated_at'] > item.get('updated_at', 0):
                     item['updated_at'] = source['updated_at']
                     changed_threads.add(item['id'])
+        # Discovery can come back short (a locked store, a read error), so a thread is
+        # dropped only on positive evidence that it is gone, and never while a job is
+        # running or waiting for it.
+        busy = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] in ('running', 'waiting')}
+        for thread_id, item in list(STATE['threads'].items()):
+            if thread_id not in busy and thread_gone(item):
+                del STATE['threads'][thread_id]
+                changed_threads.add(thread_id)
         if changed_threads:
             save({'projects': True, 'history': True}, thread_ids=changed_threads)
 
