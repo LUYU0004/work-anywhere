@@ -568,6 +568,24 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
         self.assertTrue(any(m.get('id') == 99 and m.get('error', {}).get('code') == -32601 for m in sent_messages))
 
+    def test_a_job_has_no_time_limit(self):
+        # Tasks can run for hours or days; the bridge never stops one on a timer.
+        b = self.bridge
+        new = self.submit()
+        def finishing_process(*args, **kwargs):
+            class Process:
+                pid = 0
+                stdin = io.StringIO()
+                stdout = io.StringIO(json.dumps({'type': 'result', 'result': 'done'}) + '\n')
+                stderr = io.StringIO('')
+                def wait(self, timeout=None): return 0
+                def poll(self): return 0
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=finishing_process), patch.object(b.threading, 'Timer') as timer:
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+        timer.assert_not_called()
+
     def test_failed_job_surfaces_stderr_detail_and_prunes_old_jobs(self):
         b = self.bridge
         new = self.submit()

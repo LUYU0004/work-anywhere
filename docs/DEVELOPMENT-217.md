@@ -328,6 +328,16 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 
 已部署（2026-12-06）：main（`69198fd`）用 `scripts/publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `8b7f3db` 一致、只有 `index.html` 变化；返回的哈希都与该提交一致，云端备份 `jonty-20261206T010004-bc81b2`。桥接不变。
 
+## 2026-12-06 网页任务不再有 30 分钟上限
+
+`claude_bridge.execute()` 原先给每个任务开一个 1800 秒的 `threading.Timer`，到时对进程组发 SIGTERM，页面只显示「AI 执行未成功」。Jonty 的任务可能跑几小时甚至几天，去掉这个计时器，Claude、Codex、Gemini 都适用。任务结束、出错时照旧清理进程组。
+
+注意：网页和桥接目前都没有「停止任务」的功能；卡住的任务只能在机器上结束进程，或重启桥接（会结束该机器上所有运行中的任务）。默认最多同时 4 个任务（`max_workers`，上限 8），长任务会一直占着名额，其余任务排队。`deploy-bridge-when-idle.sh` 最多等 3 小时空闲，不会打断长任务；直接重启桥接则会。
+
+验证：`scripts/test_claude_bridge.py` 新增一项（修改前失败：任务完成但启动了计时器），Python 测试 107 项通过。
+
+已部署（2026-12-06）：main（`8edfa72`）。218 已替换 `claude_bridge.py` 并重启（备份 `backup-20261206T011059-no-job-timeout`）；217 由 `deploy-bridge-when-idle.sh 8edfa72 no-job-timeout` 在空闲时替换并重启。
+
 ## 2026-12-06 Gemini 历史读完整记录
 
 检查 Gemini（Antigravity CLI `agy`）的接入时发现：217 上 9 个 Gemini 会话里有 7 个，页面上看不到任何工具调用和 Gemini 在工具调用之间写的说明，每轮只剩最后一条回复。例如「Work Anywhere 开发会话」原始记录里有 179 次工具调用，页面上一条也没有。原因是历史优先读 Antigravity 的搜索索引（`conversation_summaries.db` 的 `conversations_fts`），索引里每轮只有文字；完整的 `transcript.jsonl` 只用来补索引还没收录的最新几步。
