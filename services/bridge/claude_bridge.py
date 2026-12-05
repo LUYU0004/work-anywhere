@@ -247,6 +247,9 @@ def snapshot():
             thread['title'] += ' · 已归档'
         if item.get('desktop_only'):
             thread['desktop_only'] = True
+        # Running in a terminal or editor on this machine: submit() turns away even a queued reply.
+        if item.get('external_active'):
+            thread['external_active'] = True
         thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
                       runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)

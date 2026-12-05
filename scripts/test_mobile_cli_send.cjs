@@ -10,11 +10,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>{dialogs.push(d.message());void d.dismiss()});
  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
- const idle='11111111-1111-1111-1111-111111111111',busy='22222222-2222-2222-2222-222222222222';
+ const idle='11111111-1111-1111-1111-111111111111',busy='22222222-2222-2222-2222-222222222222',local='12121212-1212-1212-1212-121212121212';
  const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
   {id:'claude-mat',name:'mat_llm',provider:'claude',root:'/home/u/mat_llm',threads:[
    {id:idle,title:'Idle chat',provider:'claude',model:'sonnet',status:{type:'idle'},runtime_phase:'idle',queued_count:0,updated_at:300},
-   {id:busy,title:'Busy chat',provider:'claude',model:'sonnet',status:{type:'active'},runtime_phase:'running',queued_count:0,updated_at:400}]}]};
+   {id:busy,title:'Busy chat',provider:'claude',model:'sonnet',status:{type:'active'},runtime_phase:'running',queued_count:0,updated_at:400},
+   {id:local,title:'Terminal chat',provider:'claude',model:'sonnet',status:{type:'active'},runtime_phase:'running',queued_count:0,updated_at:350,external_active:true}]}]};
  const models={models:[{id:'default',name:'Claude 默认',provider:'claude'},{id:'sonnet',name:'Sonnet',provider:'claude'},{id:'gpt-test',name:'GPT test',provider:'codex'}]};
  await page.route('**/*',async route=>{
   const request=route.request(),path=new URL(request.url()).pathname;
@@ -58,6 +59,33 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // A running session queues the message, and the button says so.
  await open(busy);
  assert.equal(await page.locator('#send').innerText(),'排队发送');
+ assert.equal(await page.locator('#terminalNote').isVisible(),false);
+
+ // A session running in a terminal on the computer can't take a message from the web until it ends:
+ // the bridge would reject it, so the button is off and a note says why, instead of offering to queue.
+ await open(local);
+ assert.equal(await page.locator('#send').innerText(),'终端运行中');
+ assert.equal(await page.locator('#send').isDisabled(),true);
+ assert.equal(await page.locator('#terminalNote').isVisible(),true);
+ const sentBefore=posts.length;
+ await page.fill('#reply','等终端跑完再发');await page.locator('#reply').press('Enter');
+ await page.waitForTimeout(100);
+ assert.equal(posts.length,sentBefore,'Enter sends nothing either');
+ assert.equal(await page.inputValue('#reply'),'等终端跑完再发','the text stays in the box');
+ // Once the terminal run ends, the next refresh turns the button back on.
+ Object.assign(listing.projects[0].threads[2],{status:{type:'idle'},runtime_phase:'idle',external_active:false});
+ await page.evaluate(()=>queueSync({projects:true}));
+ await page.waitForFunction(()=>!document.querySelector('#send').disabled);
+ assert.equal(await page.locator('#send').innerText(),'发送');
+ assert.equal(await page.locator('#terminalNote').isVisible(),false);
+ Object.assign(listing.projects[0].threads[2],{status:{type:'active'},runtime_phase:'running',external_active:true});
+ await page.evaluate(()=>queueSync({projects:true}));
+ await page.waitForFunction(()=>document.querySelector('#send').disabled);
+ // Leaving for a session the web can queue on turns the button back on.
+ await open(busy);
+ assert.equal(await page.locator('#send').isDisabled(),false);
+ assert.equal(await page.locator('#send').innerText(),'排队发送');
+ assert.equal(await page.locator('#terminalNote').isVisible(),false);
 
  // A rejected send keeps the text and explains why above the box, without alert().
  failNext='这条会话正在本机工具中运行，请等待完成后再续聊';
