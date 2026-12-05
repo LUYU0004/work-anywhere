@@ -379,3 +379,13 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 验证：桥接新增 4 项、云端新增 1 项，网页新增 `scripts/test_mobile_stop.cjs`，均先确认修改前失败；`test_mobile_cli_send.cjs` 中运行中会话的按钮文字按新行为改为「■ 停止」。Python 测试 118 项、`services/api` 测试、全部浏览器测试通过；亮色、暗色 390 宽度截图检查。
 
 已部署（2026-12-06）：main（`323c1de`）。218 桥接替换 `claude_bridge.py` 并重启（备份 `backup-20261206T020820-stop-button`）；217 由 `deploy-bridge-when-idle.sh 323c1de stop-button` 在空闲时替换。网页和 `app.py` 用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `bbf26e3` 一致，云端备份 `jonty-20261206T020843-18a58b`。217 桥接更新前，在 217 上点停止会提示「停止失败」。
+
+## 2026-12-06 Gemini 命令显示修正
+
+上线后按 bridge 的调用方式（`agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions`，续接加 `--conversation`）在 217 和 218 上各做了一次端到端测试：新开会话、续接、运行一条 `echo`，都成功，用新解析读回的历史也正确（测试放在 `/tmp` 下，不会出现在侧栏）。测试暴露了三个显示问题，已修正：
+
+- **网页发起的轮次，命令没有内容**：agy 的 `step_update` 把命令放在 `tool_info.parameters`、输出放在 `tool_info.output`，bridge 却按事件最外层取，所以只显示「▶ run_command」「▶ read_file」。现在显示实际命令；shell 命令结束时附上输出（最后 2000 字）。
+- **假命令行**：`user_input`、`system_message` 步骤被当成命令，显示为「▶ user_input」「▶ system_message」。现在跳过；bridge 以前存下的这类行在读历史时去掉（217 上 11 条，218 上 4 条）。
+- **历史里的命令多一层引号**：`transcript.jsonl` 把每个工具参数存成 JSON 编码的字符串（`"\"echo hi\""`），长参数还会被截断（`truncated_fields` 含 `tool_calls`）。现在先解码；被截断的整行工具调用改取 `transcript_full.jsonl` 同一行，那里的参数是原样、完整的。修正后两台机器上没有再以 `$ "` 开头的命令（之前 217 上 99 条、218 上 114 条）；剩下以引号结尾的都是本来如此的命令。
+
+`GEMINI_HISTORY_REV` 提到 3，页面会重新读取保存的 Gemini 会话。测试：`test_claude_bridge.py` 用 agy 真实事件格式模拟一轮，`test_native_sessions.py` 新增参数解码、截断工具调用、旧假命令行三项。Python 122 项通过。部署只更新两台机器的 bridge。
