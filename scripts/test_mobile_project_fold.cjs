@@ -116,6 +116,21 @@ const range=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k);
  assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5'],'ten projects across two tools: five listed');
  assert.equal(await olderLabel(),'更早的项目 · 5');
 
+ // Listed folders of different tools (P1 codex, P4 claude) take turns being newest: no redraw here either.
+ await page.evaluate(()=>{for(const g of document.querySelectorAll('#projects > details.project'))g.dataset.tag='kept'});
+ for(let k=1;k<=4;k++){
+  const stamp=now+k*10;
+  listing.projects[0].threads[0].updated_at=stamp+(k%2);
+  listing.projects[3].threads[0].updated_at=stamp+1-(k%2);
+  await sync(t=>projects.find(p=>p.id==='p1')?.threads[0].updated_at===t,stamp+(k%2));
+ }
+ assert.equal(await page.locator('#projects > details.project[data-tag="kept"]').count(),5,'reordering among listed folders of different tools does not redraw the sidebar');
+
+ listing.projects[9].threads[0].updated_at=now+100;// P10 is folded
+ await sync(t=>projects.find(p=>p.id==='p10')?.threads[0].updated_at===t,now+100);
+ assert.deepEqual(await topNames(),['P10','P4','P1','P2','P3'],'a folded folder with new activity is listed first');
+ assert.equal(await olderLabel(),'更早的项目 · 5');
+
  assert.deepEqual(errors,[]);
  console.log('PASS: folds projects past the five most recent, six stay listed, revived projects return, open state survives updates and search, running tasks stay visible, reload collapses, 44px on phones, counted across tools');
  }finally{await browser.close()}
