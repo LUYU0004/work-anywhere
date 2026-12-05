@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
@@ -119,10 +120,8 @@ class NativeTests(unittest.TestCase):
                 ('assistant', '全部通过'),
             ])
 
-    def test_codex_discover_ignores_unfinished_turns_followed_by_later_turns(self):
-        # Codex sometimes leaves a turn 'inProgress' forever (e.g. VS Code closed
-        # mid-turn). Turns in a thread run one at a time, so only the newest turn
-        # can still be running.
+    def _codex_discover(self, threads, turns):
+        """Run discover() over a fake Codex home. threads: {id: updated_at}."""
         import sqlite3
         from contextlib import closing
         with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
@@ -131,17 +130,34 @@ class NativeTests(unittest.TestCase):
             (Path(directory) / '.codex').mkdir()
             with closing(sqlite3.connect(Path(directory) / '.codex/state_5.sqlite')) as db, db:
                 db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT)')
-                for tid in ('orphan', 'live'):
-                    db.execute('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)', (tid, str(project), tid, 1786618282, 'gpt', 0, 'vscode', None))
+                for tid, updated in threads.items():
+                    db.execute('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)', (tid, str(project), tid, updated, 'gpt', 0, 'vscode', None))
             with closing(sqlite3.connect(Path(directory) / '.codex/thread_history_1.sqlite')) as db, db:
                 db.execute('CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, rollout_ordinal INTEGER, status TEXT, completed_at INTEGER)')
-                db.executemany('INSERT INTO thread_turns VALUES (?,?,?,?,?)', [
-                    ('orphan', 'o1', 10, 'completed', 100), ('orphan', 'o2', 20, 'inProgress', None), ('orphan', 'o3', 30, 'completed', 300),
-                    ('live', 'l1', 10, 'completed', 100), ('live', 'l2', 20, 'inProgress', None),
-                ])
-            found = {item['id']: item for item in native.discover()}
-            self.assertFalse(found['orphan']['external_active'])
-            self.assertTrue(found['live']['external_active'])
+                db.executemany('INSERT INTO thread_turns VALUES (?,?,?,?,?)', turns)
+            return {item['id']: item for item in native.discover()}
+
+    def test_codex_discover_ignores_unfinished_turns_followed_by_later_turns(self):
+        # Codex sometimes leaves a turn 'inProgress' forever (e.g. VS Code closed
+        # mid-turn). Turns in a thread run one at a time, so only the newest turn
+        # can still be running.
+        now = int(time.time())
+        found = self._codex_discover({'orphan': now, 'live': now}, [
+            ('orphan', 'o1', 10, 'completed', 100), ('orphan', 'o2', 20, 'inProgress', None), ('orphan', 'o3', 30, 'completed', 300),
+            ('live', 'l1', 10, 'completed', 100), ('live', 'l2', 20, 'inProgress', None),
+        ])
+        self.assertFalse(found['orphan']['external_active'])
+        self.assertTrue(found['live']['external_active'])
+
+    def test_codex_discover_treats_long_silent_newest_turn_as_ended(self):
+        # Killed during the newest turn: no later turn exists to prove it ended,
+        # so a transcript silent for longer than any live turn stays means it died.
+        now = int(time.time())
+        found = self._codex_discover({'quiet': now - 30 * 60, 'dead': now - 3 * 3600}, [
+            ('quiet', 'q1', 10, 'inProgress', None), ('dead', 'd1', 10, 'inProgress', None),
+        ])
+        self.assertTrue(found['quiet']['external_active'])
+        self.assertFalse(found['dead']['external_active'])
 
     def test_gemini_discover_marks_desktop_app_conversations(self):
         import sqlite3

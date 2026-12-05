@@ -18,6 +18,9 @@ HISTORY_CACHE_LOCK = threading.Lock()
 HISTORY_CACHE_LIMIT = 8
 HISTORY_CACHE_BYTES = 8 * 1024 * 1024
 USER_REQUEST_RE = re.compile(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', re.DOTALL)
+# An unfinished Codex turn whose transcript has been silent this long is taken to
+# have died. The longest silence measured inside a live turn was ~36 minutes.
+CODEX_TURN_SILENCE_LIMIT = 2 * 3600
 
 
 def format_tool_summary(name, args=None):
@@ -219,9 +222,11 @@ def discover():
                     active = {r[0] for r in db.execute(
                         "SELECT thread_id FROM thread_turns t WHERE status='inProgress' AND completed_at IS NULL"
                         " AND rollout_ordinal=(SELECT MAX(rollout_ordinal) FROM thread_turns WHERE thread_id=t.thread_id)")}
+                now = time.time()
                 for item in found:
                     if item['provider'] == 'codex':
-                        item['external_active'] = item['id'] in active
+                        item['external_active'] = (item['id'] in active
+                                                   and now - item['updated_at'] < CODEX_TURN_SILENCE_LIMIT)
             except (OSError, sqlite3.Error):
                 pass
     return found
