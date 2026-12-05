@@ -19,7 +19,7 @@ for path in ("/", "/downloads/WorkAnywhere-iOS.zip",
         if path == "/":
             assert b"Work Anywhere" in body and b"/api/codex/projects" in body
             assert b"/api/codex/transcribe" not in body and b"/api/codex/threads/" in body
-            assert "新建 Codex 任务".encode() in body and "新建云端任务".encode() not in body
+            assert "＋ 新建会话".encode() in body and "新建云端任务".encode() not in body
         elif path == "/downloads/WorkAnywhere-iOS.zip":
             assert body.startswith(b"PK\x03\x04")
             assert "attachment" in response.headers.get("Content-Disposition", "")

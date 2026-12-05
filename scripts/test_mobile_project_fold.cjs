@@ -108,25 +108,30 @@ const range=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k);
  assert((await page.locator('#olderProjects > summary').boundingBox()).height>=44,'the older group is at least 44px tall on phones');
  await page.close();
 
- // CLI workspace: folding counts only the projects of the tool on screen.
+ // CLI workspace: every tool's projects are listed together, so folding counts all ten folders.
  listing={provider:'multi',providers:[{id:'codex',name:'Codex',ready:true},{id:'claude',name:'Claude Code',ready:true}],
   projects:[...range(1,3).map(i=>project(i,'codex')),...range(4,10).map(i=>project(i,'claude'))]};
  page=await openPage({viewport:{width:1280,height:900}});
  await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
- await page.locator('#providerSwitch [data-provider="claude"]').click();
- assert.deepEqual(await topNames(),['P4','P5','P6','P7','P8'],'seven Claude projects: five listed');
- assert.equal(await olderLabel(),'更早的项目 · 2');
- listing.projects.find(p=>p.id==='p10').threads[0].updated_at=now;
- await page.evaluate(()=>queueSync({projects:true}));
- await page.waitForFunction(t=>projects.find(p=>p.id==='p10')?.threads[0].updated_at===t,now);await page.waitForTimeout(150);
- assert.deepEqual(await topNames(),['P10','P4','P5','P6','P7'],'a folded Claude project with new activity returns to the top five');
- assert.equal(await olderLabel(),'更早的项目 · 2');
- assert.deepEqual(await olderNames(),['P8','P9']);
- await page.locator('#providerSwitch [data-provider="codex"]').click();
- assert.equal(await older().count(),0,'three Codex projects need no folding, even with ten projects in all');
- assert.deepEqual(await topNames(),['P1','P2','P3']);
+ assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5'],'ten projects across two tools: five listed');
+ assert.equal(await olderLabel(),'更早的项目 · 5');
+
+ // Listed folders of different tools (P1 codex, P4 claude) take turns being newest: no redraw here either.
+ await page.evaluate(()=>{for(const g of document.querySelectorAll('#projects > details.project'))g.dataset.tag='kept'});
+ for(let k=1;k<=4;k++){
+  const stamp=now+k*10;
+  listing.projects[0].threads[0].updated_at=stamp+(k%2);
+  listing.projects[3].threads[0].updated_at=stamp+1-(k%2);
+  await sync(t=>projects.find(p=>p.id==='p1')?.threads[0].updated_at===t,stamp+(k%2));
+ }
+ assert.equal(await page.locator('#projects > details.project[data-tag="kept"]').count(),5,'reordering among listed folders of different tools does not redraw the sidebar');
+
+ listing.projects[9].threads[0].updated_at=now+100;// P10 is folded
+ await sync(t=>projects.find(p=>p.id==='p10')?.threads[0].updated_at===t,now+100);
+ assert.deepEqual(await topNames(),['P10','P4','P1','P2','P3'],'a folded folder with new activity is listed first');
+ assert.equal(await olderLabel(),'更早的项目 · 5');
 
  assert.deepEqual(errors,[]);
- console.log('PASS: folds projects past the five most recent, six stay listed, revived projects return, open state survives updates and search, running tasks stay visible, reload collapses, 44px on phones, counted per tool');
+ console.log('PASS: folds projects past the five most recent, six stay listed, revived projects return, open state survives updates and search, running tasks stay visible, reload collapses, 44px on phones, counted across tools');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

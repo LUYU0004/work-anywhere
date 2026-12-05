@@ -11,4 +11,4 @@
 
 普通 Apple ID 可以完成个人真机测试。免费签名的安装配置文件有效期为 7 天，到期后在 Xcode 重新运行安装。要通过 TestFlight 或 App Store 分发，需要 Apple Developer Program。
 
-当前工程在 Windows 上生成并做了静态检查，必须在 Mac 的 Xcode 编译，并在真机验证首次登录、输入法文字输入、切后台恢复及会话续接。`create_project.py` 可重新生成工程文件和图标，运行它需要 Pillow；已提交的 `.xcodeproj` 可直接打开，不要求在 Mac 上安装 Pillow。
+当前工程在 Windows 上生成并做了静态检查，必须在 Mac 的 Xcode 编译，并在真机验证首次登录、输入法文字输入、切后台恢复及会话续接。`create_project.py` 可重新生成工程文件，只用 Python 标准库；已提交的 `.xcodeproj` 可直接打开。App 图标的源文件是 `apps/ios/AppIcon.svg`，改图标后运行 `node scripts/render_app_icon.cjs` 重新生成 `AppIcon.png`（需要 Playwright 和 Chromium，见脚本开头的环境变量）。

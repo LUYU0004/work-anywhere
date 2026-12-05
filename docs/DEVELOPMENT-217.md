@@ -159,6 +159,18 @@ git -c core.whitespace=cr-at-eol diff --check
 
 部署要求：发布 `services/bridge/claude_account.py` 和 `services/bridge/claude_bridge.py`（取已提交版本），在无运行或排队任务时重启 `workanywhere-claude.service`。首次重启时尚无记录，会照常查询一次；之后的重启即可沿用记录。云端无改动。
 
+## 2026-12-05 新 logo：开口轨道
+
+网页侧栏和空白页的字母「W」、iOS 的「WA」换成「开口轨道」：一条右上方开口的圆形轨道，缺口里有一颗卫星圆点，中间是终端提示符 `>_`。第一版「光标星球」（实心星球镂空经线椭圆）上线前被用户否掉，没有发布。设计见 `docs/superpowers/specs/2026-12-05-logo-redesign-design.md`。
+
+- 网页：形状以 SVG data URI 写在 `:root` 的 `--brand-mark`，用 CSS `mask` 裁出形状，再用主题的 `--text-gradient` 填色，所以和「Anywhere」文字同色、换主题自动变色；没有底板。新增随主题切换的标签页图标（`#favicon`，首帧前由 `#themeBoot` 设置，切换时由 `applyTheme` 更新）。不新增服务器文件，发布方式不变。
+- iOS：图标源文件是 `apps/ios/AppIcon.svg`（渐变底 + 白色轨道），用 `node scripts/render_app_icon.cjs` 渲染成 `AppIcon.png`；`create_project.py` 不再依赖 Pillow。新图标需要在 Xcode 重新编译安装后才会出现在手机上。
+- 测试：新增 `scripts/test_mobile_logo.cjs`、`scripts/test_app_icon.py`。
+
+验证：Python 测试 63 项通过（新增 2 项），16 个浏览器测试全部通过；三套主题 × 1440/390 截图自查，侧栏和空白页元素位置与改动前逐一比对一致；`git diff --check` 无问题。
+
+部署要求：只发布 `apps/mobile/index.html`，bridge 不重启。先合并到 main，再运行无参数的 `scripts/publish_cloud.py`，确认线上与本地只有 `apps/mobile/index.html` 不同，然后在 main 上运行 `scripts/publish_cloud.py --deploy --from-head`，避免把未提交或无关的改动带上线。
+
 ## 2026-12-05 删掉的项目和会话不再留在列表里
 
 217 上的 `~/academic_points` 删除后，手机上仍能看到这个项目。原因有两个：桥接把发现过的本机会话记在 `~/.config/workanywhere/state.json` 里，原始会话文件或项目目录删掉后，这条记录从不清理；Codex 自己的会话库里也还有一条指向该目录的会话，每次刷新都会被重新导入。
