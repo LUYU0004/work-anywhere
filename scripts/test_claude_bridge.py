@@ -114,7 +114,12 @@ class BridgeTests(unittest.TestCase):
     def test_execution_and_resume(self):
         b = self.bridge
         new = self.submit()
+        home = Path(self.tmp.name) / 'home'
         def process(*args, **kwargs):
+            # Like Claude Code, the first run writes the session file that later runs resume.
+            session = home / '.claude/projects/-tmp' / (args[0][-1] + '.jsonl')
+            session.parent.mkdir(parents=True, exist_ok=True)
+            session.touch()
             class Process:
                 stdin = io.StringIO()
                 stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
@@ -123,7 +128,7 @@ class BridgeTests(unittest.TestCase):
                     {'type': 'result', 'result': 'ok', 'is_error': False}]))
                 def wait(self): return 0
             return Process()
-        with patch.object(b.subprocess, 'Popen', side_effect=process) as run:
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process) as run:
             b.execute(b.STATE['jobs'][new['job_id']])
             self.assertIn('--session-id', run.call_args.args[0])
             self.assertEqual(run.call_args.kwargs['cwd'], b.ROOT)
@@ -752,6 +757,89 @@ class BridgeTests(unittest.TestCase):
             self.assertNotIn('已停止', [m['text'] for m in call(f'/threads/{tid}')['messages']])
         finally:
             server.shutdown(); server.server_close()
+
+    def _claude_run(self, lines, code=0):
+        """Popen stand-in for one `claude -p` run printing the given stream-json events."""
+        def run(*args, **kwargs):
+            class Process:
+                pid = 0
+                stdin = io.StringIO()
+                stdout = io.StringIO(''.join(json.dumps(line) + '\n' for line in lines))
+                stderr = io.StringIO('')
+                def wait(self, timeout=None): return code
+                def poll(self): return code
+            return Process()
+        return run
+
+    def test_claude_failure_shows_claude_own_reason_and_stays_in_history(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        limit = "You've hit your 5-hour limit · resets 3am"
+        run = self._claude_run([{'type': 'system', 'subtype': 'init'},
+                                {'type': 'result', 'subtype': 'success', 'is_error': True, 'result': limit}], code=1)
+        with patch.object(b.subprocess, 'Popen', side_effect=run):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        job = b.STATE['jobs'][new['job_id']]
+        self.assertEqual((job['status'], job['error']), ('failed', 'AI 执行未成功：' + limit))
+        self.assertTrue(job.get('started_at'), 'the page tells a run that started from one that never did')
+        errors = self._claude_run([{'type': 'result', 'subtype': 'error_during_execution', 'is_error': True, 'errors': ['Not logged in']}], code=1)
+        again = self.submit(tid)
+        with patch.object(b.subprocess, 'Popen', side_effect=errors):
+            b.execute(b.STATE['jobs'][again['job_id']])
+        self.assertEqual(b.STATE['jobs'][again['job_id']]['error'], 'AI 执行未成功：Not logged in')
+        # A session file has no record of the failure, so the latest failed turn ends with its reason.
+        path = Path(self.tmp.name) / 'native.jsonl'
+        path.write_text(json.dumps({'uuid': 'u1', 'type': 'user', 'message': {'content': 'hello'}}) + '\n')
+        b.STATE['threads'][tid].update(native_path=str(path), provider='claude')
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/threads/{tid}', headers={'X-Voiceide-Bridge-Token': 'test-token'})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                last = json.loads(response.read())['messages'][-1]
+        finally:
+            server.shutdown(); server.server_close()
+        self.assertEqual((last['role'], last['phase'], last['text']), ('system', 'turn_failed', 'AI 执行未成功：Not logged in'))
+
+    def test_claude_resumes_only_a_session_whose_file_exists(self):
+        # init arrives before the session file is written, so a run stopped at once leaves no file to resume.
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        home = Path(self.tmp.name) / 'home'
+        b.STATE['threads'][tid]['resumable'] = True
+        native_id = b.STATE['threads'][tid].get('native_id', tid)
+        commands = []
+        run = self._claude_run([{'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'ok'}])
+        def record(command, **kwargs):
+            commands.append(command)
+            return run()
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=record):
+            b.execute(b.STATE['jobs'][new['job_id']])
+            session = home / '.claude/projects/-home-u-mat-llm' / f'{native_id}.jsonl'
+            session.parent.mkdir(parents=True)
+            session.write_text('')
+            b.STATE['threads'][tid]['resumable'] = False
+            again = self.submit(tid)
+            b.execute(b.STATE['jobs'][again['job_id']])
+        self.assertIn('--session-id', commands[0])
+        self.assertIn('--resume', commands[1])
+
+    def test_subagent_messages_are_not_stored_as_replies(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        def assistant(text, parent=None, stop='end_turn'):
+            return {'type': 'assistant', 'parent_tool_use_id': parent, 'uuid': 'u-' + text,
+                    'message': {'content': [{'type': 'text', 'text': text}], 'stop_reason': stop}}
+        run = self._claude_run([assistant('Agent working', 'toolu_1', None), assistant('Main answer'),
+                                assistant('Agent done', 'toolu_1'),
+                                {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'Main answer'}])
+        with patch.object(b.subprocess, 'Popen', side_effect=run):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        replies = [m['text'] for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'assistant']
+        self.assertEqual(replies, ['Main answer'])
 
     def test_a_job_has_no_time_limit(self):
         # Tasks can run for hours or days; the bridge never stops one on a timer.

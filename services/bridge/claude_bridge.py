@@ -515,13 +515,17 @@ def execute(job):
     with LOCK:
         item = STATE['threads'][thread_id]
         job['status'] = 'running'
-        item['updated_at'] = time.time()
+        job['started_at'] = item['updated_at'] = time.time()
         item['model'] = job['model']
         item['messages'].append({'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']})
         resume = item['resumable']
         save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     provider = item.get('provider', 'claude')
     native_id = item.get('native_id', thread_id)
+    if provider == 'claude':
+        # init arrives before the session file is written, so a run stopped at once leaves nothing to resume;
+        # and --session-id refuses an id whose file exists. The file decides.
+        resume = any((native_sessions.HOME / '.claude/projects').glob(f'*/{native_id}.jsonl'))
     cwd = Path(item.get('cwd', str(ROOT)))
     result = None
     process = None
@@ -804,6 +808,8 @@ def execute(job):
                                   'result': value.get('response', '').strip(),
                                   **({'error': str(value['error'])} if value.get('error') else {})}
                     continue
+                if event.get('parent_tool_use_id'):
+                    continue  # a subagent's own messages and tool calls, not this conversation's
                 if event.get('type') == 'system' and event.get('subtype') == 'init':
                     with LOCK:
                         item['resumable'] = True
@@ -891,7 +897,13 @@ def execute(job):
         if stderr_thread is not None:
             stderr_thread.join(timeout=1)
         if code or not result or result.get('is_error'):
-            detail = (result.get('error') if isinstance(result, dict) else None) or (stderr_tail[-1] if stderr_tail else '')
+            detail = ''
+            if isinstance(result, dict):
+                # Claude puts the reason in `result` (is_error) or `errors`, not in `error`.
+                errors = result.get('errors')
+                detail = (result.get('error') or ('; '.join(map(str, errors)) if isinstance(errors, list) else '')
+                          or (result.get('result') if result.get('is_error') and isinstance(result.get('result'), str) else ''))
+            detail = detail or (stderr_tail[-1] if stderr_tail else '')
             detail = detail.strip()[:180] if isinstance(detail, str) else ''
             if detail:
                 raise RuntimeError(f'AI 执行未成功：{detail}')
@@ -1106,10 +1118,11 @@ class Handler(BaseHTTPRequestHandler):
             for job in waiting_jobs:
                 messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']},
                              {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
-            # A session file has no record of a web stop, so its latest stopped turn ends with the note here.
-            if (latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
-                    and not any(m.get('id') == latest_job['id'] + ':end' or m.get('phase') == 'turn_interrupted' for m in messages[-3:])):
-                messages.append({'id': latest_job['id'] + ':end', 'role': 'system', 'phase': 'turn_interrupted', 'text': '已停止'})
+            # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
+            note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
+                    else ('turn_failed', latest_job.get('error') or '执行失败') if latest_job and latest_job['status'] == 'failed' else None)
+            if note and not any(m.get('id') == latest_job['id'] + ':end' or m.get('phase') == note[0] for m in messages[-3:]):
+                messages.append({'id': latest_job['id'] + ':end', 'role': 'system', 'phase': note[0], 'text': note[1]})
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
             return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})

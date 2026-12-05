@@ -1851,7 +1851,9 @@
       }
       if(info.formId){postingForms.delete(info.formId);if(data.status!=='failed'){answeredQuestions[info.formId]=true;try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{}}}
       const visible=selectedThread?.id===info.threadId||(info.isNew&&pendingNewJobId===id&&!selectedThread);
-      if(data.status==='failed'&&visible){
+      // A run that started and then failed (say on a usage limit an hour in) did part of the work: the box is left
+      // alone, and the session's history ends with the reason.
+      if(data.status==='failed'&&visible&&!data.started_at){
         bubble('system','指令发送失败：'+(data.error||'请重试'),$('live'));
         const draft=data.draft_text||data.input_text;if(draft){if(info.isNew)$('newTask').value=draft;else $('reply').value=draft}
         if(!cliMode())$('jobStatus').textContent='发送失败，请查看提示';
