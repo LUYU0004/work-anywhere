@@ -4,7 +4,7 @@
 
 **Goal:** 在 217 的命令行工作区（页面收到 `provider: 'multi'`）去掉发送确认、合并新建流程、把会话列表里同一目录下各工具的项目合并成一个分组（沿用项目收纳）；Windows Codex 桌面版工作区保持不变。
 
-**修订（2026-12-05）：** 设计第二节已改为保留分区、按目录合并分组并沿用项目收纳，新建弹窗的默认项目改为当前打开会话所在的目录。Task 2 已按修订更新；Task 3 和 Task 4 的第 2、3 步待项目收纳合并到 main 后重写。
+**修订（2026-12-05）：** 设计第二节已改为保留分区、按目录合并分组并沿用项目收纳，新建弹窗的默认项目改为当前打开会话所在的目录。Task 2、Task 3 和 Task 4 已按修订更新。项目收纳（`docs/superpowers/plans/2026-12-05-project-folding.md`）在本分支上先实施，Task 3 建在它之上。
 
 **Architecture:** 单文件页面 `apps/mobile/index.html`。`cliMode()` 判断工作区类型，`<html>` 上的 `cli-mode` 类负责 CLI 模式下的显示与隐藏；只在发送、新建、侧栏渲染和顶栏几处分支。桥接和云端 API 不改。
 
@@ -62,6 +62,7 @@
 - Create: `scripts/test_mobile_cli_send.cjs` — CLI 回复与新建（Task 1 创建，Task 2 追加）。
 - Create: `scripts/test_mobile_cli_list.cjs` — CLI 会话列表（Task 3）。
 - Modify: `scripts/test_mobile_handoff.cjs`、`scripts/test_mobile_streaming.cjs`、`scripts/test_mobile_providers.cjs` — 这三个测试运行在 CLI 模式，按新流程更新。
+- Modify: `scripts/test_mobile_project_fold.cjs` — 项目收纳的测试，其 CLI 部分改为按目录计算（Task 3）。
 
 ---
 
@@ -610,9 +611,407 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ### Task 3: CLI 会话列表（按目录合并的项目分组）
 
-**待重写。** 设计第二节已改为：保留「正在运行」「已结束 · 未读」分区和项目分组，按 `project.root` 合并同一目录下各工具的项目，沿用项目收纳的「更早的项目 · N」。本任务依赖项目收纳（`docs/superpowers/plans/2026-12-05-project-folding.md`）的实现，等它合并到 main、本分支变基之后按修订后的设计重写。原先的平铺列表版本见提交 `7171612`，其中隐藏元素、返回键未读数、离线重试、空白页标题和 `threadButton` 第 4 个参数的做法可以沿用。
+本任务在项目收纳（`docs/superpowers/plans/2026-12-05-project-folding.md`，本分支提交 413cf22）之上实施，复用它产出的 `projectsByActivity`、`projectGroup`、`olderProjectsGroup`、`foldAfter`。
 
-不要按旧版实施。
+**Files:**
+- Modify: `apps/mobile/index.html`
+- Modify: `apps/mobile/README.md`（CRLF）
+- Create: `scripts/test_mobile_cli_list.cjs`
+- Modify: `scripts/test_mobile_providers.cjs`（整个重写，CRLF）、`scripts/test_mobile_streaming.cjs`、`scripts/test_mobile_project_fold.cjs`
+
+换行：`apps/mobile/index.html`、`apps/mobile/README.md`、`scripts/test_mobile_providers.cjs` 是 CRLF，其余几个测试文件是 LF。改完后每个文件保持原来的换行；用 `git diff --stat main` 和 `git diff --ignore-cr-at-eol --stat main` 对照，两者的行数必须相同。
+
+**Interfaces:**
+- Consumes:
+  - `cliMode()`（Task 1）；`folderLabels(list)`（Task 2）。
+  - `projectsByActivity(list)`、`projectGroup(project)`、`olderProjectsGroup(groups)`、`foldAfter`（项目收纳）。`projectGroup` 只用到 `project.id`（展开状态的键）、`project.name`、`project.threads`，并把 `project` 原样交给 `populateProjectGroup`。
+- Produces:
+  - `folderProjects(): Folder[]` — CLI 模式下每个目录一个分组：`{id:'folder:'+目录, name, root, threads, owners}`。`threads` 是该目录下所有工具的会话；`owners` 是 `Map<threadId, project>`，卡片打开会话时用会话自己的项目；`name` 是目录名，同名不同目录时为「上级目录/目录名」。
+  - `providerBadge(project, thread): HTMLSpanElement` — 会话所用工具的小图标（`.thread-provider`）。
+  - `threadButton(project, thread, showProject=false, toolIcon=false)` — 新增第 4 个参数：标题前显示工具图标，不显示项目名（目录分组里的卡片）。
+  - `renderBackLabel(): void` — 手机返回键文字。
+
+规则（设计第二节）：
+- 结构和 Windows 桌面版相同：「正在运行」「已结束 · 未读」两个分区、项目分组、「更早的项目 · N」。三个工具的会话都列出，不再按工具切换。
+- 同一 `project.root` 的项目合并成一个分组，展开状态以目录为键；组内按 `activityTime` 降序混排三个工具的会话，先显示 8 条；收纳的「前 5 个」按目录计算。
+- 组内卡片显示工具图标、标题、时间和状态，不重复项目名；顶部分区和搜索结果的卡片和现在一样显示项目名和工具图标。
+
+- [ ] **Step 1: 写失败的测试 `scripts/test_mobile_cli_list.cjs`**
+
+```js
+const fs=require('fs'),assert=require('assert');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+// The CLI workspace keeps the 正在运行 / 已结束 · 未读 sections and project groups, but a group is a folder:
+// every tool's sessions in that folder are listed together, and folding counts folders.
+(async()=>{
+ const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
+ try{
+ const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
+ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const thread=(n,title,provider,updated,extra={})=>({id:id(n),title,provider,model:'default',status:{type:'idle'},runtime_phase:'idle',queued_count:0,updated_at:updated,...extra});
+ const project=(projectId,name,provider,root,threads)=>({id:projectId,name,provider,root,threads});
+ // Seven folders from ten projects: mat_llm (Claude + Codex), work-anywhere, two different MiniTrading folders
+ // (one shared by Codex and Claude), notes (Claude + Gemini, ten sessions), blog and old.
+ const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
+  project('claude-mat','mat_llm','claude','/home/u/mat_llm',[thread(1,'Claude idle','claude',300),thread(2,'Claude running','claude',500,{status:{type:'active'},runtime_phase:'running',queued_count:1})]),
+  project('codex-mat','mat_llm','codex','/home/u/mat_llm',[thread(3,'Codex mat','codex',350)]),
+  project('gemini-wa','work-anywhere','gemini','/home/u/work-anywhere',[thread(4,'Gemini done','gemini',400,{desktop_unread:true}),thread(5,'Gemini older','gemini',90)]),
+  project('codex-trading','MiniTrading','codex','/home/u/trading/MiniTrading',[thread(6,'Trading codex','codex',70)]),
+  project('claude-trading','MiniTrading','claude','/home/u/trading/MiniTrading',[thread(7,'Trading claude','claude',60)]),
+  project('codex-others','MiniTrading','codex','/home/u/others/MiniTrading',[thread(8,'Others trading','codex',50)]),
+  project('claude-notes','notes','claude','/home/u/notes',[11,12,13,14,15,16].map(n=>thread(n,'Note '+n,'claude',n+20))),
+  project('gemini-notes','notes','gemini','/home/u/notes',[17,18,19,20].map(n=>thread(n,'Note '+n,'gemini',n+20))),
+  project('gemini-blog','blog','gemini','/home/u/blog',[thread(21,'Blog draft','gemini',30)]),
+  project('codex-old','old','codex','/home/u/old',[thread(22,'Old fix','codex',20)])]};
+ let offline=false,listHits=0;
+ await page.route('**/*',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+  if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
+  if(path==='/api/codex/projects'){listHits++;return offline?route.fulfill({status:503,json:{error:'此工作区尚未绑定电脑'}}):route.fulfill({json:listing})}
+  if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
+  if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});
+  return route.fulfill({json:{}});
+ });
+ const topNames=()=>page.locator('#projects > details.project > summary .project-name').allTextContents();
+ const group=name=>page.locator('details.project').filter({has:page.locator('.project-name',{hasText:new RegExp('^'+name+'$')})});
+ const titlesIn=name=>group(name).locator('.thread-title').allTextContents();
+ const openGroup=name=>group(name).locator('summary').click();
+
+ await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
+
+ // Nothing from the old layout: no tool bar, running button, refresh button or footer.
+ for(const selector of ['#providerSwitch','#runningSummary','#refresh','.side-foot'])assert.equal(await page.locator(selector).isVisible(),false,selector+' is hidden');
+ assert.equal(await page.locator('#empty strong').textContent(),'继续你的工作');
+ assert.equal(await page.locator('#threadProject').textContent(),'从左侧打开一条会话');
+ assert.equal(await page.title(),'Work Anywhere');
+
+ // Running and unread sessions of every tool stay on top, with their project and tool.
+ assert.deepEqual(await page.locator('#runningTasks .thread-title').allTextContents(),['Claude running']);
+ assert.equal(await page.locator('#runningTasks .thread-project-name').innerText(),'mat_llm');
+ assert.equal(await page.locator('#runningTasks .thread-provider').getAttribute('data-provider'),'claude');
+ assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Gemini done']);
+ assert.equal(await page.locator('#completedTasks .thread-provider').getAttribute('data-provider'),'gemini');
+
+ // One group per folder whichever tool ran there, most recent first; same-named folders show their parent.
+ assert.deepEqual(await topNames(),['mat_llm','work-anywhere','trading/MiniTrading','others/MiniTrading','notes']);
+ assert.equal(await page.locator('#olderProjects > summary').innerText(),'更早的项目 · 2','folding counts folders, not projects: seven folders from ten projects');
+ assert.deepEqual(await page.locator('#olderProjects details.project > summary .project-name').allTextContents(),['blog','old']);
+ await openGroup('mat_llm');
+ assert.deepEqual(await titlesIn('mat_llm'),['Codex mat','Claude idle'],'both tools, newest first; the running session is listed above only');
+ assert.deepEqual(await group('mat_llm').locator('.thread-provider').evaluateAll(list=>list.map(n=>n.dataset.provider)),['codex','claude'],'every card shows its tool');
+ assert.equal(await group('mat_llm').locator('.thread-project-name').count(),0,'cards inside a group do not repeat the project name');
+ await openGroup('work-anywhere');
+ assert.deepEqual(await titlesIn('work-anywhere'),['Gemini older'],'the unread session is listed above only');
+ await openGroup('trading/MiniTrading');
+ assert.deepEqual(await titlesIn('trading/MiniTrading'),['Trading codex','Trading claude']);
+ await openGroup('notes');
+ assert.deepEqual(await titlesIn('notes'),['Note 20','Note 19','Note 18','Note 17','Note 16','Note 15','Note 14','Note 13'],'eight at first, across tools');
+ assert.equal(await group('notes').locator('.show-more').innerText(),'显示其余 2 个会话');
+
+ // The open state belongs to the folder: it survives a list update that adds another tool's session there.
+ listing.projects.push(project('gemini-mat','mat_llm','gemini','/home/u/mat_llm',[thread(23,'Gemini mat','gemini',320)]));
+ await page.evaluate(()=>loadProjects(false));
+ await page.waitForFunction(()=>projects.length===11);
+ assert.equal(await group('mat_llm').evaluate(e=>e.open),true);
+ assert.deepEqual(await titlesIn('mat_llm'),['Codex mat','Gemini mat','Claude idle']);
+
+ // Search covers every tool and project.
+ await page.fill('#sessionSearch','codex mat');
+ assert.deepEqual(await page.locator('#searchResults .thread-title').allTextContents(),['Codex mat']);
+ await page.fill('#sessionSearch','trading');
+ assert.deepEqual(await page.locator('#searchResults .thread-title').allTextContents(),['Trading codex','Trading claude','Others trading']);
+ await page.fill('#sessionSearch','');
+
+ // A new task starts in the open session's folder.
+ await group('trading/MiniTrading').locator('.thread').filter({hasText:'Trading claude'}).click();
+ await page.waitForFunction(()=>selectedThread?.title==='Trading claude');
+ await page.click('#newButton');
+ assert.equal(await page.inputValue('#newProject'),'claude-trading','the open session\'s folder, not Claude\'s most recent project');
+ await page.click('#newCancel');
+
+ // On a phone the back button counts unread sessions other than the open one.
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.locator('#back').innerText(),'‹ 会话 · 1');
+ await page.click('#back');
+ await page.locator('#completedTasks .thread').click();
+ await page.waitForFunction(()=>selectedThread?.title==='Gemini done');
+ assert.equal(await page.locator('#back').innerText(),'‹ 会话','the open session is not counted');
+ await page.click('#back');
+
+ // Offline: the status line offers a retry that reloads the list at once.
+ offline=true;await page.evaluate(()=>loadProjects(false));
+ assert.equal(await page.locator('#connection').innerText(),'电脑未连接 · 重试');
+ offline=false;const before=listHits;
+ await page.click('#connection');
+ await page.waitForFunction(()=>document.querySelector('#connection').textContent==='217 已连接',null,{timeout:1500});
+ assert(listHits>before);
+
+ assert.deepEqual(errors,[]);
+ console.log('PASS: CLI list keeps the sections, merges each folder across tools, folds by folder, keeps open state per folder, searches across tools, starts new tasks in the open folder, counts unread on back, retries offline');
+ }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});
+```
+
+- [ ] **Step 2: 运行，确认失败**
+
+Run: `node scripts/test_mobile_cli_list.cjs`
+Expected: FAIL，`AssertionError [ERR_ASSERTION]: #providerSwitch is hidden`
+
+- [ ] **Step 3: 样式**
+
+把 `.new-tool{margin:0}#newError{margin:14px 0 0}` 替换为
+
+```css
+.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode #refresh,.cli-mode #runningSummary,.cli-mode .side-foot,.cli-mode #providerSwitch{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
+```
+
+- [ ] **Step 4: 卡片的工具图标**
+
+把 `  function threadButton(project,thread,showProject=false){` 替换为
+
+```js
+  // The tool that ran a session, as a small labelled icon.
+  function providerBadge(project,thread){
+    const provider=thread.provider||project.provider||(workspaceProvider==='multi'?'codex':workspaceProvider),brand=document.createElement('span');
+    brand.className='thread-provider';brand.dataset.provider=provider;brand.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(providerIcons[provider]||providerIcons.codex)+'</svg>';
+    brand.title=providerNames[provider]||'Codex';brand.setAttribute('aria-label',brand.title);brand.setAttribute('role','img');return brand;
+  }
+  function threadButton(project,thread,showProject=false,toolIcon=false){
+```
+
+再把 `threadButton` 里从 `name.className='thread-name';if(showProject){` 开始、到 `name.append(title);` 为止的这一段（同一行内）替换为
+
+```js
+name.className='thread-name';if(showProject){const context=document.createElement('span'),projectLabel=document.createElement('span');context.className='thread-project';projectLabel.className='thread-project-name';projectLabel.textContent=project.name;context.append(providerBadge(project,thread),projectLabel);name.append(context)}const title=document.createElement('span');title.className='thread-title';title.textContent=archived?thread.title.slice(0,-archivedSuffix.length):thread.title;if(toolIcon)title.prepend(providerBadge(project,thread));name.append(title);
+```
+
+（原来的图标代码搬进 `providerBadge`，行为不变。）
+
+- [ ] **Step 5: 按目录合并的分组**
+
+(a) 把 `  function visibleProjects(){return workspaceProvider==='multi'?projects.filter(p=>p.provider===activeProvider):projects}` 替换为
+
+```js
+  // Both workspaces list every project: the CLI workspace shows all of its tools together.
+  function visibleProjects(){return projects}
+```
+
+(b) 在 `populateProjectGroup` 里，把 `    if(group._populated)return;group._populated=true;` 替换为
+
+```js
+    if(group._populated)return;group._populated=true;
+    // A folder group's cards open each session with its own project, and show the tool instead of the project name.
+    const card=thread=>project.owners?threadButton(project.owners.get(thread.id),thread,false,true):threadButton(project,thread);
+```
+
+并把同一函数里的 `frag.append(threadButton(project,thread))` 改为 `frag.append(card(thread))`，`rest.append(threadButton(project,thread))` 改为 `rest.append(card(thread))`。
+
+(c) 在 `  function renderSidebar(){` 这一行之前插入：
+
+```js
+  // CLI workspaces: one group per folder, whichever tools ran there. A folder stands in for a project in
+  // projectGroup(): its id keys the open state, its threads are every tool's sessions in the folder, and
+  // owners maps each session back to its own project.
+  function folderProjects(){
+    const folders=new Map();
+    for(const project of projects){
+      const key=project.root||project.id;let folder=folders.get(key);
+      if(!folder){folder={id:'folder:'+key,name:project.name,root:project.root,threads:[],owners:new Map()};folders.set(key,folder)}
+      for(const thread of project.threads){folder.threads.push(thread);folder.owners.set(thread.id,project)}
+    }
+    const list=[...folders.values()],label=folderLabels(list),names=list.map(label);
+    list.forEach((folder,index)=>{folder.name=names[index]});
+    return list;
+  }
+  // Phones: the back button counts the other sessions with unread results.
+  function renderBackLabel(){
+    const unread=Object.keys(completionUnread).filter(id=>id!==selectedThread?.id&&findThread(id)).length;
+    $('back').textContent=unread?'‹ 会话 · '+unread:'‹ 会话';
+    $('back').setAttribute('aria-label',unread?'返回会话列表，'+unread+' 个会话有新消息':'返回会话列表');
+  }
+```
+
+(d) 在 `renderSidebar()` 里，把顶部分区循环中的这三行
+
+```js
+      const scoped=items.filter(e=>workspaceProvider!=='multi'||e.project.provider===activeProvider);
+      if(!scoped.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+scoped.length;section.append(head);
+      for(const {project,thread} of scoped)section.append(threadButton(project,thread,true));fragment.append(section);
+```
+
+替换为
+
+```js
+      if(!items.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+items.length;section.append(head);
+      for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
+```
+
+(e) 同一函数里：
+
+- 把 `projectsByActivity(visibleProjects()).map(projectGroup)` 改为 `projectsByActivity(cliMode()?folderProjects():visibleProjects()).map(projectGroup)`。
+- 把 `    else nav.textContent='没有找到 '+agentName+' 项目';` 替换为 `    else nav.textContent=cliMode()?'还没有项目':'没有找到 '+agentName+' 项目';`。
+- 把 `    nav.scrollTop=prevScroll;` 替换为 `    nav.scrollTop=prevScroll;if(cliMode())renderBackLabel();`。
+
+- [ ] **Step 6: 列表刷新覆盖全部工具，打开会话时更新返回键**
+
+在 `loadProjects` 中，把这两行
+
+```js
+      const scopedNext=next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider);
+      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),projectsByActivity(scopedNext).map(p=>p.id),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+```
+
+替换为（列表不再按工具筛选，指纹覆盖全部工具的会话）
+
+```js
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),projectsByActivity(next).map(p=>p.id),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+```
+
+把 `$('projects').textContent='打开装有 Codex 的电脑后点击刷新。'` 替换为 `$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。'`。
+
+把 `highlightActiveThread(thread.id);await showThread()}` 替换为 `highlightActiveThread(thread.id);if(cliMode())renderBackLabel();await showThread()}`。
+
+- [ ] **Step 7: 离线重试**
+
+把 `  function setConnection(text,kind){$('connection').textContent=text;$('connection').className='status '+kind}` 替换为
+
+```js
+  function setConnection(text,kind){
+    const node=$('connection'),retry=cliMode()&&kind==='offline';
+    node.textContent=retry?'电脑未连接 · 重试':text;node.className='status '+kind+(retry?' retry':'');
+    if(retry){node.setAttribute('role','button');node.tabIndex=0}else{node.removeAttribute('role');node.removeAttribute('tabindex')}
+  }
+  $('connection').addEventListener('click',()=>{if($('connection').classList.contains('retry'))loadProjects(false)});
+  $('connection').addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&$('connection').classList.contains('retry')){event.preventDefault();loadProjects(false)}});
+```
+
+- [ ] **Step 8: 空白页和页面标题**
+
+在 `configureProvider` 里：
+
+- 把 `    document.title='Work Anywhere · '+agentName;` 替换为
+
+  ```js
+      document.title=cliMode()&&!selectedThread?'Work Anywhere':'Work Anywhere · '+agentName;if(cliMode()&&!$('shell').classList.contains('chat-open'))$('threadProject').textContent='从左侧打开一条会话';
+  ```
+
+- 把 `$('projects').setAttribute('aria-label',agentName+' 项目和会话');` 替换为 `$('projects').setAttribute('aria-label',cliMode()?'项目和会话':agentName+' 项目和会话');`。
+- 把 `$('empty').querySelector('strong').textContent='继续你的 '+agentName+' 工作';` 替换为 `$('empty').querySelector('strong').textContent=cliMode()?'继续你的工作':'继续你的 '+agentName+' 工作';`。
+
+在 `resetChatPane` 里，把 `$('threadProject').textContent='从左侧打开 '+agentName+' 任务';` 替换为 `$('threadProject').textContent=cliMode()?'从左侧打开一条会话':'从左侧打开 '+agentName+' 任务';`。
+
+（`chat-open` 的判断让「新任务执行中」页面的项目名不被覆盖。）
+
+- [ ] **Step 9: 运行新测试，确认通过**
+
+Run: `node scripts/test_mobile_cli_list.cjs`
+Expected: `PASS: CLI list keeps the sections, merges each folder across tools, ...`
+
+- [ ] **Step 10: 重写 `scripts/test_mobile_providers.cjs`（保持 CRLF）**
+
+整个文件替换为下面的内容，写完后把换行转换为 CRLF：
+
+```js
+const fs=require('fs'),assert=require('assert');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
+// The Codex Desktop workspace keeps its tool bar; the CLI workspace ('multi') drops it, lists every tool's
+// projects together and picks the tool when a task is created.
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+ try{
+ const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
+ await page.route('**/*',async route=>{
+ const path=new URL(route.request().url()).pathname;
+ if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+ if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
+ if(path.endsWith('/models'))return route.fulfill({json:{models:[{id:'model-a',name:'Model A'},{id:'model-b',name:'Model B'}]}});
+ if(path==='/api/codex/projects')return route.fulfill({json:{projects:[{id:'p',name:'Project',threads:[{id:'11111111-1111-1111-1111-111111111111',title:'First',model:'model-a',status:{type:'idle'}}]}]}});
+ if(path.includes('/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});
+ return route.fulfill({json:{status:'waiting'}});
+ });
+ await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
+ assert.equal(await page.locator('#providerSwitch svg').count(),3);assert(await page.locator('#providerSwitch [data-provider="codex"]').isEnabled());
+ assert(await page.locator('#refresh').isVisible(),'the Codex Desktop page keeps its refresh button');
+ await page.evaluate(()=>{
+  projects=[{id:'claude-project',name:'mat_llm',provider:'claude',root:'/home/u/mat_llm',threads:[{id:'11111111-1111-1111-1111-111111111111',title:'Claude history',provider:'claude',model:'default',status:{type:'idle'},updated_at:100}]}, {id:'codex-project',name:'robot_rl',provider:'codex',root:'/home/u/robot_rl',threads:[{id:'22222222-2222-2222-2222-222222222222',title:'Codex history',provider:'codex',model:'gpt-test',status:{type:'idle'},updated_at:200}]}];
+  modelList=[{id:'default',name:'Claude default',provider:'claude'},{id:'sonnet',name:'Sonnet',provider:'claude'},{id:'default',name:'Codex default',provider:'codex'},{id:'gpt-test',name:'GPT test',provider:'codex'}];
+  configureWorkspace({provider:'multi',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini · 待登录',ready:false}]});renderSidebar();refreshNewProjects();
+ });
+ assert.equal(await page.locator('#providerSwitch').isVisible(),false,'no tool bar on the CLI workspace');
+ assert.deepEqual(await page.locator('.project summary .project-name').allTextContents(),['robot_rl','mat_llm'],'every tool\'s projects are listed together');
+ await page.locator('.project summary').first().click();await page.getByRole('button',{name:'Codex history',exact:true}).click();
+ assert.equal(await page.locator('#threadTitle').innerText(),'Codex history');
+ assert.equal(await page.locator('#modelSelect option[value="sonnet"]').count(),0);
+ await page.click('#back');await page.click('#newButton');
+ assert.equal(await page.locator('#newDialog h2').innerText(),'新建任务');
+ assert.deepEqual(await page.locator('#newTool button').evaluateAll(list=>list.map(b=>b.dataset.provider)),['codex','claude'],'tools that are not ready are not offered');
+ assert.equal(await page.locator('#newTool [aria-pressed="true"]').getAttribute('data-provider'),'codex','the last tool used is the default');
+ assert.equal(await page.locator('#newProject').inputValue(),'codex-project');
+ await page.click('#newCancel');await page.setViewportSize({width:320,height:700});assert(await page.evaluate(()=>document.documentElement.scrollWidth===320));
+ assert.deepEqual(errors,[]);console.log('PASS: Codex Desktop keeps its tool bar; CLI lists every tool\'s projects together, filters models by the open session, offers only ready tools for new tasks, 320px');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
+```
+
+（桌面版工作区只有 Codex 就绪，`activeProvider` 被纠正为 `codex`；切换到 CLI 后仍是 `codex`，所以新建默认 Codex。）
+
+- [ ] **Step 11: 更新 `scripts/test_mobile_streaming.cjs`（CLI 模式没有工具切换）**
+
+删除以下整段：
+
+```js
+    // Verify switching provider on desktop clears the previous provider's open chat pane.
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.locator('#providerSwitch [data-provider="claude"]').click();
+    await page.waitForFunction(() => !document.querySelector('#empty').classList.contains('hidden')
+      && document.querySelector('#composerWrap').classList.contains('hidden')
+      && document.querySelectorAll('#messages .bubble').length === 0);
+
+```
+
+并把最后的 PASS 文字中的 `, desktop provider reset` 删除。其余断言不变（这个测试只有一个项目，按目录合并后仍是一个分组）。
+
+- [ ] **Step 12: 更新 `scripts/test_mobile_project_fold.cjs`（CLI 模式按目录计算）**
+
+把从 ` // CLI workspace: folding counts only the projects of the tool on screen.` 开始、到 ` assert.deepEqual(await topNames(),['P1','P2','P3']);` 为止的整段替换为
+
+```js
+ // CLI workspace: every tool's projects are listed together, so folding counts all ten folders.
+ listing={provider:'multi',providers:[{id:'codex',name:'Codex',ready:true},{id:'claude',name:'Claude Code',ready:true}],
+  projects:[...range(1,3).map(i=>project(i,'codex')),...range(4,10).map(i=>project(i,'claude'))]};
+ page=await openPage({viewport:{width:1280,height:900}});
+ await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
+ assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5'],'ten projects across two tools: five listed');
+ assert.equal(await olderLabel(),'更早的项目 · 5');
+```
+
+并把最后 PASS 文字中的 `counted per tool` 改为 `counted across tools`。
+
+- [ ] **Step 13: 更新 `apps/mobile/README.md`（保持 CRLF）**
+
+把 `新建任务时在同一个对话框里选择工具、项目和模型后直接开始。` 替换为
+
+```markdown
+新建任务时在同一个对话框里选择工具、项目和模型后直接开始；会话列表不分工具，同一目录下各工具的会话合并在一个项目分组里。两种工作区的侧栏都只直接列出最近活动的 5 个项目，项目超过 6 个时其余收进「更早的项目」。
+```
+
+- [ ] **Step 14: 换行规范化，运行全部浏览器测试**
+
+只对 `apps/mobile/index.html` 运行换行规范化；按本任务开头的「换行」检查其他文件。
+Expected: 全部 17 个浏览器测试为 `ok`（含 `test_mobile_cli_list.cjs`）。
+
+- [ ] **Step 15: Commit**
+
+```bash
+git add apps/mobile/index.html apps/mobile/README.md scripts/test_mobile_cli_list.cjs scripts/test_mobile_providers.cjs scripts/test_mobile_streaming.cjs scripts/test_mobile_project_fold.cjs
+git commit -m "List every CLI tool's sessions together, one group per folder
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
 
 ---
 
@@ -626,24 +1025,22 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 for t in scripts/test_*.cjs; do node "$t" >/dev/null 2>&1 && echo "ok   $t" || echo "FAIL $t"; done
 /home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'
 /home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'
-git -c core.whitespace=cr-at-eol diff HEAD~3 --check
+git -c core.whitespace=cr-at-eol diff main --check
 file apps/mobile/index.html
 ```
 
 Expected: 浏览器测试全部 `ok`；Python 测试 `OK`；`diff --check` 无输出；`file` 输出包含 `with CRLF line terminators`，且不出现 `with CRLF, LF line terminators`。
 
-> 本任务第 2、3 步仍引用旧版 Task 3 的 `#projectFilter` 和 `#recentList`，随 Task 3 一起重写。
-
-- [ ] **Step 2: 检查新增样式只用了已验证过对比度的变量组合**
+- [ ] **Step 2: 检查新增样式只用了主题变量**
 
 ```sh
 grep -o '\.compose-error{[^}]*}' apps/mobile/index.html
-grep -o '#projectFilter{[^}]*}' apps/mobile/index.html
+grep -o '\.status\.retry{[^}]*}\|\.thread-title>\.thread-provider{[^}]*}\|\.project-fold{[^}]*}\|\.project-fold>summary{[^}]*}' apps/mobile/index.html
 ```
 
-Expected: `.compose-error` 为 `color:var(--warn);background:var(--warn-soft)`（与 `.handoff-note` 相同，主题改版时已核对 ≥ 4.5:1）；`#projectFilter` 为 `background:var(--search-bg);color:var(--ink)`（与搜索框相同）。
+Expected: `.compose-error` 为 `color:var(--warn);background:var(--warn-soft)`（与 `.handoff-note` 相同，主题改版时已核对 ≥ 4.5:1）；其余规则只出现 `var(--line)`、`var(--muted)`，没有写死的颜色。
 
-- [ ] **Step 3: 四套配色截图**
+- [ ] **Step 3: 截图（含项目收纳）**
 
 把下面的脚本保存为仓库外的 `shot_cli.cjs`（例如 `$(mktemp -d)/shot_cli.cjs`），在仓库根目录运行 `node <脚本路径> <输出目录>`：
 
@@ -652,16 +1049,22 @@ Expected: `.compose-error` 为 `color:var(--warn);background:var(--warn-soft)`�
 const fs=require('fs'),path=require('path');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
 const out=process.argv[2];fs.mkdirSync(out,{recursive:true});
-const now=Date.now()/1000;
-const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
- {id:'c1',name:'mat_llm',provider:'claude',root:'/home/u/mat_llm',threads:[{id:'t1',title:'整理实验结果并写进展报告',provider:'claude',model:'default',status:{type:'active'},runtime_phase:'running',queued_count:1,updated_at:now-60},{id:'t2',title:'修复数据加载的内存泄漏',provider:'claude',model:'default',status:{type:'idle'},updated_at:now-3600}]},
- {id:'x1',name:'MiniTrading',provider:'codex',root:'/home/u/others/MiniTrading',threads:[{id:'t3',title:'回测脚本加手续费',provider:'codex',model:'default',status:{type:'idle'},updated_at:now-7200}]},
- {id:'x2',name:'MiniTrading',provider:'codex',root:'/home/u/trading/MiniTrading',threads:[{id:'t4',title:'整理交易日志',provider:'codex',model:'default',status:{type:'idle'},updated_at:now-86400}]},
- {id:'g1',name:'work-anywhere',provider:'gemini',root:'/home/u/work-anywhere',threads:[{id:'t5',title:'页面改版',provider:'gemini',model:'default',status:{type:'idle'},desktop_unread:true,updated_at:now-600}]}]};
+const now=Math.floor(Date.now()/1000);
+const t=(id,title,provider,ago,extra={})=>({id,title,provider,model:'default',status:{type:'idle'},updated_at:now-ago,...extra});
+// CLI: seven folders from nine projects, so five are listed and two are folded.
+const cli={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
+ {id:'c1',name:'mat_llm',provider:'claude',root:'/home/u/mat_llm',threads:[t('t1','整理实验结果并写进展报告','claude',60,{status:{type:'active'},runtime_phase:'running',queued_count:1}),t('t2','修复数据加载的内存泄漏','claude',3600)]},
+ {id:'x0',name:'mat_llm',provider:'codex',root:'/home/u/mat_llm',threads:[t('t6','补充评测脚本','codex',1800)]},
+ {id:'g1',name:'work-anywhere',provider:'gemini',root:'/home/u/work-anywhere',threads:[t('t5','页面改版','gemini',600,{desktop_unread:true}),t('t7','整理接口文档','gemini',5400)]},
+ {id:'x1',name:'MiniTrading',provider:'codex',root:'/home/u/others/MiniTrading',threads:[t('t3','回测脚本加手续费','codex',7200)]},
+ {id:'x2',name:'MiniTrading',provider:'codex',root:'/home/u/trading/MiniTrading',threads:[t('t4','整理交易日志','codex',86400)]},
+ ...['notes','blog','paper'].map((name,k)=>({id:'n'+k,name,provider:'claude',root:'/home/u/'+name,threads:[t('n'+k+'t',name+' 的会话','claude',172800*(k+1))]}))]};
+// Codex Desktop: nine projects, so the Windows sidebar folds four of them.
+const desktop={projects:Array.from({length:9},(_,k)=>({id:'p'+k,name:'project-'+(k+1),threads:[t('00000000-0000-4000-8000-'+String(k).padStart(12,'0'),'Task '+(k+1),undefined,(k+1)*7200)]}))};
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
- for(const theme of ['gemini-light','gemini-dark','auto','classic'])for(const [w,h] of [[1440,900],[390,844]]){
-  const page=await browser.newPage({viewport:{width:w,height:h}});
+ for(const theme of ['gemini-light','gemini-dark','classic'])for(const [w,h] of [[1440,900],[390,844]])for(const [kind,listing] of [['cli',cli],['desktop',desktop]]){
+  const page=await browser.newPage({viewport:{width:w,height:h},isMobile:w<700});
   await page.addInitScript(t=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-theme',t)},theme);
   await page.route('**/*',route=>{const request=route.request(),p=new URL(request.url()).pathname;
    if(p==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
@@ -671,25 +1074,37 @@ const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claud
    if(request.method()==='POST')return route.fulfill({status:409,json:{error:'这条会话正在本机工具中运行，请等待完成后再续聊'}});
    if(p.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[{id:'u',role:'user',text:'继续'},{id:'a',role:'assistant',text:'好的，已经完成第一步。'}],next_cursor:null}});
    return route.fulfill({json:{}})});
-  const name=s=>path.join(out,theme+'-'+w+'-'+s+'.png');
-  await page.goto('http://workanywhere.test/');await page.waitForSelector('#recentList .thread');
+  const name=s=>path.join(out,theme+'-'+w+'-'+kind+'-'+s+'.png');
+  await page.goto('http://workanywhere.test/');await page.waitForSelector('#olderProjects');
+  await page.locator('#projects > details.project > summary').first().click();
   await page.screenshot({path:name('list')});
-  await page.locator('#recentList .thread').nth(1).click();await page.waitForSelector('[data-message-id="a"]');
-  await page.fill('#reply','再试一次');await page.click('#send');await page.waitForSelector('#composeError:not(.hidden)');
-  await page.screenshot({path:name('error')});
-  if(w<700)await page.click('#back');
-  await page.click('#newButton');await page.screenshot({path:name('new')});
+  await page.click('#olderProjects > summary');await page.locator('#olderProjects details.project > summary').first().click();
+  await page.screenshot({path:name('fold')});
+  if(kind==='cli'){
+   await page.locator('#projects > details.project .thread').first().click();await page.waitForSelector('[data-message-id="a"]');
+   await page.fill('#reply','再试一次');await page.click('#send');await page.waitForSelector('#composeError:not(.hidden)');
+   await page.screenshot({path:name('error')});
+   if(w<700)await page.click('#back');
+   await page.click('#newButton');await page.screenshot({path:name('new')});
+  }
   await page.close();
  }
  await browser.close();
 })().catch(e=>{console.error(e);process.exitCode=1});
 ```
 
-Expected: 输出目录里有 24 张图。逐张检查：列表卡片显示项目名、工具图标、状态；筛选框在搜索框下方；错误条可读；新建弹窗的工具按钮、项目、模型排列整齐；手机宽度下没有横向滚动。有问题回到对应任务修正并重新运行测试。
+`auto` 跟随系统，取值与 `gemini-light` / `gemini-dark` 相同，不单独截图。
+
+Expected: 输出目录里有 36 张图。逐张检查：
+- CLI 列表：顶部分区的卡片显示项目名和工具图标；目录分组里的卡片标题前有工具图标、不重复项目名；同名目录显示「上级目录/目录名」。
+- 收纳（两种工作区）：第 5 个分组下方有一条分隔线，下面是「更早的项目 · N」，文字比项目名淡但清晰可读；展开后箭头朝下，里面的项目行与上方对齐、项目名不是次要色；深色主题下分隔线可见。
+- 错误条可读；新建弹窗的工具按钮、项目、模型排列整齐；手机宽度下没有横向滚动，收纳标题行与项目行同高。
+
+有问题回到对应任务修正并重新运行测试。
 
 - [ ] **Step 4: 发布（先征得用户同意）**
 
-向用户说明：只发布网页；桥接不改、不重启；Windows 用户的界面不变。用户同意后：
+向用户说明：只发布网页；桥接不改、不重启；Windows 用户的发送和新建不变，但侧栏也会收纳（项目超过 6 个时，第 6 个起收进「更早的项目」）。用户同意后：
 
 ```sh
 /home/jghuang/anaconda3/bin/python3 scripts/publish_cloud.py --deploy --from-head
