@@ -30,7 +30,18 @@
    - 经 217 跳转：`ssh -J jghuang@100.81.183.30 jghuang@10.96.176.218`。不需要在 218 登录 Tailscale，但 217 关机时 218 也会断开。
 
    两种做法都需要：把云端隧道私钥对应的公钥加入 218 的 `~/.ssh/authorized_keys`；把 218 的令牌 `~/.config/workanywhere/token` 通过安全途径复制到云端的一个 root 专属文件中。令牌不得提交到仓库。
-2. 多机器路由：在 `/etc/voiceide-workspaces.json` 中把 `jontyhuang` 改为机器列表，`services/api/app.py` 按网页所选机器转发请求，网页加上 217/218 切换。另写设计文档。
+2. 多机器路由：代码已完成（设计见 `docs/superpowers/specs/2026-12-05-machine-switch-design.md`），等待发布。发布 `app.py` 和网页后，由管理员把 `/etc/voiceide-workspaces.json` 中的 `jontyhuang` 改为机器列表：
+
+   ```json
+   "jontyhuang": {
+     "machines": [
+       {"id": "217", "label": "217", "bridge_port": 18998, "bridge_token_file": "/etc/voiceide-jonty-token"},
+       {"id": "218", "label": "218", "bridge_port": 18999, "bridge_token_file": "/etc/voiceide-jonty-218-token"}
+     ]
+   }
+   ```
+
+   改完刷新网页，侧栏顶部出现 217/218 切换。改回原来的写法，切换就会消失。
 
 ## 维护
 

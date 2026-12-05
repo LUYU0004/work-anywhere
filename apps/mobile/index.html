@@ -278,7 +278,7 @@
     .provider-switch button:not([aria-pressed="true"]):not(:disabled):hover{background:var(--surface-hover);color:var(--ink)}
     .provider-switch button{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:8px 4px;min-height:36px}
     .provider-switch svg{width:16px;height:16px;flex:none}
-    .machine-switch button{display:block;text-align:center}
+    .machine-switch button{display:block;text-align:center}.machine-switch .running{color:var(--ok)}.machine-switch .unread{color:var(--accent)}.machine-switch .offline{color:var(--muted)}
     .provider-switch button span{min-width:0;overflow:hidden;text-overflow:ellipsis}
     .provider-switch button:disabled{opacity:.4}
     .provider-switch [data-provider="claude"] svg{color:var(--prov-claude)}
@@ -788,7 +788,7 @@
   function findThread(id){for(const project of projects)for(const thread of project.threads||[])if(thread.id===id)return{project,thread};return null}
   // Machines of this login, as the cloud last listed them. Each machine keeps its own caches and unread marks;
   // the first machine keeps the old key names, so nothing is lost when a second machine is added.
-  let machines=[],currentMachine='',machineEpoch=0;const machineRequests=new Set();
+  let machines=[],currentMachine='',machineEpoch=0;const machineRequests=new Set(),machineNotes=new Map();
   try{const saved=JSON.parse(localStorage.getItem('workanywhere-machines')||'[]');if(Array.isArray(saved))machines=saved.filter(m=>m&&typeof m.id==='string');currentMachine=localStorage.getItem('workanywhere-machine')||''}catch{}
   if(!multiMachine())currentMachine='';else if(!machines.some(m=>m.id===currentMachine))currentMachine=machines[0].id;
   function multiMachine(){return machines.length>1}
@@ -887,17 +887,17 @@
   });
   document.addEventListener('pointerdown',event=>{if(modelMenuOpen()&&!event.target.closest('.model-picker'))closeModelMenu(false)});
   function isRunning(thread){return thread.status?.type==='active'}
-  function updateActivity(next){
+  function applyActivity(next,{seen,unread,runtime}){
     const present=new Set();
     for(const project of next)for(const thread of project.threads){
       present.add(thread.id);const status=thread.status?.type,revision=String(thread.updated_at||'');
-      if(isRunning(thread))delete completionUnread[thread.id];
-      else if(status==='idle'&&(thread.desktop_unread||lastRuntime.get(thread.id)==='active')&&completionSeen[thread.id]!==revision)completionUnread[thread.id]=revision;
-      if(status!=='notLoaded')lastRuntime.set(thread.id,status);
+      if(isRunning(thread))delete unread[thread.id];
+      else if(status==='idle'&&(thread.desktop_unread||runtime.get(thread.id)==='active')&&seen[thread.id]!==revision)unread[thread.id]=revision;
+      if(status!=='notLoaded')runtime.set(thread.id,status);
     }
-    for(const id of Object.keys(completionUnread))if(!present.has(id))delete completionUnread[id];
-    saveActivity();
+    for(const id of Object.keys(unread))if(!present.has(id))delete unread[id];
   }
+  function updateActivity(next){applyActivity(next,{seen:completionSeen,unread:completionUnread,runtime:lastRuntime});saveActivity()}
   function markViewed(id){
     if(document.hidden||!$('shell').classList.contains('chat-open')||selectedThread?.id!==id||!completionUnread[id])return;
     completionSeen[id]=completionUnread[id];delete completionUnread[id];saveActivity();renderSidebar();
@@ -1136,18 +1136,43 @@
     renderMachineSwitch();setConnection('正在连接 '+machineLabel()+'…','pending');
     // Aborted reads of the old machine settle within a moment; wait so their busy flags do not skip this load.
     for(let i=0;i<50&&(projectBusy||usageBusy||modelRequest);i++)await new Promise(resolve=>setTimeout(resolve,20));
-    await loadProjects(false);
+    await loadProjects(false);void pollOtherMachines();
   }
   function renderMachineSwitch(){
     const bar=$('machineSwitch');bar.classList.toggle('hidden',!multiMachine());
     bar.replaceChildren(...(multiMachine()?machines:[]).map(machine=>{
-      const button=document.createElement('button'),label=document.createElement('span');label.textContent=machine.label;button.append(label);
+      // The machine on screen shows its name only; another machine also shows what is running, finished or offline.
+      const button=document.createElement('button'),note=machine.id===currentMachine?null:machineNotes.get(machine.id),parts=[[machine.label,'']];
+      if(note?.offline)parts.push(['离线','offline']);
+      else{if(note?.running)parts.push(['●'+note.running,'running']);if(note?.unread)parts.push([note.unread+' 新','unread'])}
+      for(const [index,[text,kind]] of parts.entries()){const span=document.createElement('span');span.textContent=(index?' · ':'')+text;if(kind)span.className=kind;button.append(span)}
       button.type='button';button.dataset.machine=machine.id;button.setAttribute('aria-pressed',String(machine.id===currentMachine));
-      button.title=machine.label;button.setAttribute('aria-label',button.title);
+      button.title=parts.map(([text])=>text).join(' · ');button.setAttribute('aria-label',button.title);
       button.onclick=()=>void switchMachine(machine.id);
       return button;
     }));
   }
+  let machinePollBusy=false;
+  async function pollOtherMachines(){
+    // While the page is visible, read the other machines' lists to update their buttons; the sidebar is untouched.
+    if(machinePollBusy||document.hidden||!multiMachine())return;
+    machinePollBusy=true;
+    try{
+      for(const machine of machines){
+        if(machine.id===currentMachine)continue;
+        let note;
+        try{
+          const data=await api('/api/codex/projects',{machine:machine.id}),next=data.projects||[];
+          if(machine.id===currentMachine)continue;
+          const state=loadActivity(machine.id);applyActivity(next,state);storeActivity(state,machine.id);
+          note={running:next.reduce((count,project)=>count+project.threads.filter(isRunning).length,0),unread:Object.keys(state.unread).length};
+        }catch{note={offline:true}}
+        machineNotes.set(machine.id,note);
+      }
+    }finally{machinePollBusy=false;renderMachineSwitch()}
+  }
+  setInterval(()=>void pollOtherMachines(),60000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollOtherMachines()});
   async function loadProjects(background=false){
     if(projectBusy||(background&&document.hidden))return;
     void loadUsage(!background);
@@ -1444,7 +1469,7 @@
   // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
   try{if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
   renderMachineSwitch();hydrateFromCache();
-  loadProjects().then(()=>{const saved=sessionStorage.getItem('working996-job');if(saved&&/^[0-9a-f]{32}$/.test(saved)){jobId=saved;jobIsNew=sessionStorage.getItem('working996-job-new')==='true';jobThreadId=sessionStorage.getItem('working996-job-thread')||null;jobProjectId=sessionStorage.getItem('working996-job-project')||null;if(jobIsNew){$('shell').classList.add('chat-open');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent='正在恢复进度';$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden')}pollJob().then(()=>{if(jobId)queueSync({jobs:true})})}});
+  loadProjects().then(()=>{void pollOtherMachines();const saved=sessionStorage.getItem('working996-job');if(saved&&/^[0-9a-f]{32}$/.test(saved)){jobId=saved;jobIsNew=sessionStorage.getItem('working996-job-new')==='true';jobThreadId=sessionStorage.getItem('working996-job-thread')||null;jobProjectId=sessionStorage.getItem('working996-job-project')||null;if(jobIsNew){$('shell').classList.add('chat-open');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent='正在恢复进度';$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden')}pollJob().then(()=>{if(jobId)queueSync({jobs:true})})}});
   let eventStream=null,eventThread=null,syncTimer=null,retryTimer=null,streamNeedCatchup=false;
   const dirty={projects:false,history:false,jobs:false};
   const retryChanges={};

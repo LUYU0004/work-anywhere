@@ -107,6 +107,26 @@ const lists={
  requests=[];await page.evaluate(()=>pollTrackedJobs());
  const jobPolls=requests.filter(r=>r.path==='/api/codex/jobs/'+'b'.repeat(32));
  assert.ok(jobPolls.length&&jobPolls.every(r=>r.machine==='218'),JSON.stringify(jobPolls));
+ // The other machine's activity shows on its button, without redrawing the sidebar on screen.
+ await page.evaluate(()=>{document.querySelector('#projects details.project').dataset.mark='kept'});
+ lists['218'].projects[0].threads[0]={...lists['218'].projects[0].threads[0],status:{type:'active'},runtime_phase:'running'};
+ await page.evaluate(()=>pollOtherMachines());
+ assert.equal(await switchText(page,'218'),'218 · ●1');
+ lists['218'].projects[0].threads[0]={...lists['218'].projects[0].threads[0],status:{type:'idle'},runtime_phase:'idle',updated_at:500};
+ await page.evaluate(()=>pollOtherMachines());
+ assert.equal(await switchText(page,'218'),'218 · 1 新');
+ assert.equal(await page.locator('#projects details.project').first().getAttribute('data-mark'),'kept','background polling does not redraw the sidebar');
+ // Unread marks of 218 survive while 217 is on screen and its list refreshes.
+ await page.evaluate(()=>queueSync({projects:true}));await page.waitForTimeout(300);
+ assert.ok(JSON.parse(await page.evaluate(()=>localStorage.getItem('working996-unread:218')))[id(2)]);
+ offline.add('218');await page.evaluate(()=>pollOtherMachines());
+ assert.equal(await switchText(page,'218'),'218 · 离线');
+ offline.delete('218');
+
+ // Switching to 218 puts that finished session in 已结束 · 未读.
+ await page.locator('#machineSwitch button[data-machine="218"]').click();
+ await page.waitForFunction(()=>document.querySelector('#connection').textContent==='218 已连接');
+ assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Train on 218']);
  await page.close();
 
  // A remembered machine that no longer exists falls back to the first one without an error.
