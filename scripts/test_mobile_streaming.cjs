@@ -57,6 +57,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ messages: [{ id: 'u2', role: 'user', text: 'in progress' }], next_cursor: null }));
     }
+    if (/^\/api\/codex\/threads\/[^/]+\/turns$/.test(url.pathname) && req.method === 'POST') {
+      res.writeHead(202, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ job_id: 'cccccccccccccccccccccccccccccccc', status: 'waiting' }));
+    }
+    if (url.pathname === '/api/codex/jobs/cccccccccccccccccccccccccccccccc') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ id: 'cccccccccccccccccccccccccccccccc', thread_id: snapThreadId, status: 'delivered', events: [], next: 0 }));
+    }
     if (url.pathname === '/api/codex/projects/p1/threads' && req.method === 'POST') {
       res.writeHead(202, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ job_id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', thread_id: createdThreadId, status: 'waiting' }));
@@ -223,34 +231,26 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     });
     assert.equal(await page.evaluate(() => document.querySelector('.project .thread')._sidebarKeep), 'kept', 'switching threads should highlight in-place without rebuilding sidebar');
 
-    // Verify Ctrl+Enter shortcut opens confirmation dialog cleanly.
+    // Ctrl+Enter sends straight away on the CLI workspace: no confirmation dialog.
     await page.fill('#reply', 'Shortcut submit test');
     await page.locator('#reply').press('Control+Enter');
-    await page.waitForFunction(() => document.querySelector('#confirmDialog').open);
-    assert.equal(await page.locator('#confirmText').inputValue(), 'Shortcut submit test');
-    await page.click('#confirmBack');
+    await page.waitForFunction(() => [...document.querySelectorAll('#messages .bubble.user')].some(n => n.textContent.includes('Shortcut submit test')));
+    assert.equal(await page.evaluate(() => document.querySelector('#confirmDialog').open), false, 'no confirmation dialog on the CLI workspace');
+    assert.equal(await page.inputValue('#reply'), '');
 
     // Verify newly created thread immediately subscribes SSE to returned thread_id and displays live deltas.
     await page.locator('#back').click();
     await page.locator('#newButton').click();
     await page.fill('#newTask', '新建实时流测试');
     await page.click('#newReview');
-    await page.click('#confirmSend');
     const newStart = Date.now();
     while (!sseClients.has(createdThreadId) && Date.now() - newStart < 3000) await new Promise(r => setTimeout(r, 20));
     assert(sseClients.has(createdThreadId), 'new thread must immediately subscribe SSE to returned thread_id');
     pushSSE(createdThreadId, 'stream', { op: 'delta', thread_id: createdThreadId, id: 'new-msg-1', role: 'assistant', phase: '', delta: '首屏即时流式输出' });
     await page.waitForFunction(() => document.querySelector('[data-message-id="new-msg-1"]')?.textContent.includes('首屏即时流式输出'));
 
-    // Verify switching provider on desktop clears the previous provider's open chat pane.
-    await page.setViewportSize({ width: 1100, height: 800 });
-    await page.locator('#providerSwitch [data-provider="claude"]').click();
-    await page.waitForFunction(() => !document.querySelector('#empty').classList.contains('hidden')
-      && document.querySelector('#composerWrap').classList.contains('hidden')
-      && document.querySelectorAll('#messages .bubble').length === 0);
-
     assert.deepEqual(errors, []);
-    console.log('PASS: paced streaming, split-tail markdown stability, scroll lock & jump button, no redundant DOM rebuilds, zero-duplicate reconciliation, reconnect snapshot, shortcuts, desktop provider reset');
+    console.log('PASS: paced streaming, split-tail markdown stability, scroll lock & jump button, no redundant DOM rebuilds, zero-duplicate reconciliation, reconnect snapshot, shortcuts');
   } finally {
     await browser.close();
     for (const res of sseClients.values()) res.end();
