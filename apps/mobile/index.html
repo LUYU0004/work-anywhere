@@ -348,6 +348,7 @@
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop{animation:none}}
+    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}
   </style>
 </head>
 <body>
@@ -370,7 +371,7 @@
     <div id="composerWrap" class="composer-wrap hidden">
       <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note">这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。</div>
-      <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div class="usage-box"><div id="usage" class="usage" role="status"></div><div class="usage-bar"><span id="usageBar"></span></div></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
+      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div class="usage-box"><div id="usage" class="usage" role="status"></div><div class="usage-bar"><span id="usageBar"></span></div></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -460,13 +461,16 @@
   const copyIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',copySuccessIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>',copyErrorIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v7m0 3v2"/></svg>';
   let agentName='Codex',workspaceProvider='codex',activeProvider='claude',usageData=null;
   try{activeProvider=localStorage.getItem('workanywhere-provider')||'claude'}catch{}
+  // The 217 workspace runs CLI tools through claude_bridge.py ('multi'); the Windows workspace runs Codex Desktop.
+  // Only the CLI workspace gets the simplified flows; the Codex Desktop page stays as it was.
+  function cliMode(){return workspaceProvider==='multi'}
   function visibleProjects(){return workspaceProvider==='multi'?projects.filter(p=>p.provider===activeProvider):projects}
   function refreshNewProjects(){const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
   const providerNames={codex:'Codex',gemini:'Gemini',claude:'Claude Code'};
   const providerIcons={codex:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',gemini:'<path d="M12 2c1.2 6 4 8.8 10 10-6 1.2-8.8 4-10 10-1.2-6-4-8.8-10-10 6-1.2 8.8-4 10-10Z"/>',claude:'<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21 16 3"/>'};
   let workspaceFingerprint='';
   function configureWorkspace(data){
-    workspaceProvider=data.provider||'codex';
+    workspaceProvider=data.provider||'codex';document.documentElement.classList.toggle('cli-mode',cliMode());refreshHint();
     const bar=$('providerSwitch');bar.classList.remove('hidden');
     const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});
     if(!available.some(p=>p.id===activeProvider&&p.ready))activeProvider=available.find(p=>p.ready)?.id||'codex';
@@ -852,7 +856,7 @@
   function refreshComposerMode(){
     const handoff=Boolean(selectedThread?.desktop_only);
     $('handoffNote').classList.toggle('hidden',!handoff);
-    $('send').textContent=handoff?'在网页继续':'发送';
+    $('send').textContent=handoff?'在网页继续':(cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count)?'排队发送':'发送');
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   function highlightActiveThread(id){
@@ -1045,7 +1049,7 @@
     $('shell').classList.add('chat-open');$('threadTitle').textContent=selectedThread.title;
     $('threadProject').textContent=(selectedProject?.name||'Codex')+' · 自动同步中';
     $('empty').classList.add('hidden');$('composerWrap').classList.remove('hidden');
-    if(clearDraft){$('reply').value='';resizeReply()}
+    composeError('');if(clearDraft){$('reply').value='';resizeReply()}
     $('messages').replaceChildren();$('live').replaceChildren();
     dirtyStreamNodes.clear();stickToBottom=true;updateJumpButton();
     const cached=threadCache.get(selectedThread.id);
@@ -1185,16 +1189,22 @@
   $('newCancel').onclick=()=>$('newDialog').close();
   $('newReview').onclick=()=>{const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   $('clear').onclick=()=>{$('reply').value='';resizeReply();$('reply').focus()};
-  $('reply').addEventListener('input',resizeReply);
+  $('reply').addEventListener('input',()=>{resizeReply();composeError('')});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline.
   function enterSends(){return !!window.matchMedia?.('(hover:hover) and (pointer:fine)')?.matches}
   // Skip Enter that commits an IME candidate, and auto-repeat so a held key cannot pass the confirmation too.
   function isSendKey(event){if(event.key!=='Enter')return false;if(event.metaKey||event.ctrlKey)return true;return enterSends()&&!event.shiftKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229&&!event.repeat}
-  if(enterSends())$('jobStatus').textContent='Enter 发送，Shift+Enter 换行；发送前会显示确认。';
+  // The hint only changes with the workspace type, so job status text written to #jobStatus is not overwritten.
+  let hintMode=null;
+  function refreshHint(){
+    const cli=cliMode();if(hintMode===cli)return;hintMode=cli;
+    $('jobStatus').textContent=enterSends()?(cli?'Enter 发送，Shift+Enter 换行。':'Enter 发送，Shift+Enter 换行；发送前会显示确认。'):(cli?'可以用手机输入法的语音输入。':'可以用手机输入法的语音输入；发送前会显示确认。');
+  }
+  refreshHint();
   $('reply').addEventListener('keydown',event=>{if(isSendKey(event)){event.preventDefault();if($('reply').value.trim())$('send').click()}});
   $('newTask').addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();$('newReview').click()}});
   $('confirmText').addEventListener('keydown',event=>{if(isSendKey(event)&&!$('confirmSend').disabled){event.preventDefault();$('confirmSend').click()}});
-  $('send').onclick=()=>{if(!selectedThread||!$('reply').value.trim()){alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};showConfirmation()};
+  $('send').onclick=()=>{if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliMode())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':'queue');else showConfirmation()};
   function showConfirmation(){$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{
     $('confirmText').setCustomValidity('');
@@ -1202,7 +1212,20 @@
   };
   $('confirmDialog').addEventListener('cancel',event=>{if($('confirmSend').disabled)event.preventDefault()});
   $('confirmBack').onclick=()=>$('confirmDialog').close();
-  $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;try{const path=pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns';const data=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),...(pending.continueFrom?{continue_from:pending.continueFrom}:{}),mode:pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value})});$('confirmDialog').close();$('newDialog').close();jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=data.thread_id||pending.threadId||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(pending.continueFrom){$('reply').value='';resizeReply()}if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';resizeReply();$('send').disabled=true}const live=$('live');live.replaceChildren();stickToBottom=true;if(jobIsNew)bubble('user',pending.text,live,null,null,false,true);else rememberSent(jobThreadId,pending.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);statusNode.dataset.liveStatus='1';scrollToBottom(false);$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false}}
+  $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value)});$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false}}
+  function submitPath(){return pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns'}
+  function submitBody(mode){return JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),...(pending.continueFrom?{continue_from:pending.continueFrom}:{}),mode})}
+  // Shows an accepted submission in the conversation and starts tracking its job.
+  async function afterSubmit(data){jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=data.thread_id||pending.threadId||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(pending.continueFrom){$('reply').value='';resizeReply()}if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';resizeReply();$('send').disabled=true}const live=$('live');live.replaceChildren();stickToBottom=true;if(jobIsNew)bubble('user',pending.text,live,null,null,false,true);else rememberSent(jobThreadId,pending.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);statusNode.dataset.liveStatus='1';scrollToBottom(false);if(!cliMode())$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}
+  // CLI workspaces submit straight away: the box the user typed in is the review step, and errors show inline.
+  let directBusy=false;
+  async function submitDirect(button,showError,mode,onAccepted=()=>{}){
+    if(directBusy||!pending)return;directBusy=true;showError('');button.disabled=true;
+    try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode)});onAccepted();await afterSubmit(data)}
+    catch(error){pending=null;showError('发送失败：'+error.message)}
+    finally{directBusy=false;button.disabled=false}
+  }
+  function composeError(text){$('composeError').textContent=text;$('composeError').classList.toggle('hidden',!text)}
   // Submission tracking must never lock navigation for the duration of a Codex turn.
   let pendingNewJobId=null,pendingNewThreadId=null;
   async function pollJob(){
@@ -1239,9 +1262,9 @@
       if(data.status==='failed'&&visible){
         bubble('system','指令发送失败：'+(data.error||'请重试'),$('live'));
         const draft=data.draft_text||data.input_text;if(draft){if(info.isNew)$('newTask').value=draft;else $('reply').value=draft}
-        $('jobStatus').textContent='发送失败，请查看提示';
+        if(!cliMode())$('jobStatus').textContent='发送失败，请查看提示';
         if(info.isNew&&!selectedThread){$('threadTitle').textContent='新任务未能确认';$('threadProject').textContent='可以返回会话列表查看或重新新建任务'}
-      }else if(visible)$('jobStatus').textContent=data.status==='completed'?'已完成，可以继续发送':'已送达电脑，回复自动同步';
+      }else if(visible&&!cliMode())$('jobStatus').textContent=data.status==='completed'?'已完成，可以继续发送':'已送达电脑，回复自动同步';
       if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
       if(selectedThread?.id===info.threadId)renderQuestions();queueSync({projects:true,history:true});
     }

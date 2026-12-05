@@ -57,6 +57,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ messages: [{ id: 'u2', role: 'user', text: 'in progress' }], next_cursor: null }));
     }
+    if (/^\/api\/codex\/threads\/[^/]+\/turns$/.test(url.pathname) && req.method === 'POST') {
+      res.writeHead(202, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ job_id: 'cccccccccccccccccccccccccccccccc', status: 'waiting' }));
+    }
+    if (url.pathname === '/api/codex/jobs/cccccccccccccccccccccccccccccccc') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ id: 'cccccccccccccccccccccccccccccccc', thread_id: snapThreadId, status: 'delivered', events: [], next: 0 }));
+    }
     if (url.pathname === '/api/codex/projects/p1/threads' && req.method === 'POST') {
       res.writeHead(202, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ job_id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', thread_id: createdThreadId, status: 'waiting' }));
@@ -223,12 +231,12 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     });
     assert.equal(await page.evaluate(() => document.querySelector('.project .thread')._sidebarKeep), 'kept', 'switching threads should highlight in-place without rebuilding sidebar');
 
-    // Verify Ctrl+Enter shortcut opens confirmation dialog cleanly.
+    // Ctrl+Enter sends straight away on the CLI workspace: no confirmation dialog.
     await page.fill('#reply', 'Shortcut submit test');
     await page.locator('#reply').press('Control+Enter');
-    await page.waitForFunction(() => document.querySelector('#confirmDialog').open);
-    assert.equal(await page.locator('#confirmText').inputValue(), 'Shortcut submit test');
-    await page.click('#confirmBack');
+    await page.waitForFunction(() => [...document.querySelectorAll('#messages .bubble.user')].some(n => n.textContent.includes('Shortcut submit test')));
+    assert.equal(await page.evaluate(() => document.querySelector('#confirmDialog').open), false, 'no confirmation dialog on the CLI workspace');
+    assert.equal(await page.inputValue('#reply'), '');
 
     // Verify newly created thread immediately subscribes SSE to returned thread_id and displays live deltas.
     await page.locator('#back').click();
