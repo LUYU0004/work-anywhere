@@ -523,10 +523,6 @@
   function highlightActiveThread(id){
     const nav=$('projects');if(!nav||typeof nav.querySelectorAll!=='function')return;
     for(const btn of nav.querySelectorAll('.thread'))btn.classList.toggle('active',btn.dataset.threadId===id);
-    if(selectedProject){
-      const group=nav.querySelector('details.project[data-project-id="'+selectedProject.id+'"]');
-      if(group&&!group.open)group.open=true;
-    }
   }
   const archivedSuffix=' · 已归档';
   function threadButton(project,thread,showProject=false){
@@ -559,7 +555,8 @@
   function latestActivity(project){return project.threads.reduce((latest,thread)=>Math.max(latest,activityTime(thread)),0)}
   // Running and finished-but-unread tasks have their own sections above the projects; list them only there.
   function listedAbove(thread){return isRunning(thread)||Boolean(completionUnread[thread.id])}
-  // Open and fully listed project groups survive redraws and searches; a project opens when one of its sessions is opened.
+  // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
+  // closes a group: opening a session, a task finishing or a list refresh never expands its project.
   const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
   function populateProjectGroup(group,project){
     if(group._populated)return;group._populated=true;
@@ -643,7 +640,7 @@
       projects=savedProj.projects;
       configureWorkspace(savedProj);
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(remembered);
-      if(found){selectedProject=found.project;selectedThread=found.thread;openProjects.add(found.project.id)}
+      if(found){selectedProject=found.project;selectedThread=found.thread}
       renderSidebar();refreshNewProjects();renderActivity();refreshModelPicker();
       if(found){
         hydratedFromSwr=true;
@@ -671,7 +668,7 @@
       const fingerprint=JSON.stringify([activeProvider,next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider).map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;setConnection(data.device?data.device+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(selectedThread?.id||remembered);
-      if(found){selectedProject=found.project;selectedThread=found.thread;if(!background)openProjects.add(found.project.id);if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
+      if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
       if(changed||!background)renderSidebar();
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();await loadHistory(false,true)}else await showThread(false)}
       if(changed||!background)refreshNewProjects();
@@ -679,7 +676,7 @@
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
-    pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;openProjects.add(project.id);sessionStorage.setItem('working996-thread',thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);await showThread()}
+    pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem('working996-thread',thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);await showThread()}
   async function showThread(clearDraft=true){
     if(!selectedThread)return;
     configureProvider({provider:selectedThread.provider||selectedProject?.provider||workspaceProvider});

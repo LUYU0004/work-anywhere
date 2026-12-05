@@ -62,7 +62,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
 
  await search.fill('delta 10');await page.locator('#searchResults .thread').click();
  await search.press('Escape');
- assert.equal(await group('Delta').evaluate(e=>e.open),true,'the open session\'s project is expanded');
+ assert.equal(await group('Delta').evaluate(e=>e.open),false,'opening a session does not expand its project');
+ await group('Delta').locator('summary').click();
  assert.deepEqual(await texts(group('Delta'),'.thread.active .thread-title'),['Delta 10'],'the open session is listed even past the first eight');
  assert.deepEqual(errors,[]);
  }finally{await browser.close()}
