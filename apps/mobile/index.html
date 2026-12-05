@@ -472,6 +472,7 @@
   function cliMode(){return workspaceProvider==='multi'}
   // The CLI workspace lists the projects of the tool picked in the top bar.
   function visibleProjects(){return cliMode()?projects.filter(p=>p.provider===activeProvider):projects}
+  function visibleThreadEntries(){return visibleProjects().flatMap(project=>project.threads.map(thread=>({project,thread})))}
   function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog(true);return}const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
   // CLI workspaces pick the tool, project and model in the new-task dialog and start without a confirmation step.
   let newTool=null,newRoot=null;
@@ -1010,16 +1011,16 @@
     list.forEach((folder,index)=>{folder.name=names[index]});
     return list;
   }
-  // Phones: the back button counts the other sessions with unread results.
+  // Phones: count other unread sessions within the picked tool, like the list.
   function renderBackLabel(){
-    const unread=Object.keys(completionUnread).filter(id=>id!==selectedThread?.id&&findThread(id)).length;
+    const unread=new Set(visibleThreadEntries().filter(({thread})=>thread.id!==selectedThread?.id&&completionUnread[thread.id]).map(({thread})=>thread.id)).size;
     $('back').textContent=unread?'‹ 会话 · '+unread:'‹ 会话';
     $('back').setAttribute('aria-label',unread?'返回会话列表，'+unread+' 个会话有新消息':'返回会话列表');
   }
   function renderSidebar(){
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
-    const entries=projects.flatMap(project=>project.threads.map(thread=>({project,thread})));
+    const entries=visibleThreadEntries();
     const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>completionUnread[thread.id]);
     $('runningLabel').textContent='运行中 '+running.length;
     $('runningSummary').setAttribute('aria-label','共 '+running.length+' 个任务正在运行，查看最近会话'+(done.length?'，'+done.length+' 个会话有新消息':''));
@@ -1230,7 +1231,7 @@
     finally{historyBusy--;scheduleSync()}
   }
   function renderActivityPopup(){
-    const entries=[...new Map(projects.flatMap(project=>project.threads.map(thread=>({project,thread}))).map(entry=>[entry.thread.id,entry])).values()];
+    const entries=[...new Map(visibleThreadEntries().map(entry=>[entry.thread.id,entry])).values()];
     const recent=entries.sort((a,b)=>activityTime(b.thread)-activityTime(a.thread)).slice(0,5);
     const items=[...new Map([...entries.filter(({thread})=>isRunning(thread)),...recent].map(entry=>[entry.thread.id,entry])).values()];
     $('activityTitle').textContent='运行与最近会话';
