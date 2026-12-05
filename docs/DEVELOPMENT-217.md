@@ -391,3 +391,13 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 `GEMINI_HISTORY_REV` 提到 3，页面会重新读取保存的 Gemini 会话。测试：`test_claude_bridge.py` 用 agy 真实事件格式模拟一轮，`test_native_sessions.py` 新增参数解码、截断工具调用、旧假命令行三项。Python 122 项通过。部署只更新两台机器的 bridge。
 
 已部署（2026-12-06 02:45）：main（`9bd2fbc`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T024513-gemini-commands`）；217 由 `deploy-bridge-when-idle.sh 9bd2fbc gemini-commands` 在空闲时替换并重启。网页不变。
+
+## 2026-12-06 额度和模型列表改为每小时读取一次
+
+原先 Claude 额度每 60 秒、Codex 和 Gemini 额度每 120 秒、Claude 模型列表每 15 分钟读取一次，全天不停。Jonty 认为没必要这么频繁，改为 `claude_account.USAGE_INTERVAL = 3600`，三家额度和模型列表共用；模型列表读取失败 5 分钟后重试。Claude 的 429 退避逻辑保留（`Retry-After` 超过一小时时仍会遵守）。
+
+验证：`scripts/test_claude_account.py` 新增一项（间隔改回 60 秒时失败）；原有退避和重启测试在测试里把间隔设为 60 秒，继续检查退避机制。Python 测试 123 项通过。
+
+部署脚本 `~/.local/share/workanywhere/deploy-bridge-when-idle.sh` 的文件列表补上 `claude_account.py`（桥接导入的全部本地模块）。2026-12-04 23:37 桥接曾因只换了 `claude_bridge.py`、没换 `claude_account.py` 而连续 6 次启动失败。
+
+已部署（2026-12-06）：main（`fd399e0`）。218 替换 `claude_account.py` 并重启（备份 `backup-20261206T050720-hourly-usage`）；217 由 `deploy-bridge-when-idle.sh fd399e0 hourly-usage` 在空闲时替换。
