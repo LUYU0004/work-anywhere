@@ -1,4 +1,4 @@
-"""Private mobile workbench API. Nginx must authenticate every request."""
+"""Private mobile workbench API. Nginx authenticates protected routes; API is loopback-only."""
 
 import gzip
 import json
@@ -14,6 +14,8 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from web_auth import WebAuthMixin
+from web_sessions import SessionStore
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,15 +65,26 @@ def known_task(task_id: str) -> bool:
     )
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(WebAuthMixin, BaseHTTPRequestHandler):
+    session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
+    allowed_origin = ALLOWED_ORIGIN
+
+    @staticmethod
+    def lookup_workspace(user):
+        try:
+            entries = json.loads(WORKSPACES.read_text(encoding="utf-8"))
+            entry = entries.get(user)
+            return entry if isinstance(entry, dict) else None
+        except (OSError, ValueError):
+            return None
+
     def workspace(self):
-        # Nginx overwrites this header after Basic Auth. The API stays loopback-only.
+        # Nginx overwrites this header after authentication. The API stays loopback-only.
         raw = self.headers.get("X-WorkAnywhere-User", "")
         try:
             user = raw.encode("latin-1").decode("utf-8")
-            entries = json.loads(WORKSPACES.read_text(encoding="utf-8"))
-            entry = entries.get(user)
-            if not isinstance(entry, dict):
+            entry = self.lookup_workspace(user)
+            if entry is None:
                 return None
             return user, entry
         except (OSError, ValueError, UnicodeError):
@@ -139,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         path = url.path
+        if self.auth_get(path):
+            return
         if not self.allow_request(path):
             return
         if path == '/api/codex/events':
@@ -291,6 +306,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, status)
 
     def do_POST(self) -> None:
+        if self.auth_post(urlsplit(self.path).path):
+            return
         if not self.allow_request(urlsplit(self.path).path):
             return
         new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", self.path)
