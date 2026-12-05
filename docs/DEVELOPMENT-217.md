@@ -246,3 +246,5 @@ git -c core.whitespace=cr-at-eol diff --check
 改动仅涉及网页筛选逻辑和说明。`scripts/test_mobile_cli_list.cjs` 加入三个工具各自的完成任务、同目录下不同工具的运行任务，覆盖切换、刷新、未读数量、最近会话及跨工具未读保留；修改前确认会混入 Codex 的运行任务而失败。CLI 列表、工具切换、侧栏、最近会话弹窗、项目折叠五组浏览器检查通过，`git -c core.whitespace=cr-at-eol diff --check` 通过。
 
 部署只需发布 `apps/mobile/index.html`，不重启桥接。
+
+已部署（2026-12-05）：在 main（`8a5ccbd`）上通过 `scripts/publish_cloud.py --deploy --from-head` 发布；发布前确认只有 `apps/mobile/index.html` 与线上不同，发布后重新读取线上哈希，四个发布文件均与该提交一致。云端备份 `jonty-20261205T173650-05e859`，217 桥接进程未重启。
