@@ -466,7 +466,7 @@
   function cliMode(){return workspaceProvider==='multi'}
   // Both workspaces list every project: the CLI workspace shows all of its tools together.
   function visibleProjects(){return projects}
-  function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog();return}const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
+  function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog(true);return}const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
   // CLI workspaces pick the tool, project and model in the new-task dialog and start without a confirmation step.
   let newTool=null,newRoot=null;
   function toolProjects(tool){return projects.filter(p=>p.provider===tool).sort((a,b)=>latestActivity(b)-latestActivity(a))}
@@ -479,11 +479,12 @@
     const bar=$('newTool');bar.replaceChildren();
     for(const id of workspaceTools){const button=document.createElement('button');button.type='button';button.dataset.provider=id;button.setAttribute('aria-pressed',String(id===newTool));button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[id];button.append(label);button.onclick=()=>{if(newTool===id)return;newTool=id;activeProvider=id;try{localStorage.setItem('workanywhere-provider',id)}catch{}newError('');fillNewDialog()};bar.append(button)}
   }
-  function fillNewDialog(){
+  // Opening the dialog or picking a tool applies the default; a background refresh (keep) leaves the chosen project alone.
+  function fillNewDialog(keep=false){
     renderNewTools();
-    const list=toolProjects(newTool),label=folderLabels(list),select=$('newProject');
+    const list=toolProjects(newTool),label=folderLabels(list),select=$('newProject'),previous=select.value;
     select.replaceChildren();for(const project of list)select.add(new Option(label(project),project.id));
-    const chosen=list.find(p=>p.root&&p.root===newRoot)||list[0];if(chosen)select.value=chosen.id;
+    const chosen=(keep&&list.find(p=>p.id===previous))||list.find(p=>p.root&&p.root===newRoot)||list[0];if(chosen)select.value=chosen.id;
     fillNewModels();
   }
   function fillNewModels(){
