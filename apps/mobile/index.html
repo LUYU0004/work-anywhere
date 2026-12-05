@@ -342,6 +342,7 @@
     .theme-swatch[data-swatch="auto"]:after{left:59%;background:#a8c7fa}
     .settings-note{margin:14px 2px 0;font-size:12px;color:var(--muted)}
     .compose-spacer{flex:1}
+    .stop-button{display:grid;place-items:center;width:40px;min-width:40px;height:40px;padding:0;border-radius:50%;background:var(--surface-strong);color:var(--ink)}.stop-button svg{width:18px;height:18px}.stop-button:hover{background:var(--surface-hover)}
     .visually-hidden{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important;border:0!important}
     .model-picker{position:relative;display:flex;flex:0 1 auto;min-width:0}
     .model-button{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px;min-height:36px;padding:6px 10px 6px 12px;border:0;border-radius:999px;background:transparent;color:var(--ink-2);font-size:13px;font-weight:500}
@@ -410,7 +411,7 @@
       <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note">这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。</div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div>
-      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usage" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
+      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usage" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -1163,8 +1164,11 @@
     const handoff=Boolean(selectedThread?.desktop_only),terminal=!handoff&&cliMode()&&Boolean(selectedThread?.external_active);
     $('handoffNote').classList.toggle('hidden',!handoff);
     $('terminalNote').classList.toggle('hidden',!terminal);
-    $('send').disabled=terminal||directBusy;
-    $('send').textContent=handoff?'在网页继续':terminal?'终端运行中':(cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count)?'排队发送':'发送');
+    // Like the official apps: while a web task runs, an empty box's button stops it; with text it queues, and a small stop button stays beside it.
+    const busy=!handoff&&!terminal&&cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count),stop=busy&&!$('reply').value.trim();
+    $('send').disabled=terminal||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
+    $('stop').classList.toggle('hidden',!busy||stop);$('stop').disabled=stopBusy;
+    $('send').textContent=handoff?'在网页继续':terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   function highlightActiveThread(id){
@@ -1571,6 +1575,7 @@
     composeError('');if(clearDraft){$('reply').value='';resizeReply()}
     const failed=clearDraft&&failedSends.get(selectedThread.id);
     if(failed){failedSends.delete(selectedThread.id);$('reply').value=failed.text;resizeReply();composeError(failed.error)}
+    refreshComposerMode();// the box was just cleared or refilled, and an empty box on a running session offers 停止
     if(listFailureThread===selectedThread.id)showListFailure(null,'');
     $('messages').replaceChildren();$('live').replaceChildren();
     dirtyStreamNodes.clear();stickToBottom=true;updateJumpButton();
@@ -1732,7 +1737,7 @@
   $('newCancel').onclick=()=>$('newDialog').close();
   $('newReview').onclick=()=>{if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value=''});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   $('clear').onclick=()=>{$('reply').value='';resizeReply();$('reply').focus()};
-  $('reply').addEventListener('input',()=>{resizeReply();composeError('')});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
+  $('reply').addEventListener('input',()=>{resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline.
   function enterSends(){return !!window.matchMedia?.('(hover:hover) and (pointer:fine)')?.matches}
   // Skip Enter that commits an IME candidate, and auto-repeat so a held key cannot pass the confirmation too.
@@ -1747,7 +1752,21 @@
   $('reply').addEventListener('keydown',event=>{if(isSendKey(event)){event.preventDefault();if($('reply').value.trim())$('send').click()}});
   $('newTask').addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();$('newReview').click()}});
   $('confirmText').addEventListener('keydown',event=>{if(isSendKey(event)&&!$('confirmSend').disabled){event.preventDefault();$('confirmSend').click()}});
-  $('send').onclick=()=>{if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliMode())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':'queue');else showConfirmation()};
+  // Stops the session's running web task; queued messages come back to the box, in front of what is being typed.
+  let stopBusy=false;
+  async function stopTask(){
+    const thread=selectedThread;if(!thread||stopBusy)return;
+    stopBusy=true;composeError('');refreshComposerMode();
+    try{
+      const data=await api('/api/codex/threads/'+thread.id+'/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      const texts=(data.cancelled||[]).filter(Boolean);
+      if(texts.length&&selectedThread?.id===thread.id){$('reply').value=[...texts,$('reply').value.trim()].filter(Boolean).join('\n\n');resizeReply()}
+      queueSync({projects:true,history:true,jobs:true});
+    }catch(error){if(selectedThread?.id===thread.id)composeError('停止失败：'+error.message)}
+    finally{stopBusy=false;refreshComposerMode()}
+  }
+  $('stop').onclick=()=>void stopTask();
+  $('send').onclick=()=>{if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliMode())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':'queue');else showConfirmation()};
   function showConfirmation(){$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{
     $('confirmText').setCustomValidity('');
@@ -1820,8 +1839,16 @@
         if(found&&pendingNewJobId===id&&!selectedThread)await openThread(found.project,found.thread);
         else if(pendingNewJobId===id&&!selectedThread&&data.status!=='failed'){queueSync({projects:true,jobs:true});continue;}
       }
-      if(!['delivered','completed','failed'].includes(data.status))continue;
+      if(!['delivered','completed','failed','cancelled'].includes(data.status))continue;
       delete trackedJobs[id];saveTrackedJobs();
+      if(data.status==='cancelled'){
+        // Stopped before it ran: its text went back to the box, so the queued bubble goes.
+        const gone=node=>node.dataset.messageId==='local:'+id||node.dataset.messageId?.startsWith(id+':');
+        for(const node of [...$('messages').children])if(gone(node))node.remove();
+        const cached=info.threadId&&threadCache.get(info.threadId);if(cached)cached.messages=cached.messages.filter(item=>!gone({dataset:{messageId:item.id}}));
+        if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
+        continue;
+      }
       if(info.formId){postingForms.delete(info.formId);if(data.status!=='failed'){answeredQuestions[info.formId]=true;try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{}}}
       const visible=selectedThread?.id===info.threadId||(info.isNew&&pendingNewJobId===id&&!selectedThread);
       if(data.status==='failed'&&visible){

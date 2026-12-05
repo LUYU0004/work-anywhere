@@ -56,9 +56,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(posts[0].body,{text:'把测试也跑一遍',confirmed:true,model:'sonnet',mode:'queue'});
  assert.equal(await page.inputValue('#reply'),'');
 
- // A running session queues the message, and the button says so.
+ // A running session: an empty box's button stops it (typing turns it into 排队发送, see test_mobile_stop.cjs).
  await open(busy);
- assert.equal(await page.locator('#send').innerText(),'排队发送');
+ assert.equal(await page.locator('#send').innerText(),'■ 停止');
  assert.equal(await page.locator('#terminalNote').isVisible(),false);
 
  // A session running in a terminal on the computer can't take a message from the web until it ends:
@@ -84,7 +84,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // Leaving for a session the web can queue on turns the button back on.
  await open(busy);
  assert.equal(await page.locator('#send').isDisabled(),false);
- assert.equal(await page.locator('#send').innerText(),'排队发送');
+ assert.equal(await page.locator('#send').innerText(),'■ 停止');
  assert.equal(await page.locator('#terminalNote').isVisible(),false);
 
  // A rejected send keeps the text and explains why above the box, without alert().
