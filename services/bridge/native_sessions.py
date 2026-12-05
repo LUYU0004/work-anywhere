@@ -252,9 +252,7 @@ def history(item):
     key = (item['provider'], item.get('native_id'), str(path))
     if item['provider'] not in ('claude', 'codex') or not path.is_file():
         if item['provider'] == 'claude':
-            # Let go of a deleted session's open file so its disk space is freed.
-            with HISTORY_CACHE_LOCK:
-                HISTORY_CACHE.pop(key, None)
+            forget(path)
         return _read_history(item)
     def signature():
         stat = path.stat()
@@ -273,6 +271,18 @@ def history(item):
         weight = sum(4 * (len(m.get('text', '')) + len(m['id'])) + 512 for m in messages)
         _cache_history(key, (stamp, messages, weight), weight)
     return messages
+
+
+def forget(path):
+    """Drop what is cached for a session file and close it, so a deleted file frees its disk space."""
+    path = str(path)
+    with HISTORY_CACHE_LOCK:
+        for key in [key for key in HISTORY_CACHE if key[2] == path]:
+            del HISTORY_CACHE[key]
+        states = [state for key, state in list(CLAUDE_STATES.items()) if key[2] == path]
+    for state in states:
+        with state.lock:
+            state.reset(None)
 
 
 def _cache_history(key, entry, weight):

@@ -804,6 +804,38 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(round_reads(), [], 'still being written')
         self.assertEqual(round_reads(), [(tid, False)], 'quiet again')
 
+    def _open_session_file(self, thread_id, path):
+        """Read the session through native_sessions; return a check for its file still being open."""
+        path.write_text(json.dumps({'uuid': 'u', 'type': 'user', 'message': {'content': 'hi'}}) + '\n')
+        self.bridge.STATE['threads'][thread_id]['native_path'] = str(path)
+        self.bridge.native_sessions.history(self.bridge.STATE['threads'][thread_id])
+        def still_open():
+            return any(os.readlink(f'/proc/self/fd/{fd}').startswith(str(path))
+                       for fd in os.listdir('/proc/self/fd') if os.path.islink(f'/proc/self/fd/{fd}'))
+        self.assertTrue(still_open())
+        return still_open
+
+    def test_deleted_session_file_is_closed_when_refresh_drops_its_thread(self):
+        b = self.bridge
+        b.MULTI = True
+        path = Path(self.tmp.name) / 'imported.jsonl'
+        self._imported_thread('claude-old', 'claude', b.ROOT, path)
+        still_open = self._open_session_file('claude-old', path)
+        path.unlink()
+        with patch.object(b.native_sessions, 'discover', return_value=[]):
+            b.refresh_native()
+        self.assertNotIn('claude-old', b.STATE['threads'])
+        self.assertFalse(still_open(), 'the deleted file no longer holds disk space')
+
+    def test_deleted_session_file_of_a_kept_thread_is_closed_by_the_preread_scan(self):
+        b = self.bridge
+        tid = self._finished_bridge_thread()
+        path = Path(self.tmp.name) / 'bridge-made.jsonl'
+        still_open = self._open_session_file(tid, path)
+        path.unlink()
+        b.queue_preread()
+        self.assertFalse(still_open())
+
     def test_preread_failure_is_logged_in_one_line_and_does_not_stop_others(self):
         b = self.bridge
         sessions = self._preread_sessions()

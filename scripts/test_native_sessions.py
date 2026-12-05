@@ -434,6 +434,15 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
             native.history({'provider': 'claude', 'native_id': 'o', 'native_path': str(other)})
         self.assertEqual(self.open_descriptors(self.path), [], 'an evicted session closes its file')
 
+    def test_forget_closes_a_session_file_and_drops_its_cache(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        native.history(self.item)
+        native.forget(self.path)
+        self.assertEqual(self.open_descriptors(self.path), [])
+        self.assertNotIn(str(self.path), {key[2] for key in native.HISTORY_CACHE})
+        self.append(jsonl(claude_row('a1', 'u1', text='Answer')))
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u1', 'a1'])
+
     def test_truncated_replaced_or_rewritten_file_is_read_from_the_start(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('a1', 'u1', text='Answer')))
         self.assertMatchesFullRead()

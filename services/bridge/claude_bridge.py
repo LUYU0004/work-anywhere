@@ -307,12 +307,18 @@ def refresh_native():
         # dropped only on positive evidence that it is gone, and never while a job is
         # running or waiting for it.
         busy = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] in ('running', 'waiting')}
+        dropped_paths = []
         for thread_id, item in list(STATE['threads'].items()):
             if thread_id not in busy and thread_gone(item):
                 del STATE['threads'][thread_id]
                 changed_threads.add(thread_id)
+                if item.get('native_path'):
+                    dropped_paths.append(item['native_path'])
         if changed_threads:
             save({'projects': True, 'history': True}, thread_ids=changed_threads)
+    # Outside LOCK: closing waits for any read of that session in progress.
+    for path in dropped_paths:
+        native_sessions.forget(path)
 
 
 def poll_watched_threads(watch_states):
@@ -401,6 +407,9 @@ def queue_preread():
     for item in items:
         try:
             signature = PREREAD_SEEN[item['id']] = file_signature(item['native_path'])
+        except FileNotFoundError:
+            native_sessions.forget(item['native_path'])  # a deleted file still open frees no disk space
+            continue
         except OSError:
             continue
         quiet = item['provider'] == 'claude' or signature == previous.get(item['id'])
