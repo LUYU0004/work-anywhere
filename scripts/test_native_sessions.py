@@ -1,8 +1,11 @@
 from contextlib import closing
 import json
+import os
 from pathlib import Path
+import random
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -298,6 +301,201 @@ class NativeTests(unittest.TestCase):
             gmsgs, greset = native.tail_native(gitem, gstate)
             self.assertFalse(greset)
             self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:step:1', 'assistant', '实时回复')])
+
+
+def claude_row(uid, parent, role='assistant', text=None, stop=None, **extra):
+    text = text if text is not None else uid
+    message = {'content': [{'type': 'text', 'text': text}] if role == 'assistant' else text}
+    if stop:
+        message['stop_reason'] = stop
+    return {'uuid': uid, 'parentUuid': parent, 'type': role, 'message': message, **extra}
+
+
+def jsonl(*rows):
+    return ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows).encode()
+
+
+class IncrementalClaudeHistoryTests(unittest.TestCase):
+    """history() reads only what a Claude session appended, and must equal a full re-read."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'session.jsonl'
+        self.item = {'provider': 'claude', 'native_id': 's', 'native_path': str(self.path)}
+        native.HISTORY_CACHE.clear()
+
+    def tearDown(self):
+        native.HISTORY_CACHE.clear()
+        self.tmp.cleanup()
+
+    def append(self, data):
+        with self.path.open('ab') as handle:
+            handle.write(data)
+
+    def assertMatchesFullRead(self, item=None):
+        item = item or self.item
+        result = native.history(item)
+        self.assertEqual(result, native._read_history(item))
+        return result
+
+    def test_appends_match_a_full_read(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        self.assertMatchesFullRead()
+        for rows in ([claude_row('a1', 'u1', text='Thinking', stop='tool_use')],
+                     [claude_row('a2', 'a1', text='Answer', stop='end_turn'), claude_row('u2', 'a2', 'user', 'Next')],
+                     [claude_row('m1', 'u2', 'user', 'meta note', isMeta=True),
+                      claude_row('s1', 'm1', text='helper', isSidechain=True),
+                      {'type': 'summary', 'summary': 'no uuid'},
+                      claude_row('a3', 'm1', text='Done', stop='end_turn')]):
+            self.append(jsonl(*rows))
+            self.assertMatchesFullRead()
+        result = native.history(self.item)
+        self.assertEqual([m['id'] for m in result], ['u1', 'a1', 'a2', 'u2', 'a3'])
+        self.assertEqual([m['phase'] for m in result], [None, 'commentary', 'final_answer', None, 'final_answer'])
+
+    def test_rewound_branch_and_repeated_uuid_match_a_full_read(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('old', 'u1', text='Old branch'),
+                                    claude_row('u2', 'old', 'user', 'Follow up')))
+        self.assertMatchesFullRead()
+        # The user rewinds to u1: the new reply's parent is an earlier node.
+        self.append(jsonl(claude_row('new', 'u1', text='New branch')))
+        self.assertEqual([m['text'] for m in self.assertMatchesFullRead()], ['Question', 'New branch'])
+        # A later row with the same uuid replaces the earlier one.
+        self.append(jsonl(claude_row('new', 'u1', text='New branch, rewritten')))
+        self.assertEqual([m['text'] for m in self.assertMatchesFullRead()], ['Question', 'New branch, rewritten'])
+
+    def test_unfinished_last_line_is_left_for_the_next_read(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        self.assertMatchesFullRead()
+        line = jsonl(claude_row('a1', 'u1', text='半句话的回答'))
+        self.append(line[:25])
+        self.assertMatchesFullRead()
+        self.append(line[25:])
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u1', 'a1'])
+        # A complete row whose newline has not been written yet is still read, like a full read does.
+        self.append(jsonl(claude_row('u2', 'a1', 'user', 'No newline yet'))[:-1])
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u1', 'a1', 'u2'])
+        self.append(b'\n' + jsonl(claude_row('a2', 'u2', text='Reply')))
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u1', 'a1', 'u2', 'a2'])
+
+    def test_appending_parses_only_the_new_lines(self):
+        self.path.write_bytes(jsonl(*[claude_row(f'n{i}', f'n{i - 1}' if i else None, 'user' if i % 2 == 0 else 'assistant')
+                                      for i in range(50)]))
+        self.assertMatchesFullRead()
+        self.append(jsonl(claude_row('n50', 'n49', 'user')))
+        with patch.object(native.json, 'loads', wraps=json.loads) as loads:
+            self.assertEqual(native.history(self.item)[-1]['id'], 'n50')
+        self.assertEqual(loads.call_count, 1)
+
+    def test_unchanged_file_is_not_read_again(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        first = native.history(self.item)
+        with patch.object(native, '_claude_update', wraps=native._claude_update) as update, \
+             patch.object(native.json, 'loads', wraps=json.loads) as loads:
+            self.assertEqual(native.history(self.item), first)
+        self.assertEqual((update.call_count, loads.call_count), (0, 0))
+
+    def test_truncated_replaced_or_rewritten_file_is_read_from_the_start(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('a1', 'u1', text='Answer')))
+        self.assertMatchesFullRead()
+        self.path.write_bytes(jsonl(claude_row('t1', None, 'user', 'Shorter')))
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['t1'])
+        replacement = self.path.with_suffix('.new')
+        replacement.write_bytes(jsonl(claude_row('r1', None, 'user', 'Replacement ' * 20), claude_row('r2', 'r1', text='Other')))
+        replacement.replace(self.path)
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['r1', 'r2'])
+        # Rewritten in place (same inode) and longer than before.
+        with self.path.open('r+b') as handle:
+            handle.write(jsonl(claude_row('w1', None, 'user', 'Rewritten ' * 40), claude_row('w2', 'w1', text='In place')))
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['w1', 'w2'])
+
+    def test_random_appends_match_a_full_read(self):
+        rng = random.Random(20261205)
+        for _ in range(6):
+            native.HISTORY_CACHE.clear()
+            self.path.write_bytes(b'')
+            uuids, data = [], b''
+            for index in range(120):
+                kind = rng.random()
+                parent = rng.choice(uuids[-6:] if rng.random() < 0.85 else uuids) if uuids else None
+                uid = rng.choice(uuids) if uuids and rng.random() < 0.08 else f'id{index}'
+                if kind < 0.05:
+                    line = b'{"broken": '
+                elif kind < 0.08:
+                    line = b''
+                elif kind < 0.12:
+                    line = json.dumps({'type': 'summary', 'summary': 'x', 'leafUuid': parent}).encode()
+                else:
+                    role = rng.choice(['user', 'assistant', 'assistant', 'system'])
+                    text = rng.choice(['', 'short', '中文回答', 'x' * rng.randint(1, 300)])
+                    content = rng.choice([text, [{'type': 'text', 'text': text}], [{'type': 'tool_result', 'content': 'out'}]])
+                    row = {'uuid': uid, 'parentUuid': parent, 'type': role,
+                           'message': {'content': content, 'stop_reason': rng.choice([None, 'end_turn', 'tool_use'])}}
+                    if rng.random() < 0.1:
+                        row['isSidechain'] = True
+                    if rng.random() < 0.1:
+                        row['isMeta'] = True
+                    line = json.dumps(row, ensure_ascii=rng.random() < 0.5).encode()
+                    uuids.append(uid)
+                data += line + (b'\r\n' if rng.random() < 0.1 else b'\n')
+            position = 0
+            while position < len(data):
+                step = rng.choice([1, 7, 40, 200, 900])
+                self.append(data[position:position + step])
+                position += step
+                try:
+                    expected = native._read_history(self.item)
+                except UnicodeDecodeError:
+                    continue  # a full read fails while a multi-byte character is half written
+                self.assertEqual(native.history(self.item), expected)
+
+    def test_concurrent_requests_parse_a_session_once_at_a_time(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        native.history(self.item)
+        self.append(jsonl(claude_row('a1', 'u1', text='Answer')))
+        update, active, peak, results = native._claude_update, [0], [0], []
+        def slow_update(*args):
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+            time.sleep(0.05)
+            try:
+                return update(*args)
+            finally:
+                active[0] -= 1
+        with patch.object(native, '_claude_update', side_effect=slow_update):
+            threads = [threading.Thread(target=lambda: results.append(native.history(self.item))) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(5)
+        self.assertEqual(peak[0], 1)
+        self.assertEqual(results, [native._read_history(self.item)] * 4)
+
+    def test_cache_keeps_32_sessions(self):
+        self.assertEqual((native.HISTORY_CACHE_LIMIT, native.HISTORY_CACHE_BYTES), (32, 64 * 1024 * 1024))
+        paths = []
+        for index in range(33):
+            path = Path(self.tmp.name) / f'{index}.jsonl'
+            path.write_bytes(jsonl(claude_row('u', None, 'user', f'Question {index}')))
+            native.history({'provider': 'claude', 'native_id': str(index), 'native_path': str(path)})
+            paths.append(str(path))
+        cached = {key[2] for key in native.HISTORY_CACHE}
+        self.assertEqual(len(cached), 32)
+        self.assertNotIn(paths[0], cached)
+        self.assertIn(paths[-1], cached)
+
+    def test_claude_cache_weight_counts_the_text_of_every_node(self):
+        # The rewound branch is not in the messages, but its text is kept in the node table.
+        items = []
+        for name in ('first', 'second'):
+            path = Path(self.tmp.name) / f'{name}.jsonl'
+            path.write_bytes(jsonl(claude_row('u', None, 'user', 'Question'), claude_row('old', 'u', text='x' * 25000),
+                                   claude_row('new', 'u', text='Short')))
+            items.append({'provider': 'claude', 'native_id': name, 'native_path': str(path)})
+        with patch.object(native, 'HISTORY_CACHE_BYTES', 150000):
+            for item in items:
+                self.assertEqual([m['text'] for m in native.history(item)], ['Question', 'Short'])
+            self.assertEqual([key[1] for key in native.HISTORY_CACHE], ['second'])
 
 
 if __name__ == '__main__':
