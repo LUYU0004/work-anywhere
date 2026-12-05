@@ -61,7 +61,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 
  // Below them, only Claude's folders: one group per folder, most recent first.
  assert.deepEqual(await topNames(),['mat_llm','MiniTrading','notes']);
- assert.equal(await page.locator('#olderProjects').count(),0,'three Claude folders need no folding');
+ assert.equal(await page.locator('#projects .project-fold').count(),0,'nothing is folded away while nothing is archived');
  await openGroup('mat_llm');
  assert.deepEqual(await titlesIn('mat_llm'),['Claude idle'],'only Claude\'s sessions; the running one is listed above only');
  assert.equal(await group('mat_llm').locator('.thread-project-name').count(),0,'cards inside a group do not repeat the project name');
