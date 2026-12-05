@@ -401,3 +401,19 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 部署脚本 `~/.local/share/workanywhere/deploy-bridge-when-idle.sh` 的文件列表补上 `claude_account.py`（桥接导入的全部本地模块）。2026-12-04 23:37 桥接曾因只换了 `claude_bridge.py`、没换 `claude_account.py` 而连续 6 次启动失败。
 
 已部署（2026-12-06）：main（`fd399e0`）。218 替换 `claude_account.py` 并重启（备份 `backup-20261206T050720-hourly-usage`）；217 由 `deploy-bridge-when-idle.sh fd399e0 hourly-usage` 在空闲时替换。
+
+## 2026-12-06 Claude 接口检查与第一批修复
+
+两个只读审查代理检查了 Claude 的执行路径和会话读取。此前两次「AI 执行未成功」（12-05 01:06、19:06）都是原 30 分钟上限把任务停掉的（运行 30.0 分钟），上限已在 `8edfa72` 去掉。这一批修复：
+
+- 压缩上下文后历史中断：`system/compact_boundary` 行的 `parentUuid` 为空，历史从最新一条往回走到这里就停了。现在接 `logicalParentUuid`，文件里没有那一行时接边界之前最后一条用户或回复。217 上全部 Claude 会话能显示的消息从 2218 条增加到 4913 条（`bdeaf0f7` 从 2 条到 370 条）；79 个会话完整读取与增量读取 0 处不一致。
+- `claude_text()`：去掉 VS Code 插件单独加的 `<ide_opened_file>`/`<ide_selection>` 段（消息和标题），隐藏 `--resume` 插入的 `<synthetic>`「No response requested.」回复（保留其他 synthetic 行，例如 API 错误）。
+- 失败原因：Claude 把原因放在 `result` 事件的 `result`（`is_error`）或 `errors` 里，以前只读 `error`，所以总显示笼统提示。`/threads` 现在像「已停止」一样，在最近一次失败的轮次末尾补上原因（`turn_failed`）。任务记 `started_at`；运行后才失败的任务，网页不再显示「指令发送失败」也不把内容放回输入框。
+- Claude 用 `--resume` 还是 `--session-id` 改为看会话文件是否存在：`init` 先于文件写出，刚开始就停止会留下无法续接的会话；文件已存在时 `--session-id` 会报「already in use」。
+- 跳过带 `parent_tool_use_id` 的事件：子代理的消息曾被存成主会话回复（会话 f42f123e 中 122 条），还可能提前结束正在输出的气泡并多出一条 `:final`。
+
+未做：`external_active`（12 秒写文件判断）对本机终端/VS Code 会话的漏判和误判（应改用 `~/.claude/sessions/<pid>.json`）；重新载入后 Claude 会话的命令记录消失；`/rename` 的 `custom-title`；`<pasted_content>` 标题；会话移到 worktree 后的 cwd。后台代理让 `claude -p` 在回答后最多再等约 10 分钟（Claude Code 自身行为），Jonty 决定保持现状。
+
+验证：Python 测试 128 项、全部浏览器测试（新增 `scripts/test_mobile_job_failure.cjs`）通过，新增测试均先确认修改前失败。
+
+已部署（2026-12-06）：main（`fd9268c`）。218 替换三个桥接文件并重启（备份 `backup-20261206T051710-claude-fixes`）；217 原先排队的 `fd399e0` 任务尚未执行，已停止，改为 `deploy-bridge-when-idle.sh fd9268c claude-fixes`。网页用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `64d33e8` 一致，云端备份 `jonty-20261206T051734-580e54`。
