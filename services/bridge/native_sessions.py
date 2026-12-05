@@ -196,6 +196,22 @@ def text_parts(content):
     return ''
 
 
+IDE_CONTEXT = re.compile(r'<(ide_opened_file|ide_selection)>.*</\1>', re.S)
+
+
+def claude_text(row):
+    """The text a Claude user or assistant row shows. The VS Code extension sends the open file or selection as its
+    own text part before what the user typed, and --resume adds a synthetic 'No response requested.' reply."""
+    message = row.get('message') if isinstance(row.get('message'), dict) else {}
+    content = message.get('content')
+    if row.get('type') == 'user' and isinstance(content, list):
+        content = [p for p in content if not (isinstance(p, dict) and IDE_CONTEXT.fullmatch((p.get('text') or '').strip()))]
+    text = text_parts(content)
+    if row.get('type') == 'assistant' and message.get('model') == '<synthetic>' and text.strip() == 'No response requested.':
+        return ''
+    return text
+
+
 TASK_STATUS = {'completed': '后台任务已完成', 'stopped': '后台任务已停止', 'failed': '后台任务失败'}
 
 
@@ -261,7 +277,7 @@ def claude_metadata(path):
                 continue
             cwd = cwd or allowed_root(row.get('cwd'))
             if row.get('type') == 'user' and not row.get('isMeta'):
-                text = text_parts(row.get('message', {}).get('content'))
+                text = claude_text(row)
                 if text and claude_notice(row, text) is None:
                     title = title or text.strip().splitlines()[0][:100]
             if cwd and title:
@@ -455,7 +471,7 @@ def _claude_node(row):
     if role in ('user', 'assistant') and not meta:
         message = row.get('message', {})
         if isinstance(message, dict):
-            text, stop = text_parts(message.get('content'))[:30000], message.get('stop_reason')
+            text, stop = claude_text(row)[:30000], message.get('stop_reason')
             note = claude_notice(row, text) if role == 'user' else None
             if note is not None:
                 text, shown = note, 'system'
@@ -475,6 +491,11 @@ def _claude_ingest(lines, nodes, last, weights=None):
         if node is None:
             continue
         uid, value = node
+        if value[0] is None and row.get('subtype') == 'compact_boundary':
+            # A compaction's boundary row has no parent: the conversation before it hangs off logicalParentUuid,
+            # or off the last message written before the boundary when that row is not in the file.
+            logical = row.get('logicalParentUuid')
+            value = (logical if logical in nodes else last,) + value[1:]
         if weights is not None:
             old = nodes.get(uid)
             weights[0] += _node_weight(value) - (_node_weight(old) if old else 0)
@@ -566,6 +587,9 @@ def _read_history(item):
                     continue
                 if row.get('isSidechain') or not row.get('uuid'):
                     continue
+                if row.get('parentUuid') is None and row.get('subtype') == 'compact_boundary':
+                    logical = row.get('logicalParentUuid')
+                    row = {**row, 'parentUuid': logical if logical in nodes else last}
                 nodes[row['uuid']] = row
                 if row.get('type') in ('user', 'assistant'):
                     last = row['uuid']
@@ -582,7 +606,7 @@ def _read_history(item):
             role = row.get('type')
             if role not in ('user', 'assistant') or row.get('isMeta'):
                 continue
-            text = text_parts(row.get('message', {}).get('content'))[:30000]
+            text = claude_text(row)[:30000]
             note = claude_notice(row, text) if role == 'user' else None
             if note is not None:
                 text, role = note, 'system'
@@ -917,7 +941,7 @@ def _parse_claude_tail_lines(lines):
         if role not in ('user', 'assistant'):
             continue
         content = (row.get('message') or {}).get('content')
-        text = text_parts(content)[:30000]
+        text = claude_text(row)[:30000]
         note = claude_notice(row, text) if role == 'user' else None
         if text and note != '':
             phase = ('final_answer' if (row.get('message') or {}).get('stop_reason') == 'end_turn' else 'commentary') if role == 'assistant' else None

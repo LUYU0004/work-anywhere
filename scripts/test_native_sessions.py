@@ -609,6 +609,47 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
                                 claude_row('q0', 'n0', 'user', 'Real question', cwd=str(Path.home()))))
         self.assertEqual(native.claude_metadata(first)['title'], 'Real question')
 
+    def test_history_continues_across_a_context_compaction(self):
+        # A compaction writes a boundary row whose parentUuid is empty; the conversation before it hangs off
+        # logicalParentUuid, or when that row is missing, off the last message written before the boundary.
+        boundary = lambda uid, logical: {'uuid': uid, 'parentUuid': None, 'logicalParentUuid': logical,
+                                         'type': 'system', 'subtype': 'compact_boundary'}
+        summary = lambda uid, parent: claude_row(uid, parent, 'user', 'This session is being continued...', isCompactSummary=True)
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Before'), claude_row('a1', 'u1', text='Old answer', stop='end_turn')))
+        self.assertMatchesFullRead()
+        self.append(jsonl(boundary('b1', 'a1'), summary('s1', 'b1'), claude_row('u2', 's1', 'user', 'After'),
+                          claude_row('a2', 'u2', text='New answer', stop='end_turn')))
+        self.append(jsonl(boundary('b2', 'not-in-file'), summary('s2', 'b2'), claude_row('u3', 's2', 'user', 'Latest'),
+                          claude_row('a3', 'u3', text='Latest answer', stop='end_turn')))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['role']) for m in result], [
+            ('u1', 'user'), ('a1', 'assistant'), ('s1', 'system'), ('u2', 'user'), ('a2', 'assistant'),
+            ('s2', 'system'), ('u3', 'user'), ('a3', 'assistant')])
+
+    def test_placeholder_replies_and_ide_context_are_not_shown(self):
+        # --resume adds a synthetic "No response requested." reply; the VS Code extension sends the open file or
+        # selection as its own text part before what the user typed.
+        synthetic = claude_row('x1', 'u1', text='No response requested.', stop='end_turn')
+        synthetic['message']['model'] = '<synthetic>'
+        api_error = claude_row('x2', 'u2', text='API Error: 529 overloaded', stop='end_turn')
+        api_error['message']['model'] = '<synthetic>'
+        ide = {'uuid': 'u2', 'parentUuid': 'x1', 'type': 'user', 'message': {'content': [
+            {'type': 'text', 'text': '<ide_opened_file>The user opened the file /home/u/.env in the IDE.</ide_opened_file>'},
+            {'type': 'text', 'text': '测试一下最新的接口'}]}}
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Hello'), synthetic, ide, api_error))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['text']) for m in result],
+                         [('u1', 'Hello'), ('u2', '测试一下最新的接口'), ('x2', 'API Error: 529 overloaded')])
+        state = {}
+        self.path.write_bytes(jsonl(claude_row('u0', None, 'user', 'Start')))
+        native.tail_native({**self.item, 'id': 's'}, state)
+        self.append(jsonl(synthetic, ide))
+        tail, _ = native.tail_native({**self.item, 'id': 's'}, state)
+        self.assertEqual([(m['id'], m['text']) for m in tail], [('u2', '测试一下最新的接口')])
+        titled = Path(self.tmp.name) / '00000000-0000-4000-8000-000000000002.jsonl'
+        titled.write_bytes(jsonl({**ide, 'parentUuid': None, 'cwd': str(Path.home())}))
+        self.assertEqual(native.claude_metadata(titled)['title'], '测试一下最新的接口')
+
     def test_rewound_branch_and_repeated_uuid_match_a_full_read(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('old', 'u1', text='Old branch'),
                                     claude_row('u2', 'old', 'user', 'Follow up')))
