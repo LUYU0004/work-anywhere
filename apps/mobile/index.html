@@ -148,6 +148,19 @@
     .bubble.command.streaming .role{display:flex;align-items:center;gap:6px}
     .bubble.command.streaming .role::before{content:"";width:6px;height:6px;border-radius:50%;background:#4cc38a;flex:none;animation:stream-pulse 1.2s ease-in-out infinite}
     .bubble.command.streaming .role::after{content:"· 执行中";color:#86d6ab;font-weight:500}
+    .command-group{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:4px 10px 4px 6px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:12px;line-height:1.4;text-align:left}
+    .command-group:hover{background:var(--surface-hover)}
+    .command-group-arrow{flex:none;width:14px;height:14px;transition:transform .15s}
+    .command-group[aria-expanded="true"] .command-group-arrow{transform:rotate(90deg)}
+    .command-group-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .command-group.running .command-group-text::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--ok-dot);vertical-align:middle;animation:stream-pulse 1.2s ease-in-out infinite}
+    .bubble.command[data-fold="hidden"]{display:none}
+    .bubble.command[data-fold="line"]{min-height:32px;padding:6px 10px 6px 26px;max-height:none;overflow:hidden;border-color:transparent;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
+    .bubble.command[data-fold="line"]:hover{background:var(--surface-hover)}
+    .bubble.command[data-fold="line"] .role{display:none}
+    .bubble.command[data-fold="line"] .message-body{white-space:pre;overflow:hidden;text-overflow:ellipsis;max-height:1.5em}
+    .bubble.command[data-fold="open"]{cursor:pointer}
+    @media(max-width:700px){.command-group{min-height:44px}}
     .bubble.turn-end{align-self:stretch;max-width:none;display:flex;align-items:center;gap:12px;border:0;border-radius:0;background:transparent;padding:0;margin-top:6px;text-align:center;color:var(--muted);font-size:12px}
     .bubble.turn-end:before,.bubble.turn-end:after{content:"";flex:1;height:1px;background:var(--line)}
     .bubble.turn-end .role{display:none}
@@ -650,7 +663,7 @@
     item._rawText=text;
     const shown=displayText===null?text:displayText;
     if(body){if(role==='assistant'&&markdown)renderMarkdownBody(body,shown,streaming);else body.textContent=shown}
-    if(role==='command'&&streaming)item.scrollTop=item.scrollHeight;
+    if(role==='command'){if(streaming)item.scrollTop=item.scrollHeight;scheduleFoldCommands()}
     if(role==='assistant'&&text&&!phase?.startsWith('turn_')&&!streaming)attachCopyButton(item);
     else if(streaming)item.querySelector('.copy-message')?.remove();
     return item;
@@ -659,6 +672,7 @@
     const item=document.createElement('div'),label=document.createElement('div'),body=document.createElement('div');
     if(id)item.dataset.messageId=id;
     if(streaming)item.dataset.streaming='1';
+    if(role==='command')item.dataset.fold='hidden';
     label.className='role';body.className='message-body';
     item.append(label,body);
     updateBubble(item,role,text,phase,streaming);
@@ -666,6 +680,75 @@
     if(animate)item.classList.add('bubble-enter');
     parent.append(item);if(parent===$('live')&&stickToBottom)scrollToBottom(false);return item;
   }
+  // Consecutive tool calls fold into one summary row (docs/superpowers/specs/2026-12-05-command-fold-design.md).
+  // Command bubbles stay direct children of #messages, which the sync code relies on: each run gets a .command-group
+  // button in front, and its members carry data-fold (hidden | line | open) because updateBubble() rewrites className.
+  const expandedCommandGroups=new Set(),openCommands=new Set();let foldThreadId=null,foldQueued=false;
+  const shellTools=new Set(['Bash','bash','shell','exec','exec_command','run_command']);
+  const readTools=new Set(['Read','read_file','view_file','NotebookRead']);
+  const editTools=new Set(['Edit','MultiEdit','Write','NotebookEdit','fileChange','apply_patch','replace_file_content','multi_replace_file_content','write_to_file']);
+  function firstLine(text){return String(text||'').split('\n',1)[0].trim()}
+  function commandKind(text){
+    const line=firstLine(text);
+    if(line.startsWith('$ '))return {kind:'run'};
+    const match=/^▶ ([^·]+?)(?: · (.*))?$/.exec(line),tool=match?.[1]||'',file=match?.[2]||'';
+    if(shellTools.has(tool))return {kind:'run'};
+    if(readTools.has(tool))return {kind:'read',file};
+    if(editTools.has(tool))return {kind:'edit',file};
+    return {kind:'other'};
+  }
+  function commandSummary(nodes){
+    let runs=0,others=0,unnamedReads=0,unnamedEdits=0;const reads=new Set(),edits=new Set();
+    for(const node of nodes){
+      const {kind,file}=commandKind(node._rawText);
+      if(kind==='run')runs++;
+      else if(kind==='read'){if(file)reads.add(file);else unnamedReads++}
+      else if(kind==='edit'){if(file)edits.add(file);else unnamedEdits++}
+      else others++;
+    }
+    const read=reads.size+unnamedReads,edit=edits.size+unnamedEdits;
+    return [runs&&'运行了 '+runs+' 条命令',read&&'读了 '+read+' 个文件',edit&&'改了 '+edit+' 个文件',others&&'其他 '+others+' 项'].filter(Boolean).join(' · ');
+  }
+  function commandRuns(box){
+    const runs=[];let run=null;
+    for(const node of box.children){
+      if(node.classList.contains('command-group'))continue;
+      if(node.classList.contains('bubble')&&node.classList.contains('command')){if(!run)runs.push(run=[]);run.push(node)}
+      else run=null;
+    }
+    return runs;
+  }
+  function setFoldAttr(node,name,value){if(node.getAttribute(name)===value)return false;node.setAttribute(name,value);return true}
+  function foldCommands(){
+    foldQueued=false;
+    const box=$('messages');if(!box)return;
+    const threadId=selectedThread?.id||pendingNewThreadId||null;
+    if(threadId!==foldThreadId){foldThreadId=threadId;expandedCommandGroups.clear();openCommands.clear()}
+    const runs=commandRuns(box),keep=new Set();
+    for(const run of runs){
+      const ids=run.map(node=>node.dataset.messageId).filter(Boolean),expanded=ids.some(id=>expandedCommandGroups.has(id));
+      if(expanded)for(const id of ids)expandedCommandGroups.add(id);
+      let head=run[0].previousElementSibling;
+      if(!head?.classList.contains('command-group')||keep.has(head)){
+        head=document.createElement('button');head.type='button';head.className='command-group';
+        head.innerHTML='<svg class="command-group-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="command-group-text"></span>';
+        box.insertBefore(head,run[0]);
+      }
+      keep.add(head);
+      const text=commandSummary(run),label=head.querySelector('.command-group-text');
+      if(label.textContent!==text)label.textContent=text;
+      setFoldAttr(head,'aria-expanded',String(expanded));
+      for(const node of run){
+        const state=expanded?(openCommands.has(node.dataset.messageId)?'open':'line'):'hidden';
+        setFoldAttr(node,'data-fold',state);
+        if(state!=='hidden'){setFoldAttr(node,'role','button');setFoldAttr(node,'tabindex','0');setFoldAttr(node,'aria-expanded',String(state==='open'))}
+      }
+    }
+    for(const node of [...box.children])if(node.classList.contains('command-group')&&!keep.has(node))node.remove();
+  }
+  function scheduleFoldCommands(){if(foldQueued)return;foldQueued=true;queueMicrotask(foldCommands)}
+  const foldObserver=new MutationObserver(()=>{foldCommands();foldObserver.takeRecords()});
+  foldObserver.observe($('messages'),{childList:true});
   function clearLiveStatus(){for(const node of [...$('live').children])if(node.dataset.liveStatus==='1')node.remove()}
   const dirtyStreamNodes=new Set();let streamRafId=null;
   function advanceStreamLength(current,target,text,role='assistant'){

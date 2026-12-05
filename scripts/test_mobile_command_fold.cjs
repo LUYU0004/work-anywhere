@@ -1,0 +1,91 @@
+const fs=require('fs'),assert=require('assert');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+// Consecutive tool calls fold into one summary row; see docs/superpowers/specs/2026-12-05-command-fold-design.md.
+const T1='11111111-1111-1111-1111-111111111111',T2='22222222-2222-2222-2222-222222222222',T3='33333333-3333-3333-3333-333333333333';
+const history={
+ [T1]:[
+  {id:'u1',role:'user',text:'检查一下'},
+  {id:'a1',role:'assistant',phase:'commentary',text:'我先看一下'},
+  {id:'c1',role:'command',phase:'command',text:'$ git status\nOn branch main'},
+  {id:'c2',role:'command',phase:'command',text:'$ ls\nREADME.md\napp.py'},
+  {id:'c3',role:'command',phase:'command',text:'$ npm test\n12 passing'},
+  {id:'a2',role:'assistant',phase:'commentary',text:'再看文件'},
+  {id:'c4',role:'command',phase:'command',text:'▶ Read · app.py'},
+  {id:'c5',role:'command',phase:'command',text:'▶ Edit · app.py'},
+  {id:'c6',role:'command',phase:'command',text:'▶ Edit · app.py'},
+  {id:'a3',role:'assistant',phase:'final_answer',text:'完成了'}],
+ [T2]:[{id:'b1',role:'assistant',phase:'final_answer',text:'另一条会话'}],
+};
+let t1Status='idle';// checkRunning flips it so the periodic list refresh agrees with the test
+// T3: a long conversation with an older page, for the scroll checks.
+const page3=[],older3=[];
+for(let i=0;i<30;i++)page3.push({id:'t3a'+i,role:'assistant',phase:'commentary',text:'第 '+i+' 段说明\n'+'内容 '.repeat(20)},{id:'t3c'+i,role:'command',phase:'command',text:'$ step '+i+'\n'+'output\n'.repeat(8)});
+for(let i=0;i<10;i++)older3.push({id:'t3o'+i,role:'assistant',phase:'commentary',text:'更早 '+i},{id:'t3oc'+i,role:'command',phase:'command',text:'$ old '+i+'\n'+'output\n'.repeat(8)});
+function listing(mode){
+ const threads=[T1,T2,T3].map((id,i)=>({id,title:['Fold','Other','Long'][i],status:{type:id===T1?t1Status:'idle'},updated_at:300-i,
+  ...(mode==='multi'?{provider:'claude',model:'default',runtime_phase:'idle',queued_count:0}:{})}));
+ return mode==='multi'
+  ?{provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true}],projects:[{id:'claude-p',name:'proj',provider:'claude',root:'/home/u/proj',threads}]}
+  :{projects:[{id:'p',name:'proj',threads}]};
+}
+async function newPage(browser,mode,viewport){
+ const page=await browser.newPage(viewport);page.setDefaultTimeout(5000);
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
+ await page.route('**/*',async route=>{
+  const url=new URL(route.request().url()),path=url.pathname,id=path.split('/')[4];
+  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+  if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
+  if(path==='/api/codex/projects')return route.fulfill({json:listing(mode)});
+  if(path==='/api/codex/threads/'+T3)return route.fulfill({json:url.searchParams.get('cursor')?{messages:older3,next_cursor:null}:{messages:page3,next_cursor:'older'}});
+  if(path.startsWith('/api/codex/threads/')&&history[id])return route.fulfill({json:{messages:history[id],next_cursor:null}});
+  return route.fulfill({json:{}});
+ });
+ await page.goto('http://workanywhere.test/');
+ await page.waitForFunction(id=>typeof findThread==='function'&&!!findThread(id),T1);
+ return {page,errors};
+}
+const open=async(page,id)=>{
+ await page.evaluate(id=>{const found=findThread(id);return openThread(found.project,found.thread)},id);
+ const count=(id===T3?page3:history[id]).length;
+ await page.waitForFunction(count=>document.querySelectorAll('#messages [data-message-id]').length>=count,count);
+};
+const heads=page=>page.locator('#messages > .command-group .command-group-text').allTextContents();
+const fold=(page,id)=>page.locator(`[data-message-id="${id}"]`).getAttribute('data-fold');
+
+async function checkSummaries(page,label){
+ await open(page,T1);
+ assert.deepEqual(await heads(page),['运行了 3 条命令','读了 1 个文件 · 改了 1 个文件'],label+': one summary per run');
+ for(const id of ['c1','c2','c3','c4','c5','c6']){
+  assert.equal(await fold(page,id),'hidden',label+': '+id+' starts folded');
+  assert.equal(await page.locator(`[data-message-id="${id}"]`).isVisible(),false,label+': '+id+' is hidden');
+ }
+ for(const id of ['u1','a1','a2','a3'])assert.equal(await page.locator(`[data-message-id="${id}"]`).isVisible(),true,label+': '+id+' stays visible');
+ assert.equal(await page.locator('#messages > .command-group').first().getAttribute('aria-expanded'),'false');
+ // The summary row sits directly before the first command of its run.
+ assert.equal(await page.evaluate(()=>document.querySelector('[data-message-id="c1"]').previousElementSibling.classList.contains('command-group')),true);
+ const summaries=await page.evaluate(()=>[
+  commandSummary([{_rawText:'▶ Bash'},{_rawText:'$ ls'},{_rawText:'▶ Agent · review'},{_rawText:'▶ Write'},{_rawText:'▶ Write'}]),
+  commandSummary([{_rawText:'▶ view_file · a.py'},{_rawText:'▶ Read · a.py'},{_rawText:'▶ Read · b.py'}])]);
+ assert.deepEqual(summaries,['运行了 2 条命令 · 改了 2 个文件 · 其他 1 项','读了 2 个文件'],label+': categories and de-duplication');
+}
+
+(async()=>{
+ const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
+ try{
+  const phone={viewport:{width:390,height:844},isMobile:true},desktop={viewport:{width:1280,height:900}};
+  {
+   const {page,errors}=await newPage(browser,'multi',phone);
+   await checkSummaries(page,'multi phone');
+   assert((await page.locator('#messages > .command-group').first().boundingBox()).height>=44,'phone summary rows are at least 44px tall');
+   // Later tasks add their checks here.
+   assert.deepEqual(errors,[]);await page.close();
+  }
+  {
+   const {page,errors}=await newPage(browser,'codex',desktop);
+   await checkSummaries(page,'codex desktop');
+   assert.deepEqual(errors,[]);await page.close();
+  }
+  console.log('command fold: ok');
+ }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exit(1)});
