@@ -28,7 +28,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#threadTitle').innerText(),'Codex history');
  assert.equal(await page.locator('#modelSelect option[value="sonnet"]').count(),0);
  await page.click('#back');await page.locator('[data-provider="claude"]').click();assert.equal(await page.locator('#newButton').innerText(),'＋ 新建会话');await page.click('#newButton');
- assert.equal(await page.locator('#newDialog h2').innerText(),'新建 Claude Code 任务');
+ assert.equal(await page.locator('#newDialog h2').innerText(),'新建任务');
+ assert.equal(await page.locator('#newTool [aria-pressed="true"]').getAttribute('data-provider'),'claude');
  assert.equal(await page.locator('#newProject').inputValue(),'claude-project');
  await page.click('#newCancel');await page.setViewportSize({width:320,height:700});assert(await page.evaluate(()=>document.documentElement.scrollWidth===320));
  assert.deepEqual(errors,[]);console.log('PASS: provider switching, native history navigation, model filtering, scoped new tasks, Gemini pending, 320px');

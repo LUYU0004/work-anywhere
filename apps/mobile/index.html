@@ -348,7 +348,7 @@
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop{animation:none}}
-    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}
+    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}
   </style>
 </head>
 <body>
@@ -379,7 +379,7 @@
 </div>
 <dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅色</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深色</span></label><label class="theme-option"><input type="radio" name="theme" value="auto"><span class="theme-swatch" data-swatch="auto" aria-hidden="true"></span><span>跟随系统</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p></dialog>
 <dialog id="activityDialog" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
-<dialog id="newDialog"><h2>新建 Codex 任务</h2><label class="field" for="newProject">项目</label><select id="newProject"></select><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div class="dialog-actions"><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
+<dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><label class="field" for="newProject">项目</label><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
 <dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即插入</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
 <script src="/assets/markdown-it.min.js?v=1"></script>
 <script>
@@ -465,14 +465,39 @@
   // Only the CLI workspace gets the simplified flows; the Codex Desktop page stays as it was.
   function cliMode(){return workspaceProvider==='multi'}
   function visibleProjects(){return workspaceProvider==='multi'?projects.filter(p=>p.provider===activeProvider):projects}
-  function refreshNewProjects(){const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
+  function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog();return}const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
+  // CLI workspaces pick the tool, project and model in the new-task dialog and start without a confirmation step.
+  let newTool=null,newRoot=null;
+  function toolProjects(tool){return projects.filter(p=>p.provider===tool).sort((a,b)=>latestActivity(b)-latestActivity(a))}
+  // A folder's display name, with its parent directory when another listed folder has the same name.
+  function folderLabels(list){
+    const roots=new Map();for(const item of list){const set=roots.get(item.name)||new Set();set.add(item.root||item.id);roots.set(item.name,set)}
+    return item=>roots.get(item.name)?.size>1&&item.root?item.root.split('/').filter(Boolean).slice(-2).join('/'):item.name;
+  }
+  function renderNewTools(){
+    const bar=$('newTool');bar.replaceChildren();
+    for(const id of workspaceTools){const button=document.createElement('button');button.type='button';button.dataset.provider=id;button.setAttribute('aria-pressed',String(id===newTool));button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[id];button.append(label);button.onclick=()=>{if(newTool===id)return;newTool=id;activeProvider=id;try{localStorage.setItem('workanywhere-provider',id)}catch{}newError('');fillNewDialog()};bar.append(button)}
+  }
+  function fillNewDialog(){
+    renderNewTools();
+    const list=toolProjects(newTool),label=folderLabels(list),select=$('newProject');
+    select.replaceChildren();for(const project of list)select.add(new Option(label(project),project.id));
+    const chosen=list.find(p=>p.root&&p.root===newRoot)||list[0];if(chosen)select.value=chosen.id;
+    fillNewModels();
+  }
+  function fillNewModels(){
+    const select=$('newModel'),previous=select.value;select.replaceChildren(new Option('默认',''));
+    for(const model of (modelList||[]).filter(m=>m.provider===newTool&&m.id!=='default'))select.add(new Option(model.name,model.id));
+    select.value=[...select.options].some(option=>option.value===previous)?previous:'';
+  }
+  function newError(text){$('newError').textContent=text;$('newError').classList.toggle('hidden',!text)}
   const providerNames={codex:'Codex',gemini:'Gemini',claude:'Claude Code'};
   const providerIcons={codex:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',gemini:'<path d="M12 2c1.2 6 4 8.8 10 10-6 1.2-8.8 4-10 10-1.2-6-4-8.8-10-10 6-1.2 8.8-4 10-10Z"/>',claude:'<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21 16 3"/>'};
-  let workspaceFingerprint='';
+  let workspaceFingerprint='',workspaceTools=[];
   function configureWorkspace(data){
     workspaceProvider=data.provider||'codex';document.documentElement.classList.toggle('cli-mode',cliMode());refreshHint();
     const bar=$('providerSwitch');bar.classList.remove('hidden');
-    const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});
+    const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
     if(!available.some(p=>p.id===activeProvider&&p.ready))activeProvider=available.find(p=>p.ready)?.id||'codex';
     const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready])]);
     if(nextFingerprint!==workspaceFingerprint){
@@ -485,9 +510,9 @@
     agentName=providerNames[data.provider]||'Codex';if(usageData)renderUsage(usageData,data.provider);
     document.title='Work Anywhere · '+agentName;
     $('projects').setAttribute('aria-label',agentName+' 项目和会话');
-    $('newDialog').querySelector('h2').textContent='新建 '+agentName+' 任务';
+    $('newDialog').querySelector('h2').textContent=cliMode()?'新建任务':'新建 '+agentName+' 任务';$('newReview').textContent=cliMode()?'开始执行':'核对任务';$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode());
     $('confirmDialog').querySelector('h2').textContent='确认发送给 '+agentName;
-    $('newTask').placeholder='描述要 '+agentName+' 完成的任务';
+    $('newTask').placeholder=cliMode()?'描述要完成的任务':'描述要 '+agentName+' 完成的任务';
     $('reply').setAttribute('aria-label','发送给当前 '+agentName+' 会话');
     $('empty').querySelector('strong').textContent='继续你的 '+agentName+' 工作';
     $('deliveryModes').querySelector('input[value="immediate"]').nextElementSibling.textContent=data.provider==='codex'?'立即插入':'立即执行';
@@ -1185,11 +1210,11 @@
   $('older').onclick=()=>loadHistory(true);$('refresh').onclick=()=>loadProjects(false);$('back').onclick=()=>{pendingNewJobId=null;pendingNewThreadId=null;$('shell').classList.remove('chat-open');leaveThread();updateJumpButton()};
   // Going back to the list closes the conversation, so a later refresh or page reload stays on the list.
   function leaveThread(){selectedThread=null;sessionStorage.removeItem('working996-thread');const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
-  $('newButton').onclick=()=>{if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
+  $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
   $('newCancel').onclick=()=>$('newDialog').close();
-  $('newReview').onclick=()=>{const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
+  $('newReview').onclick=()=>{if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value=''});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   $('clear').onclick=()=>{$('reply').value='';resizeReply();$('reply').focus()};
-  $('reply').addEventListener('input',()=>{resizeReply();composeError('')});
+  $('reply').addEventListener('input',()=>{resizeReply();composeError('')});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline.
   function enterSends(){return !!window.matchMedia?.('(hover:hover) and (pointer:fine)')?.matches}
   // Skip Enter that commits an IME candidate, and auto-repeat so a held key cannot pass the confirmation too.

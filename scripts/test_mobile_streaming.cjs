@@ -243,7 +243,6 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.locator('#newButton').click();
     await page.fill('#newTask', '新建实时流测试');
     await page.click('#newReview');
-    await page.click('#confirmSend');
     const newStart = Date.now();
     while (!sseClients.has(createdThreadId) && Date.now() - newStart < 3000) await new Promise(r => setTimeout(r, 20));
     assert(sseClients.has(createdThreadId), 'new thread must immediately subscribe SSE to returned thread_id');

@@ -65,7 +65,65 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.locator('#reply').press('End');await page.keyboard.type('！');
  assert.equal(await page.locator('#composeError').isVisible(),false,'typing clears the error');
 
+ // New task: pick tool, project and model in one dialog, then start without a confirmation step.
+ // The default project is the open session's folder for the chosen tool, else that tool's most recent project.
+ listing.projects.push(
+  {id:'claude-trading',name:'MiniTrading',provider:'claude',root:'/home/u/trading/MiniTrading',threads:[{id:'33333333-3333-3333-3333-333333333333',title:'Claude trading',provider:'claude',status:{type:'idle'},updated_at:500}]},
+  {id:'codex-mat',name:'mat_llm',provider:'codex',root:'/home/u/mat_llm',threads:[{id:'44444444-4444-4444-4444-444444444444',title:'Codex mat',provider:'codex',status:{type:'idle'},updated_at:120}]},
+  {id:'codex-trading',name:'MiniTrading',provider:'codex',root:'/home/u/trading/MiniTrading',threads:[{id:'55555555-5555-5555-5555-555555555555',title:'Codex trading',provider:'codex',status:{type:'idle'},updated_at:200}]},
+  {id:'codex-others',name:'MiniTrading',provider:'codex',root:'/home/u/others/MiniTrading',threads:[{id:'66666666-6666-6666-6666-666666666666',title:'Codex others',provider:'codex',status:{type:'idle'},updated_at:150}]},
+  {id:'gemini-notes',name:'notes',provider:'gemini',root:'/home/u/notes',threads:[{id:'77777777-7777-7777-7777-777777777777',title:'Gemini notes',provider:'gemini',status:{type:'idle'},updated_at:50}]},
+  {id:'gemini-old',name:'old',provider:'gemini',root:'/home/u/old',threads:[{id:'88888888-8888-8888-8888-888888888888',title:'Gemini old',provider:'gemini',status:{type:'idle'},updated_at:10}]});
+ await page.evaluate(()=>loadProjects(false));
+ // The open session is 'Busy chat' in claude-mat (/home/u/mat_llm); claude's most recent project is claude-trading.
+ await page.click('#newButton');
+ assert.equal(await page.locator('#newDialog h2').innerText(),'新建任务');
+ assert.equal(await page.locator('#newReview').innerText(),'开始执行');
+ assert.deepEqual(await page.locator('#newTool button').evaluateAll(list=>list.map(b=>[b.dataset.provider,b.getAttribute('aria-pressed')])),[['codex','false'],['gemini','false'],['claude','true']]);
+ assert.deepEqual(await page.locator('#newProject option').allTextContents(),['MiniTrading','mat_llm']);
+ assert.equal(await page.inputValue('#newProject'),'claude-mat','defaults to the open session\'s folder, not the most recent project');
+ assert.deepEqual(await page.locator('#newModel option').allTextContents(),['默认','Sonnet']);
+
+ await page.click('#newTool [data-provider="codex"]');
+ assert.deepEqual(await page.locator('#newProject option').allTextContents(),['trading/MiniTrading','others/MiniTrading','mat_llm']);
+ assert.equal(await page.inputValue('#newProject'),'codex-mat','the chosen tool\'s project in the open session\'s folder');
+ assert.deepEqual(await page.locator('#newModel option').allTextContents(),['默认','GPT test']);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-provider')),'codex');
+ await page.click('#newTool [data-provider="gemini"]');
+ assert.deepEqual(await page.locator('#newProject option').allTextContents(),['notes','old']);
+ assert.equal(await page.inputValue('#newProject'),'gemini-notes','a tool with no project in that folder falls back to its most recent project');
+ assert.deepEqual(await page.locator('#newModel option').allTextContents(),['默认']);
+ await page.click('#newTool [data-provider="codex"]');
+ await page.selectOption('#newProject','codex-others');
+ await page.click('#newTool [data-provider="claude"]');
+ assert.equal(await page.inputValue('#newProject'),'claude-trading','claude has no project in the picked folder');
+ await page.click('#newTool [data-provider="codex"]');
+ assert.equal(await page.inputValue('#newProject'),'codex-others','switching tools keeps the folder the user picked');
+ await page.selectOption('#newModel','gpt-test');
+ await page.fill('#newTask','整理交易日志');
+ const before=posts.length;await page.click('#newReview');
+ await page.waitForFunction(()=>!document.querySelector('#newDialog').open);
+ assert.equal(await confirmOpen(),false,'starting a task never opens the confirmation dialog');
+ assert.equal(posts.length,before+1);
+ assert.equal(posts.at(-1).path,'/api/codex/projects/codex-others/threads');
+ assert.deepEqual(posts.at(-1).body,{text:'整理交易日志',confirmed:true,model:'gpt-test',mode:'immediate'});
+ assert.equal(await page.locator('#threadTitle').innerText(),'新任务执行中');
+
+ // No session is open now (the new task's page is showing), so the tool's most recent project is the default.
+ await page.click('#newButton');
+ assert.equal(await page.locator('#newTool [aria-pressed="true"]').getAttribute('data-provider'),'codex','the last tool is remembered');
+ assert.equal(await page.inputValue('#newProject'),'codex-trading','with no open session the tool\'s most recent project is chosen');
+ assert.equal(await page.inputValue('#newModel'),'','the model starts at 默认 again');
+ assert.equal(await page.inputValue('#newTask'),'','a started task leaves the box empty');
+ failNext='项目目录已不存在，只能查看历史';
+ await page.fill('#newTask','另一个任务');await page.click('#newReview');
+ await page.waitForSelector('#newError:not(.hidden)');
+ assert.equal(await page.locator('#newError').innerText(),'发送失败：项目目录已不存在，只能查看历史');
+ assert.equal(await page.evaluate(()=>document.querySelector('#newDialog').open),true,'the dialog stays open on failure');
+ assert.equal(await page.inputValue('#newTask'),'另一个任务');
+ await page.click('#newCancel');
+ assert.deepEqual(dialogs,[],'no browser dialogs');
  assert.deepEqual(errors,[]);
- console.log('PASS: CLI composer sends without confirmation, always queues, labels queued sends, shows errors inline');
+ console.log('PASS: CLI composer sends without confirmation, always queues, labels queued sends, shows errors inline; new tasks pick tool, project and model in one step');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
