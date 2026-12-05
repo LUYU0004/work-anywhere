@@ -307,12 +307,18 @@ def refresh_native():
         # dropped only on positive evidence that it is gone, and never while a job is
         # running or waiting for it.
         busy = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] in ('running', 'waiting')}
+        dropped_paths = []
         for thread_id, item in list(STATE['threads'].items()):
             if thread_id not in busy and thread_gone(item):
                 del STATE['threads'][thread_id]
                 changed_threads.add(thread_id)
+                if item.get('native_path'):
+                    dropped_paths.append(item['native_path'])
         if changed_threads:
             save({'projects': True, 'history': True}, thread_ids=changed_threads)
+    # Outside LOCK: closing waits for any read of that session in progress.
+    for path in dropped_paths:
+        native_sessions.forget(path)
 
 
 def poll_watched_threads(watch_states):
@@ -364,7 +370,81 @@ def native_monitor():
             refresh_native()
         except Exception as exc:
             print('Native history refresh failed:', type(exc).__name__, flush=True)
+        try:
+            queue_preread()
+        except Exception as exc:
+            print('Session pre-read scheduling failed:', type(exc).__name__, flush=True)
         time.sleep(4)
+
+
+# Sessions whose files changed are parsed ahead of the page's request, so opening
+# one finds its history already cached. Gemini histories are not cached, so only
+# Claude and Codex files are worth reading early. Codex files are parsed whole, so
+# one being written is read once it has not changed for a monitor round.
+PREREAD_WINDOW = 600
+PREREAD_WAKE = threading.Condition()
+PREREAD_QUEUE = deque()
+PREREAD_QUEUED = set()
+PREREAD_DONE = {}
+PREREAD_SEEN = {}
+
+
+def file_signature(path):
+    stat = os.stat(path)
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def queue_preread():
+    with LOCK:
+        running = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] == 'running'}
+        items = [{k: item.get(k) for k in ('id', 'provider', 'native_id', 'native_path', 'cwd')}
+                 for item in STATE['threads'].values() if item.get('native_path') and item.get('provider') in ('claude', 'codex')]
+    now = time.time()
+    for stale in set(PREREAD_DONE) - {item['id'] for item in items}:
+        PREREAD_DONE.pop(stale, None)
+    previous = dict(PREREAD_SEEN)
+    PREREAD_SEEN.clear()
+    for item in items:
+        try:
+            signature = PREREAD_SEEN[item['id']] = file_signature(item['native_path'])
+        except FileNotFoundError:
+            native_sessions.forget(item['native_path'])  # a deleted file still open frees no disk space
+            continue
+        except OSError:
+            continue
+        quiet = item['provider'] == 'claude' or signature == previous.get(item['id'])
+        if (signature == PREREAD_DONE.get(item['id']) or not quiet
+                or (item['id'] not in running and now - signature[3] / 1e9 > PREREAD_WINDOW)):
+            continue
+        with PREREAD_WAKE:
+            if item['id'] not in PREREAD_QUEUED:
+                PREREAD_QUEUED.add(item['id'])
+                PREREAD_QUEUE.append(item)
+                PREREAD_WAKE.notify()
+
+
+def preread_next(block=True):
+    with PREREAD_WAKE:
+        while not PREREAD_QUEUE:
+            if not block:
+                return False
+            PREREAD_WAKE.wait()
+        item = PREREAD_QUEUE.popleft()
+    try:
+        signature = file_signature(item['native_path'])
+        native_sessions.history(item)
+        PREREAD_DONE[item['id']] = signature
+    except Exception as exc:
+        print('Session pre-read failed:', type(exc).__name__, flush=True)
+    finally:
+        with PREREAD_WAKE:
+            PREREAD_QUEUED.discard(item['id'])
+    return True
+
+
+def preread_worker():
+    while True:
+        preread_next()
 
 
 def account_monitor():
@@ -1019,6 +1099,7 @@ if __name__ == '__main__':
         save()
     refresh_native()
     threading.Thread(target=native_monitor, daemon=True).start()
+    threading.Thread(target=preread_worker, daemon=True).start()
     threading.Thread(target=active_thread_monitor, daemon=True).start()
     threading.Thread(target=account_monitor, daemon=True).start()
     for _ in range(MAX_WORKERS):

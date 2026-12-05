@@ -14,6 +14,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from project_archive import ArchiveFull, ArchiveStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -24,6 +25,7 @@ from codex_runner import MAX_TASK_BYTES, read_project  # noqa: E402
 
 REGISTRY = Path(os.environ.get("VOICEIDE_REGISTRY", "/var/lib/voiceide/registry.json"))
 RUNTIME = Path(os.environ.get("VOICEIDE_RUNTIME", "/var/lib/voiceide/runtime"))
+PREFERENCES = Path(os.environ.get("VOICEIDE_PREFERENCES", "/var/lib/voiceide/preferences"))
 RUNNER = ROOT / "services" / "runner" / "codex_runner.py"
 CODEX_BINARY = os.environ.get("VOICEIDE_CODEX_BINARY", "/var/lib/voiceide/bin/codex")
 CONTAINER_IMAGE = os.environ.get("VOICEIDE_CONTAINER_IMAGE", "docker.io/library/ubuntu:24.04")
@@ -100,6 +102,7 @@ def known_task(task_id: str) -> bool:
 class Handler(WebAuthMixin, BaseHTTPRequestHandler):
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
+    archive_store = ArchiveStore(PREFERENCES)
 
     @staticmethod
     def lookup_workspace(user):
@@ -235,6 +238,10 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
             return self.send_json(code, data)
         if path == "/api/codex/projects":
             code, data = self.bridge_request("/projects", with_machines=True)
+            # The archive lives in the cloud, so the page has it even while the computer is offline.
+            # An unknown machine (404) keeps machine-switch's error body; the page retries on the first machine.
+            if isinstance(data, dict) and code != 404:
+                data["archived_projects"] = self.archive_store.get(self.workspace()[0])
             return self.send_json(code, data)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})", path)
         if match:
@@ -354,6 +361,8 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
         if not self.allow_request(urlsplit(self.path).path):
             return
         path = urlsplit(self.path).path
+        if path == "/api/codex/archive":
+            return self.archive_project()
         new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", path)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", path)
         if match or new_match:
@@ -429,6 +438,33 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
                 task_file.unlink(missing_ok=True)
                 return self.send_json(503, {"error": "Runner unavailable"})
             return self.send_json(202, {"task_id": task_id, "status": "queued"})
+
+    def archive_project(self) -> None:
+        if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+            return self.send_json(403, {"error": "Invalid origin"})
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.send_json(415, {"error": "JSON required"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 2048:
+                raise ValueError("Invalid length")
+            payload = json.loads(self.rfile.read(length))
+            key, archived = payload["project"], payload["archived"]
+            if not isinstance(key, str) or not 1 <= len(key) <= 512 or type(archived) is not bool:
+                raise ValueError("Invalid project")
+        except (ValueError, TypeError, KeyError):
+            return self.send_json(400, {"error": "Invalid request"})
+        # The archive is per login, whichever machine is on screen; an unknown ?machine= is refused like elsewhere.
+        error = self.machine_target()[2]
+        if error and error[0] == 404:
+            return self.send_json(*error)
+        try:
+            keys = self.archive_store.set(self.workspace()[0], key, archived)
+        except ArchiveFull:
+            return self.send_json(409, {"error": "归档的项目太多"})
+        except OSError:
+            return self.send_json(503, {"error": "归档暂时无法保存"})
+        return self.send_json(200, {"archived_projects": keys})
 
 
 class ApiHTTPServer(ThreadingHTTPServer):
