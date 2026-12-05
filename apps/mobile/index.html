@@ -348,6 +348,7 @@
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop{animation:none}}
+    .compose-error.send-failure{display:block;width:calc(100% - 32px);margin:0 16px 10px;text-align:left}
     .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode #refresh,.cli-mode #runningSummary,.cli-mode .side-foot{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
   </style>
 </head>
@@ -359,6 +360,7 @@
       <div class="status" id="connection">正在连接电脑…</div>
       <div class="side-actions"><button id="newButton" class="primary" type="button">＋ 新建会话</button><button id="refresh" class="icon" type="button" aria-label="刷新会话" title="刷新会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg></button><button id="settingsButton" class="icon" type="button" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     </div>
+    <div aria-live="assertive"><button id="sendFailure" class="compose-error send-failure hidden" type="button"></button></div>
     <div id="providerSwitch" class="provider-switch hidden" role="group" aria-label="AI 工具"></div>
     <div class="session-search"><input id="sessionSearch" type="search" placeholder="搜索会话或项目" aria-label="搜索会话或项目" autocomplete="off" enterkeyhint="search"></div>
     <nav id="projects" class="projects" aria-label="Codex 项目和会话"></nav>
@@ -1119,6 +1121,9 @@
     $('threadProject').textContent=(selectedProject?.name||'Codex')+' · 自动同步中';
     $('empty').classList.add('hidden');$('composerWrap').classList.remove('hidden');
     composeError('');if(clearDraft){$('reply').value='';resizeReply()}
+    const failed=clearDraft&&failedSends.get(selectedThread.id);
+    if(failed){failedSends.delete(selectedThread.id);$('reply').value=failed.text;resizeReply();composeError(failed.error)}
+    if(listFailureThread===selectedThread.id)showListFailure(null,'');
     $('messages').replaceChildren();$('live').replaceChildren();
     dirtyStreamNodes.clear();stickToBottom=true;updateJumpButton();
     const cached=threadCache.get(selectedThread.id);
@@ -1295,7 +1300,11 @@
     if(directBusy||!request)return;directBusy=true;showError('');button.disabled=true;
     const source=request.threadId||request.continueFrom||null,movedAway=()=>!!source&&selectedThread?.id!==source;
     try{const data=await api(submitPath(request),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode,request)});if(movedAway())followInBackground(data,request);else{onAccepted();await afterSubmit(data,request)}}
-    catch(error){showError('发送失败：'+error.message+(movedAway()?'（会话「'+request.title+'」）':''))}
+    catch(error){
+      const reason='发送失败：'+error.message;
+      if(!movedAway())showError(reason);
+      else{failedSends.set(source,{text:request.text,error:reason});const named=reason+'（会话「'+request.title+'」）';if(selectedThread)showError(named);else showListFailure(source,named+'。点这里回到这条会话，内容还在。')}
+    }
     finally{directBusy=false;button.disabled=false;refreshComposerMode()}
   }
   // The user opened another session while the send was on its way: follow the job without touching the open view.
@@ -1306,6 +1315,11 @@
     if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
     queueSync({jobs:true,projects:true});
   }
+  // A reply that failed after the user left its session: its text goes back into that session's box when it is opened again.
+  // On the session list (a phone after ‹ 会话) the failure is reported above the list, since the reply box is out of sight.
+  const failedSends=new Map();let listFailureThread=null;
+  function showListFailure(threadId,text){listFailureThread=threadId;$('sendFailure').textContent=text;$('sendFailure').classList.toggle('hidden',!threadId)}
+  $('sendFailure').onclick=()=>{const found=findThread(listFailureThread);if(found)void openThread(found.project,found.thread);else showListFailure(null,'')};
   function composeError(text){$('composeError').textContent=text;$('composeError').classList.toggle('hidden',!text)}
   // Submission tracking must never lock navigation for the duration of a Codex turn.
   let pendingNewJobId=null,pendingNewThreadId=null;
