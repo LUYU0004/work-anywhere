@@ -68,6 +68,7 @@
     .status.online:before{background:var(--ok-dot);box-shadow:0 0 0 3px var(--ok-soft)}
     .status.offline{color:var(--warn)}
     .status.offline:before{background:var(--warn)}
+    .status[hidden]{display:none}
     .side-actions{display:flex;align-items:center;gap:6px;margin-top:18px}
     .side-actions .primary{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-start;gap:8px;background:var(--surface-strong);color:var(--ink-2);border:0;box-shadow:none;padding:9px 18px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .side-actions .primary:hover{background:var(--surface-hover);color:var(--ink)}
@@ -301,7 +302,8 @@
     .provider-switch button:not([aria-pressed="true"]):not(:disabled):hover{background:var(--surface-hover);color:var(--ink)}
     .provider-switch button{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:8px 4px;min-height:36px}
     .provider-switch svg{width:16px;height:16px;flex:none}
-    .machine-switch button{display:block;text-align:center}.machine-switch .running{color:var(--ok)}.machine-switch .unread{color:var(--accent)}.machine-switch .offline{color:var(--muted)}
+    .machine-switch button{display:block;text-align:center}.machine-switch .running{color:var(--ok)}.machine-switch .unread{color:var(--accent)}.machine-switch .offline{color:var(--warn)}
+    .machine-dot{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--line-strong);vertical-align:middle}.machine-dot[data-state=online]{background:var(--ok-dot)}.machine-dot[data-state=offline]{background:var(--warn)}.machine-dot[data-state=pending]{animation:stream-pulse 1.2s ease-in-out infinite}
     .provider-switch button span{min-width:0;overflow:hidden;text-overflow:ellipsis}
     .provider-switch button:disabled{opacity:.4}
     .provider-switch [data-provider="claude"] svg{color:var(--prov-claude)}
@@ -1017,7 +1019,10 @@
       }
     }
   }
+  // With several machines the status line is hidden and each machine's button shows this state instead.
+  let connectionState='';
   function setConnection(text,kind){
+    connectionState=kind;if(multiMachine())renderMachineSwitch();
     const node=$('connection'),retry=cliMode()&&kind==='offline';
     node.textContent=retry?(multiMachine()?machineLabel()+' 未连接 · 重试':'电脑未连接 · 重试'):text;node.className='status '+kind+(retry?' retry':'');
     if(retry){node.setAttribute('role','button');node.tabIndex=0}else if(cliMode()){node.removeAttribute('role');node.removeAttribute('tabindex')}
@@ -1483,16 +1488,22 @@
     await loadProjects(false);void pollOtherMachines();
   }
   function renderMachineSwitch(){
-    const bar=$('machineSwitch');bar.classList.toggle('hidden',!multiMachine());
+    const bar=$('machineSwitch');bar.classList.toggle('hidden',!multiMachine());$('connection').hidden=multiMachine();
     bar.replaceChildren(...(multiMachine()?machines:[]).map(machine=>{
-      // The machine on screen shows its name only; another machine also shows what is running, finished or offline.
-      const button=document.createElement('button'),note=machine.id===currentMachine?null:machineNotes.get(machine.id),parts=[[machine.label,'']];
-      if(note?.offline)parts.push(['离线','offline']);
-      else{if(note?.running)parts.push(['●'+note.running,'running']);if(note?.unread)parts.push([note.unread+' 新','unread'])}
+      // A dot shows whether each machine is connected: the one on screen from its last list read, another from the
+      // background poll. Another machine also shows what is running or finished; an offline one says so.
+      const current=machine.id===currentMachine,note=current?null:machineNotes.get(machine.id);
+      const state=current?(['online','pending','offline'].includes(connectionState)?connectionState:'unknown'):note?(note.offline?'offline':'online'):'unknown';
+      const button=document.createElement('button'),dot=document.createElement('span'),parts=[[machine.label,'']];
+      if(state==='offline')parts.push(['离线','offline']);
+      else{if(note?.running)parts.push(['运行 '+note.running,'running']);if(note?.unread)parts.push([note.unread+' 新','unread'])}
+      dot.className='machine-dot';dot.dataset.state=state;dot.setAttribute('aria-hidden','true');button.append(dot);
       for(const [index,[text,kind]] of parts.entries()){const span=document.createElement('span');span.textContent=(index?' · ':'')+text;if(kind)span.className=kind;button.append(span)}
-      button.type='button';button.dataset.machine=machine.id;button.setAttribute('aria-pressed',String(machine.id===currentMachine));
-      button.title=parts.map(([text])=>text).join(' · ');button.setAttribute('aria-label',button.title);
-      button.onclick=()=>void switchMachine(machine.id);
+      button.type='button';button.dataset.machine=machine.id;button.setAttribute('aria-pressed',String(current));
+      button.title=parts.map(([text])=>text).join(' · ')+(parts.length>1?'':{online:' · 已连接',pending:' · 正在连接'}[state]||'')+(current&&state==='offline'?'，点按重试':'');
+      button.setAttribute('aria-label',button.title);
+      // Pressing the machine on screen retries it when it is offline, as the status line did.
+      button.onclick=()=>machine.id===currentMachine?(connectionState==='offline'&&void loadProjects(false)):void switchMachine(machine.id);
       return button;
     }));
   }
