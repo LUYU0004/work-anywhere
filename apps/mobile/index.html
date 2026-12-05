@@ -80,14 +80,15 @@
     .projects{overflow:auto;overscroll-behavior:contain;padding:2px 10px 24px;flex:1;scrollbar-width:thin}
     .project{margin:2px 0;border-radius:20px}
     .project[open]{padding-bottom:6px}
-    .project summary{list-style:none;cursor:pointer;color:var(--ink-2);font-size:13px;font-weight:600;padding:8px 12px;min-height:40px;border-radius:999px;display:flex;align-items:center;gap:8px;transition:background .15s}
-    .project summary:before{content:"";flex:none;width:6px;height:6px;margin:0 4px 0 3px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;opacity:.75;transform:rotate(-45deg);transition:transform .18s}
-    .project[open] summary:before{transform:rotate(45deg) translate(-2px,-1px)}
-    .project summary::-webkit-details-marker{display:none}
+    .project summary,.project-fold>summary{list-style:none;cursor:pointer;color:var(--ink-2);font-size:13px;font-weight:600;padding:8px 12px;min-height:40px;border-radius:999px;display:flex;align-items:center;gap:8px;transition:background .15s}
+    .project summary:before,.project-fold>summary:before{content:"";flex:none;width:6px;height:6px;margin:0 4px 0 3px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;opacity:.75;transform:rotate(-45deg);transition:transform .18s}
+    .project[open] summary:before,.project-fold[open]>summary:before{transform:rotate(45deg) translate(-2px,-1px)}
+    .project summary::-webkit-details-marker,.project-fold>summary::-webkit-details-marker{display:none}
     .project-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .project-time{flex:none;color:var(--muted);font-size:12px;font-weight:400}
     .project-count{flex:none;min-width:22px;padding:0 7px;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:11px;font-weight:600;line-height:20px;text-align:center}
-    .project summary:hover{background:var(--surface-hover)}
+    .project summary:hover,.project-fold>summary:hover{background:var(--surface-hover)}
+    .project-fold{margin:8px 0 0;padding-top:6px;border-top:1px solid var(--line)}.project-fold>summary{color:var(--muted)}
     .thread{position:relative;display:flex;align-items:center;gap:8px;width:100%;min-height:40px;text-align:left;border:0;background:transparent;color:var(--ink);border-radius:20px;padding:9px 14px;line-height:1.4;font-size:14px;margin:1px 0;box-shadow:none;transition:background .15s,color .15s}
     .project .thread{width:calc(100% - 14px);margin:1px 0 1px 14px}
     @media(hover:hover){.thread:hover{background:var(--surface-hover)}}
@@ -174,7 +175,7 @@
     .field{font-size:13px;font-weight:600;color:var(--ink-2);margin:18px 0 8px;display:block}
     select{width:100%;padding:12px;border:1px solid var(--line-strong);border-radius:14px;background:var(--field-bg);color:var(--ink);font-size:16px}
     dialog textarea:focus,dialog select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring);outline:0}
-    @media(max-width:700px){.shell{display:block;height:100dvh}.sidebar{height:100dvh;border:0}.chat{display:none;height:100dvh}.shell.chat-open .sidebar{display:none}.shell.chat-open .chat{display:flex;animation:view-in .16s cubic-bezier(.2,.8,.2,1) both}.back{display:inline-block;padding:6px 10px 6px 4px;min-width:45px;font-size:13px;color:var(--ink-2)}.chat-head{grid-template-columns:auto minmax(0,1fr) auto;padding:0 12px;height:60px;gap:6px}.chat-title{font-size:15px}.history{padding:20px 18px}.composer-wrap{padding:6px 10px max(10px,env(safe-area-inset-bottom))}.hint{display:none}.side-top{padding:calc(18px + env(safe-area-inset-top)) 16px 12px}.projects{padding:2px 10px 22px}.side-foot{padding-bottom:max(16px,env(safe-area-inset-bottom))}.thread{padding:10px 14px;min-height:44px}.project summary{min-height:44px}.empty strong{font-size:26px}
+    @media(max-width:700px){.shell{display:block;height:100dvh}.sidebar{height:100dvh;border:0}.chat{display:none;height:100dvh}.shell.chat-open .sidebar{display:none}.shell.chat-open .chat{display:flex;animation:view-in .16s cubic-bezier(.2,.8,.2,1) both}.back{display:inline-block;padding:6px 10px 6px 4px;min-width:45px;font-size:13px;color:var(--ink-2)}.chat-head{grid-template-columns:auto minmax(0,1fr) auto;padding:0 12px;height:60px;gap:6px}.chat-title{font-size:15px}.history{padding:20px 18px}.composer-wrap{padding:6px 10px max(10px,env(safe-area-inset-bottom))}.hint{display:none}.side-top{padding:calc(18px + env(safe-area-inset-top)) 16px 12px}.projects{padding:2px 10px 22px}.side-foot{padding-bottom:max(16px,env(safe-area-inset-bottom))}.thread{padding:10px 14px;min-height:44px}.project summary,.project-fold>summary{min-height:44px}.empty strong{font-size:26px}
     #sessionSearch{font-size:16px}.bubble{font-size:15px;line-height:1.7}.notifications{padding:8px}}
     .chat-meta{display:flex;gap:8px;align-items:center;min-width:0}
     .chat-subtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -891,7 +892,7 @@
   function listedAbove(thread){return isRunning(thread)||Boolean(completionUnread[thread.id])}
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
-  const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
+  const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8,foldAfter=5;let olderProjectsOpen=false;
   function populateProjectGroup(group,project){
     if(group._populated)return;group._populated=true;
     const threads=project.threads.filter(thread=>!listedAbove(thread)).sort(byRecent);
@@ -912,6 +913,34 @@
     if(!matches.length){const empty=document.createElement('div');empty.className='search-empty';empty.textContent='没有找到匹配的会话';section.append(empty)}
     fragment.append(section);
   }
+  function projectsByActivity(list){return [...list].sort((a,b)=>latestActivity(b)-latestActivity(a))}
+  // One collapsible group per project; null when every task of the project is already listed above.
+  function hasProjectGroup(project){return !project.threads.length||project.threads.some(thread=>!listedAbove(thread))}
+  // The fold rule: only the most recently active groups are listed, and folding a single group would save no row.
+  function foldProjects(list){
+    const groups=projectsByActivity(list).filter(hasProjectGroup);
+    return groups.length>foldAfter+1?{listed:groups.slice(0,foldAfter),older:groups.slice(foldAfter)}:{listed:groups,older:[]};
+  }
+  function projectGroup(project){
+    if(!hasProjectGroup(project))return null;
+    const listed=project.threads.filter(thread=>!listedAbove(thread));
+    const group=document.createElement('details'),head=document.createElement('summary'),label=document.createElement('span'),count=document.createElement('span'),latest=latestActivity(project);group.className='project';group.dataset.projectId=project.id;
+    group.open=openProjects.has(project.id);label.className='project-name';label.textContent=project.name;count.className='project-count';count.textContent=String(listed.length);head.append(label);
+    if(latest){const time=document.createElement('span');time.className='project-time';time.dataset.time=String(latest);time.textContent=relativeTime(latest);head.append(time)}
+    head.append(count);group.append(head);
+    if(group.open)populateProjectGroup(group,project);
+    head.addEventListener('click',()=>populateProjectGroup(group,project));// fill before the group opens, so it never shows empty
+    group.addEventListener('toggle',()=>{if(!group.isConnected)return;if(group.open){openProjects.add(project.id);populateProjectGroup(group,project)}else openProjects.delete(project.id)});
+    return group;
+  }
+  // Past the most recently active projects, the rest wait in one group the user opens. Like project groups,
+  // only the user's own click opens or closes it; the state lasts until the page reloads.
+  function olderProjectsGroup(groups){
+    const fold=document.createElement('details'),head=document.createElement('summary');
+    fold.id='olderProjects';fold.className='project-fold';fold.open=olderProjectsOpen;head.textContent='更早的项目 · '+groups.length;fold.append(head,...groups);
+    fold.addEventListener('toggle',()=>{if(fold.isConnected)olderProjectsOpen=fold.open});
+    return fold;
+  }
   function renderSidebar(){
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
@@ -925,17 +954,9 @@
       if(!scoped.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+scoped.length;section.append(head);
       for(const {project,thread} of scoped)section.append(threadButton(project,thread,true));fragment.append(section);
     }
-    for(const project of query?[]:[...visibleProjects()].sort((a,b)=>latestActivity(b)-latestActivity(a))){
-      const listed=project.threads.filter(thread=>!listedAbove(thread));if(project.threads.length&&!listed.length)continue;
-      const group=document.createElement('details'),head=document.createElement('summary'),label=document.createElement('span'),count=document.createElement('span'),latest=latestActivity(project);group.className='project';group.dataset.projectId=project.id;
-      group.open=openProjects.has(project.id);label.className='project-name';label.textContent=project.name;count.className='project-count';count.textContent=String(listed.length);head.append(label);
-      if(latest){const time=document.createElement('span');time.className='project-time';time.dataset.time=String(latest);time.textContent=relativeTime(latest);head.append(time)}
-      head.append(count);group.append(head);
-      if(group.open)populateProjectGroup(group,project);
-      head.addEventListener('click',()=>populateProjectGroup(group,project));// fill before the group opens, so it never shows empty
-      group.addEventListener('toggle',()=>{if(!group.isConnected)return;if(group.open){openProjects.add(project.id);populateProjectGroup(group,project)}else openProjects.delete(project.id)});
-      fragment.append(group);
-    }
+    const {listed,older}=query?{listed:[],older:[]}:foldProjects(visibleProjects());
+    fragment.append(...listed.map(projectGroup));
+    if(older.length)fragment.append(olderProjectsGroup(older.map(projectGroup)));
     if(visibleProjects().length||fragment.childNodes.length)nav.replaceChildren(fragment);
     else nav.textContent='没有找到 '+agentName+' 项目';
     nav.scrollTop=prevScroll;
@@ -1001,7 +1022,10 @@
       const data=await api('/api/codex/projects'),next=data.projects||[];configureWorkspace(data);
       persistWorkspaceSnapshot(data);
       updateActivity(next);
-      const fingerprint=JSON.stringify([activeProvider,next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider).map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      // The set of folded projects is part of the fingerprint: new activity alone can move a project in or out of the older group.
+      // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
+      const scopedNext=next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider);
+      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(scopedNext).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;setConnection(data.device?data.device+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
