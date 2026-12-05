@@ -173,6 +173,133 @@ class NativeTests(unittest.TestCase):
                 ('assistant', '全部通过'),
             ])
 
+    def _gemini_store(self, directory, conv, indexed, rows, full=None):
+        """A fake Antigravity store: search index rows (step, role, text), the live transcript, and
+        transcript_full.jsonl with the same rows line for line, where full {line: content} is not cut."""
+        import sqlite3
+        base = Path(directory)
+        (base / 'conversations').mkdir(exist_ok=True)
+        native_path = base / 'conversations' / (conv + '.db')
+        native_path.write_text('')
+        with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS conversations_fts (conversation_id TEXT, chunk_index TEXT, user_body TEXT, agent_body TEXT, user_step_byte_offsets TEXT, agent_step_byte_offsets TEXT)')
+            bodies = {'user': b'', 'assistant': b''}
+            offsets = {'user': [], 'assistant': []}
+            for step, role, text in indexed:
+                offsets[role].append([step, len(bodies[role])])
+                bodies[role] += text.encode()
+            db.execute('INSERT INTO conversations_fts VALUES (?,?,?,?,?,?)', (conv, '0', bodies['user'].decode(), bodies['assistant'].decode(),
+                                                                             json.dumps(offsets['user']), json.dumps(offsets['assistant'])))
+        log_dir = base / 'brain' / conv / '.system_generated' / 'logs'
+        log_dir.mkdir(parents=True)
+        (log_dir / 'transcript.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8')
+        if full:
+            whole = [{**{k: v for k, v in r.items() if k != 'truncated_fields'}, **({'content': full[i]} if i in full else {})} for i, r in enumerate(rows)]
+            (log_dir / 'transcript_full.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in whole), encoding='utf-8')
+        return {'id': conv, 'native_id': conv, 'provider': 'gemini', 'native_path': str(native_path), 'messages': []}
+
+    def test_gemini_history_reads_every_step_from_the_transcript(self):
+        # The search index keeps only each turn's text; the transcript also has the tool calls and
+        # the notes Gemini writes between them, so it is the source whenever it exists.
+        def user(step, text):
+            return {'step_index': step, 'type': 'USER_INPUT', 'content': f'<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x'}
+        def plan(step, text=None, tools=(), **extra):
+            return {'step_index': step, 'type': 'PLANNER_RESPONSE', **({'content': text} if text else {}),
+                    **({'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': t}} for t in tools]} if tools else {}), **extra}
+        rows = [
+            user(0, '跑测试'),
+            plan(1, '先看一下目录', tools=['ls']),
+            {'step_index': 2, 'type': 'GENERIC', 'content': 'Command output:\nREADME.md'},
+            plan(3, '再跑测试', tools=['pytest -q', 'git status']),
+            {'step_index': 4, 'type': 'SYSTEM_MESSAGE', 'content': 'not for the page'},
+            plan(5, '我想一下'),
+            plan(6, '全部通过'),
+            user(7, '写个总结'),
+            plan(8, '总结的开头', truncated_fields=['content']),
+            {'step_index': 9, 'type': 'ERROR_MESSAGE', 'content': '额度用完了'},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-full', [(0, 'user', '跑测试'), (6, 'assistant', '全部通过'),
+                                                              (7, 'user', '写个总结'), (8, 'assistant', '总结的开头')], rows,
+                                      {8: '总结的开头……以及完整的结尾'})
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('user', None, '跑测试'),
+            ('assistant', 'commentary', '先看一下目录'),
+            ('command', 'command', '$ ls'),
+            ('assistant', 'commentary', '再跑测试'),
+            ('command', 'command', '$ pytest -q'),
+            ('command', 'command', '$ git status'),
+            ('assistant', 'commentary', '我想一下'),
+            ('assistant', 'final_answer', '全部通过'),
+            ('user', None, '写个总结'),
+            ('assistant', 'final_answer', '总结的开头……以及完整的结尾'),
+            ('system', 'turn_failed', '额度用完了'),
+        ])
+
+    def test_gemini_history_keeps_steps_whose_numbers_repeat(self):
+        # A background task's notice is filed under the step that started the task, so later rows
+        # reuse step numbers. Both rows happened: keep every row in file order with its own id.
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n训练\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '已在后台启动', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': 'sbatch train.sh'}}]},
+                {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '先做别的'},
+                {'step_index': 2, 'type': 'SYSTEM_MESSAGE', 'content': 'task-1 finished'},
+                {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'content': '训练完成了'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-repeat', [], rows)
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['id'], m['phase'], m['text']) for m in messages], [
+            ('gem-repeat:line:0', None, '训练'),
+            ('gem-repeat:line:1', 'commentary', '已在后台启动'),
+            ('gem-repeat:line:1:tool:0', 'command', '$ sbatch train.sh'),
+            ('gem-repeat:line:2', 'commentary', '先做别的'),
+            ('gem-repeat:line:4', 'final_answer', '训练完成了'),
+        ])
+
+    def test_gemini_history_restores_truncated_prompts_and_matches_the_bridge_copy(self):
+        # Long prompts are cut in transcript.jsonl as well; the bridge keeps its own copy of turns it
+        # ran, which must replace that turn even when only whitespace or zero-width spaces differ.
+        prompt = '接续说明\n' + '很长的上下文' * 50 + '​'
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': f'<USER_REQUEST>\n{prompt[:20]}\n<truncated 900 bytes>\n</USER_REQUEST>',
+                 'truncated_fields': ['content']},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '好的'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-long', [], rows,
+                                      {0: f'<USER_REQUEST>\n{prompt.replace(chr(0x200b), "")}  \n</USER_REQUEST>'})
+            self.assertEqual(native.gemini_history(item)[0]['text'], prompt.replace('​', '').strip())
+            item['messages'] = [{'id': 'j:user', 'role': 'user', 'text': prompt},
+                                {'id': 'j:reply', 'role': 'assistant', 'text': '好的', 'phase': 'final_answer'}]
+            self.assertEqual([m['id'] for m in native.gemini_history(item)], ['j:user', 'j:reply'])
+
+    def test_gemini_history_takes_steps_before_the_transcript_from_the_index(self):
+        rows = [{'step_index': 4, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n第二轮\n</USER_REQUEST>'},
+                {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'content': '第二轮回复'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-cut', [(0, 'user', '第一轮'), (3, 'assistant', '第一轮回复'),
+                                                             (4, 'user', '第二轮'), (5, 'assistant', '第二轮回复')], rows)
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['第一轮', '第一轮回复', '第二轮', '第二轮回复'])
+
+    def test_gemini_discover_titles_untitled_conversations_with_their_first_prompt(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            project = Path(directory) / 'proj'
+            project.mkdir()
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            (base / 'conversations').mkdir(parents=True)
+            with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+                db.execute('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, status TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)')
+                for conv, title in [('gem-named', 'Named'), ('gem-untitled', ''), ('gem-empty', '')]:
+                    (base / 'conversations' / (conv + '.db')).write_text('')
+                    db.execute('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)',
+                               (conv, title, json.dumps([project.as_uri()]), 'CASCADE_RUN_STATUS_IDLE', '2026-12-05T02:56:12Z', '', 0))
+            log_dir = base / 'brain' / 'gem-untitled' / '.system_generated' / 'logs'
+            log_dir.mkdir(parents=True)
+            (log_dir / 'transcript.jsonl').write_text(json.dumps(
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n搭建 gym 环境\n第二行\n</USER_REQUEST>'}, ensure_ascii=False) + '\n')
+            found = {item['id']: item['title'] for item in native.gemini_discover()}
+        self.assertEqual(found, {'gem-named': 'Named', 'gem-untitled': '搭建 gym 环境', 'gem-empty': 'Gemini 会话'})
+
     def _codex_discover(self, threads, turns):
         """Run discover() over a fake Codex home. threads: {id: updated_at}."""
         import sqlite3
@@ -349,7 +476,7 @@ class NativeTests(unittest.TestCase):
                 handle.write(json.dumps({'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '实时回复'}) + '\n')
             gmsgs, greset = native.tail_native(gitem, gstate)
             self.assertFalse(greset)
-            self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:step:1', 'assistant', '实时回复')])
+            self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:line:1', 'assistant', '实时回复')])
 
 
 def claude_row(uid, parent, role='assistant', text=None, stop=None, **extra):

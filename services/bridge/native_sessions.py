@@ -69,59 +69,80 @@ def antigravity_transcript_path(item):
     return base / 'brain' / str(native_id) / '.system_generated' / 'logs' / 'transcript.jsonl'
 
 
-def _lookup_full_transcript_content(transcript_path, step_index):
+def _is_truncated(row):
+    """transcript.jsonl shortens long prompts and replies; transcript_full.jsonl keeps them whole."""
+    return row.get('type') in ('USER_INPUT', 'PLANNER_RESPONSE') and 'content' in (row.get('truncated_fields') or [])
+
+
+def _full_transcript_contents(transcript_path, wanted):
+    """Whole content for {line: step} of transcript.jsonl, from the same lines of transcript_full.jsonl.
+
+    Antigravity writes the two files line for line; the step check guards against a pair that is not.
+    """
+    found = {}
     full_path = transcript_path.with_name('transcript_full.jsonl')
-    if not full_path.is_file():
-        return None
+    if not wanted or not full_path.is_file():
+        return found
+    last = max(wanted)
     try:
         with full_path.open(encoding='utf-8', errors='replace') as handle:
-            for line in handle:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if row.get('step_index') == step_index and row.get('content'):
-                    return str(row['content'])
+            for index, text in enumerate(handle):
+                if index in wanted:
+                    try:
+                        row = json.loads(text)
+                    except ValueError:
+                        row = None
+                    if isinstance(row, dict) and row.get('step_index') == wanted[index] and row.get('content'):
+                        found[index] = str(row['content'])
+                if index >= last:
+                    break
     except OSError:
         pass
-    return None
+    return found
 
 
-def _parse_antigravity_transcript_row(row, thread_id, transcript_path=None):
+def _parse_antigravity_transcript_row(row, thread_id, line, full):
+    """Page messages for one transcript.jsonl row. Step numbers repeat (a background task's notice is
+    filed under the step that started it), so ids and order follow the row's line in the file."""
     records = []
-    step = row.get('step_index')
-    if step is None:
+    if row.get('step_index') is None:
         return records
+    key = f'{thread_id}:line:{line}'
+    content = full.get(line) or row.get('content')
     typ = row.get('type')
     if typ == 'USER_INPUT':
-        text = extract_antigravity_user_text(row.get('content'))
+        text = extract_antigravity_user_text(content)
         if text:
-            records.append({'id': f'{thread_id}:step:{step}', 'role': 'user',
-                            'text': text[:30000], 'phase': None, '_step': step})
+            records.append({'id': key, 'role': 'user', 'text': text[:30000], 'phase': None, '_order': line})
     elif typ == 'PLANNER_RESPONSE':
-        content = row.get('content')
-        if content and 'content' in (row.get('truncated_fields') or []) and transcript_path is not None:
-            full = _lookup_full_transcript_content(transcript_path, step)
-            if full:
-                content = full
         if isinstance(content, str) and content.strip():
             has_tools = bool(row.get('tool_calls'))
-            records.append({'id': f'{thread_id}:step:{step}', 'role': 'assistant',
-                            'text': content.strip()[:30000],
-                            'phase': 'commentary' if has_tools else 'final_answer',
-                            '_step': step})
+            records.append({'id': key, 'role': 'assistant', 'text': content.strip()[:30000],
+                            'phase': 'commentary' if has_tools else 'final_answer', '_order': line})
         for idx, tc in enumerate(row.get('tool_calls') or []):
             if not isinstance(tc, dict):
                 continue
-            summary = format_tool_summary(tc.get('name'), tc.get('args'))
-            records.append({'id': f'{thread_id}:step:{step}:tool:{idx}', 'role': 'command',
-                            'text': summary, 'phase': 'command', '_step': step + 0.001 * (idx + 1)})
+            records.append({'id': f'{key}:tool:{idx}', 'role': 'command', 'text': format_tool_summary(tc.get('name'), tc.get('args')),
+                            'phase': 'command', '_order': line + 0.001 * (idx + 1)})
     elif typ == 'ERROR_MESSAGE':
         err = row.get('content') or row.get('error') or ''
         if isinstance(err, str) and err.strip():
-            records.append({'id': f'{thread_id}:step:{step}:err', 'role': 'system',
-                            'text': err.strip()[:1000], 'phase': 'turn_failed', '_step': step})
+            records.append({'id': f'{key}:err', 'role': 'system', 'text': err.strip()[:1000], 'phase': 'turn_failed', '_order': line})
     return records
+
+
+def _parse_antigravity_lines(lines, thread_id, transcript_path):
+    """Messages for (line number, text) pairs of transcript.jsonl, with shortened content restored."""
+    rows = []
+    for line, text in lines:
+        try:
+            row = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append((line, row))
+    full = _full_transcript_contents(transcript_path, {line: row.get('step_index') for line, row in rows if _is_truncated(row)})
+    return [rec for line, row in rows for rec in _parse_antigravity_transcript_row(row, thread_id, line, full)]
 
 
 def timestamp(value):
@@ -642,6 +663,23 @@ def codex_binary():
 GEMINI_CLI_STORE = 'antigravity-cli'
 
 
+def _gemini_first_prompt(transcript):
+    """First line of a conversation's first prompt, the way Claude sessions are titled."""
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get('type') == 'USER_INPUT':
+                    text = extract_antigravity_user_text(row.get('content'))
+                    return text.splitlines()[0][:100] if text else None
+    except OSError:
+        pass
+    return None
+
+
 def gemini_discover():
     found = {}
     # Desktop and CLI share IDs, but have separate on-disk stores. The agy CLI the bridge
@@ -672,7 +710,7 @@ def gemini_discover():
                     except OSError:
                         pass
                     value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
-                             'cwd': cwd, 'title': row['title'] or 'Gemini 会话', 'updated_at': updated,
+                             'cwd': cwd, 'title': row['title'] or _gemini_first_prompt(transcript) or 'Gemini 会话', 'updated_at': updated,
                              'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
                              'desktop_only': directory != GEMINI_CLI_STORE,
                              'external_active': row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')}
@@ -684,52 +722,74 @@ def gemini_discover():
     return list(found.values())
 
 
-def gemini_history(item):
+def _gemini_indexed_records(item):
+    """Each turn's text from Antigravity's search index: no tool calls, and only the reply that ends the turn."""
     path = Path(item['native_path']).parent.parent / 'conversation_summaries.db'
     records = []
-    max_indexed_step = -1
-    if path.exists():
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
-            rows = db.execute('SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)', (item['native_id'],))
-            for user, assistant, user_offsets, assistant_offsets in rows:
-                for role, body, offsets in [('user', user, user_offsets), ('assistant', assistant, assistant_offsets)]:
-                    raw = (body or '').encode('utf-8')
-                    positions = json.loads(offsets or '[]')
-                    for index, (step, start) in enumerate(positions):
-                        end = positions[index + 1][1] if index + 1 < len(positions) else len(raw)
-                        text = raw[start:end].decode('utf-8').strip()
-                        if text:
-                            if step > max_indexed_step:
-                                max_indexed_step = step
-                            records.append({'id': item['id'] + ':step:' + str(step), 'role': role, 'text': text[:30000], 'phase': 'final_answer' if role == 'assistant' else None, '_step': step})
-    # Supplement unindexed live turns from Antigravity's real-time transcript.jsonl.
-    transcript = antigravity_transcript_path(item)
-    if transcript is not None and transcript.is_file():
-        seen_ids = {r['id'] for r in records}
+    if not path.exists():
+        return records
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+        rows = db.execute('SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)', (item['native_id'],))
+        for user, assistant, user_offsets, assistant_offsets in rows:
+            for role, body, offsets in [('user', user, user_offsets), ('assistant', assistant, assistant_offsets)]:
+                raw = (body or '').encode('utf-8')
+                positions = json.loads(offsets or '[]')
+                for index, (step, start) in enumerate(positions):
+                    end = positions[index + 1][1] if index + 1 < len(positions) else len(raw)
+                    text = raw[start:end].decode('utf-8').strip()
+                    if text:
+                        records.append({'id': item['id'] + ':step:' + str(step), 'role': role, 'text': text[:30000], 'phase': 'final_answer' if role == 'assistant' else None, '_step': step})
+    return records
+
+
+def _gemini_transcript_records(item, transcript):
+    """Every row of the live transcript.jsonl in file order, and the first step it holds (None when empty)."""
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as handle:
+            lines = list(enumerate(handle))
+    except OSError:
+        return [], None
+    records = sorted(_parse_antigravity_lines(lines, item['id'], transcript), key=lambda r: r['_order'])
+    # Only the last reply of a turn ends it; the ones before it are notes between steps.
+    last = None
+    for rec in records:
+        if rec['role'] == 'user':
+            last = None
+        elif rec['role'] == 'assistant':
+            if last is not None and last['phase'] == 'final_answer':
+                last['phase'] = 'commentary'
+            last = rec
+    first = None
+    for _, text in lines:
         try:
-            with transcript.open(encoding='utf-8', errors='replace') as handle:
-                for line in handle:
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    step = row.get('step_index')
-                    if step is None or step <= max_indexed_step:
-                        continue
-                    for rec in _parse_antigravity_transcript_row(row, item['id'], transcript):
-                        if rec['id'] not in seen_ids:
-                            seen_ids.add(rec['id'])
-                            records.append(rec)
-        except OSError:
-            pass
-    records.sort(key=lambda r: r.pop('_step'))
-    # CLI turns are kept by the bridge when its search index has not been populated yet.
-    # Match bridge user prompts against the tail of indexed records so repeating a short
-    # prompt like "继续" never truncates earlier turns in the conversation.
+            first = json.loads(text).get('step_index')
+        except (ValueError, AttributeError):
+            continue
+        if first is not None:
+            break
+    return records, first
+
+
+def _prompt_key(text):
+    """Copies of one prompt differ in whitespace, zero-width spaces and where a long one was cut."""
+    return re.sub(r'[\s\u200b-\u200d\ufeff]+', '', text or '')[:2000]
+
+
+def gemini_history(item):
+    # The transcript also has the tool calls and the notes between them, so it is the source from
+    # its first step on; the search index only fills in steps from before the transcript began.
+    transcript = antigravity_transcript_path(item)
+    live, first = _gemini_transcript_records(item, transcript) if transcript is not None and transcript.is_file() else ([], None)
+    earlier = [] if first == 0 else sorted((r for r in _gemini_indexed_records(item) if first is None or r['_step'] < first),
+                                           key=lambda r: r['_step'])
+    records = [{k: v for k, v in r.items() if k not in ('_step', '_order')} for r in earlier + live]
+    # The bridge keeps its own copy of the turns it ran (with command output), which replaces
+    # those turns as read from Antigravity. Match bridge user prompts against the tail of the
+    # records so repeating a short prompt like "继续" never truncates earlier turns.
     own = item.get('messages', [])
-    own_users = [m['text'].strip() for m in own if m['role'] == 'user' and m.get('text')]
+    own_users = [_prompt_key(m['text']) for m in own if m['role'] == 'user' and m.get('text')]
     if own_users and records:
-        record_user_positions = [(i, m['text'].strip()) for i, m in enumerate(records) if m['role'] == 'user']
+        record_user_positions = [(i, _prompt_key(m['text'])) for i, m in enumerate(records) if m['role'] == 'user']
         cut = len(records)
         max_k = min(len(own_users), len(record_user_positions))
         for k in range(max_k, 0, -1):
@@ -968,15 +1028,9 @@ def tail_native(item, state):
                 return [], True
             if not lines:
                 return [], False
-            records = []
-            for _, line in lines:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                for rec in _parse_antigravity_transcript_row(row, item['id'], transcript):
-                    rec.pop('_step', None)
-                    records.append(rec)
+            records = _parse_antigravity_lines(lines, item['id'], transcript)
+            for rec in records:
+                rec.pop('_order', None)
             return records, False
         native_path = item.get('native_path')
         if not native_path:
