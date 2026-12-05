@@ -410,9 +410,12 @@
   function persistWorkspaceSnapshot(data){
     try{
       localStorage.setItem('workanywhere-workspace-provider',data.provider||'codex');
-      const payload=JSON.stringify({provider:data.provider,device:data.device,providers:data.providers,projects:data.projects});
+      const payload=JSON.stringify({provider:data.provider,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
       if(payload.length<=131072)localStorage.setItem('workanywhere-swr-projects',payload);
     }catch{}
+  }
+  function persistArchived(){
+    try{const saved=JSON.parse(localStorage.getItem('workanywhere-swr-projects')||'null');if(saved){saved.archived_projects=[...archivedProjects];localStorage.setItem('workanywhere-swr-projects',JSON.stringify(saved))}}catch{}
   }
   function cacheThread(id,entry){threadCache.delete(id);threadCache.set(id,entry);if(threadCache.size>maxCachedThreads)threadCache.delete(threadCache.keys().next().value);persistLastThread(id,entry)}
   function prefetchThread(id){
@@ -459,7 +462,7 @@
     try{
       const response=await fetch(path,{cache:'no-store',...options,...(controller?{signal:controller.signal}:{})});
       if(response.status===401&&response.headers.get('X-WorkAnywhere-Login-Page')==='/login'&&!authRedirecting){authRedirecting=true;eventStream?.close();location.replace('/login')}
-      const data=await response.json();if(!response.ok){const error=new Error(data.error||'请求失败');error.status=response.status;throw error}return data;
+      const data=await response.json();if(!response.ok){const error=new Error(data.error||'请求失败');error.status=response.status;error.data=data;throw error}return data;
     }catch(error){if(controller?.signal.aborted)throw new Error('请求超时，请检查网络后重试');throw error}
     finally{if(timeout!==null)clearTimeout(timeout)}
   }
@@ -950,7 +953,15 @@
   function listedAbove(thread){return isRunning(thread)||Boolean(completionUnread[thread.id])}
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
-  const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8,foldAfter=5;let olderProjectsOpen=false;
+  const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
+  // Archived groups, keyed by group id, wait in one collapsed group at the bottom. The set already holds the user's
+  // changes still on their way to the cloud; pendingArchive keeps a refresh from undoing them meanwhile.
+  let archivedProjects=new Set(),archivedProjectsOpen=false;const pendingArchive=new Map();
+  function applyArchived(list){
+    if(!Array.isArray(list))return false;
+    const next=new Set(list.filter(key=>!pendingArchive.has(key)));for(const [key,archived] of pendingArchive)if(archived)next.add(key);
+    const changed=next.size!==archivedProjects.size||[...next].some(key=>!archivedProjects.has(key));archivedProjects=next;return changed;
+  }
   function populateProjectGroup(group,project){
     if(group._populated)return;group._populated=true;
     // A folder group's cards open each session with its own project, and show the tool instead of the project name.
@@ -976,10 +987,9 @@
   function projectsByActivity(list){return [...list].sort((a,b)=>latestActivity(b)-latestActivity(a))}
   // One collapsible group per project; null when every task of the project is already listed above.
   function hasProjectGroup(project){return !project.threads.length||project.threads.some(thread=>!listedAbove(thread))}
-  // The fold rule: only the most recently active groups are listed, and folding a single group would save no row.
-  function foldProjects(list){
+  function splitProjects(list){
     const groups=projectsByActivity(list).filter(hasProjectGroup);
-    return groups.length>foldAfter+1?{listed:groups.slice(0,foldAfter),older:groups.slice(foldAfter)}:{listed:groups,older:[]};
+    return {listed:groups.filter(p=>!archivedProjects.has(p.id)),archived:groups.filter(p=>archivedProjects.has(p.id))};
   }
   function projectGroup(project){
     if(!hasProjectGroup(project))return null;
@@ -993,12 +1003,11 @@
     group.addEventListener('toggle',()=>{if(!group.isConnected)return;if(group.open){openProjects.add(project.id);populateProjectGroup(group,project)}else openProjects.delete(project.id)});
     return group;
   }
-  // Past the most recently active projects, the rest wait in one group the user opens. Like project groups,
-  // only the user's own click opens or closes it; the state lasts until the page reloads.
-  function olderProjectsGroup(groups){
+  // Like project groups, only the user's own click opens or closes the archived group; the state lasts until the page reloads.
+  function archivedProjectsGroup(groups){
     const fold=document.createElement('details'),head=document.createElement('summary');
-    fold.id='olderProjects';fold.className='project-fold';fold.open=olderProjectsOpen;head.textContent='更早的项目 · '+groups.length;fold.append(head,...groups);
-    fold.addEventListener('toggle',()=>{if(fold.isConnected)olderProjectsOpen=fold.open});
+    fold.id='archivedProjects';fold.className='project-fold';fold.open=archivedProjectsOpen;head.textContent='已归档 · '+groups.length;fold.append(head,...groups);
+    fold.addEventListener('toggle',()=>{if(fold.isConnected)archivedProjectsOpen=fold.open});
     return fold;
   }
   // CLI workspaces: one group per folder, whichever tools ran there. A folder stands in for a project in
@@ -1033,9 +1042,9 @@
       if(!items.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+items.length;section.append(head);
       for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
     }
-    const {listed,older}=query?{listed:[],older:[]}:foldProjects(cliMode()?folderProjects(visibleProjects()):visibleProjects());
+    const {listed,archived}=query?{listed:[],archived:[]}:splitProjects(cliMode()?folderProjects(visibleProjects()):visibleProjects());
     fragment.append(...listed.map(projectGroup));
-    if(older.length)fragment.append(olderProjectsGroup(older.map(projectGroup)));
+    if(archived.length)fragment.append(archivedProjectsGroup(archived.map(projectGroup)));
     if(visibleProjects().length||fragment.childNodes.length)nav.replaceChildren(fragment);
     else nav.textContent=cliMode()?'还没有项目':'没有找到 '+agentName+' 项目';
     nav.scrollTop=prevScroll;if(cliMode())renderBackLabel();
@@ -1073,7 +1082,7 @@
       if(!savedProj||!Array.isArray(savedProj.projects)||!savedProj.projects.length)return;
       const savedThread=JSON.parse(localStorage.getItem('workanywhere-swr-thread')||'null');
       if(savedThread?.id&&Array.isArray(savedThread.messages))threadCache.set(savedThread.id,{messages:savedThread.messages,nextCursor:savedThread.nextCursor||null});
-      projects=savedProj.projects;
+      projects=savedProj.projects;applyArchived(savedProj.archived_projects);
       configureWorkspace(savedProj);
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread}
@@ -1099,20 +1108,23 @@
     projectBusy=true;
     try{
       const data=await api('/api/codex/projects'),next=data.projects||[];configureWorkspace(data);
-      persistWorkspaceSnapshot(data);
+      applyArchived(data.archived_projects);persistWorkspaceSnapshot(data);
       updateActivity(next);
-      // The set of folded groups is part of the fingerprint: new activity alone can move a group in or out of the older group.
-      // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
-      // The CLI workspace lists the picked tool's folders, so the fingerprint folds the same groups the sidebar shows.
+      // The set of archived groups is part of the fingerprint: another device can archive a group, and a task can empty one.
+      // The order among groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
+      // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(cliMode()?folderProjects(scopedNext):scopedNext).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;setConnection(data.device?data.device+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
       if(changed||!background)renderSidebar();
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();await loadHistory(false,true)}else await showThread(false)}
       if(changed||!background)refreshNewProjects();
-    }catch(error){setConnection('电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
+    }catch(error){
+      // The cloud answers with the archive even while the computer is offline.
+      if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();renderSidebar()}
+      setConnection('电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
