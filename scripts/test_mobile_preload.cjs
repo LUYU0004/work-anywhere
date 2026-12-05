@@ -318,6 +318,19 @@ async function staleCacheGap(browser,backend){
  }finally{await context.close()}
 }
 
+// An IndexedDB open that never answers (seen on iOS WebKit) counts as no IndexedDB: prefetching and sign-out go on.
+async function hangingIndexedDb(browser){
+ const {context,page,server,errors}=await start(browser,[thread(1),thread(2)]);
+ try{
+  await context.addInitScript(()=>{IDBFactory.prototype.open=function(){return {}}});
+  await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length===1);
+  await until(()=>server.threadRequests(tid(1)).length&&server.threadRequests(tid(2)).length,'prefetching once the open gives up',6000);
+  await openSession(page,tid(1));await page.waitForSelector(`[data-message-id="m-${tid(1)}"]`);
+  await page.evaluate(()=>$('signOut').click());await page.waitForURL('**/login');
+  assert.deepEqual(errors,[]);
+ }finally{await context.close()}
+}
+
 async function withoutIndexedDb(browser){
  const {context,page,errors}=await start(browser,[thread(1)]);
  try{
@@ -338,6 +351,7 @@ async function withoutIndexedDb(browser){
   await reopening(browser);
   await localCache(browser);
   await withoutIndexedDb(browser);
+  await hangingIndexedDb(browser);
   await backgroundPrefetch(browser);
   await twoMachines(browser);
   await staleCacheGap(browser,'codex');

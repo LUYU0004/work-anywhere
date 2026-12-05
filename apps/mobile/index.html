@@ -453,12 +453,15 @@
   function listedTime(id){const found=findThread(id);return found?activityTime(found.thread):0}
   function threadDb(){
     return threadDbOpen??=new Promise(resolve=>{
+      // An open that never answers (seen on iOS WebKit) counts as no IndexedDB for this page load; a late connection is closed.
+      let settled=false;const done=db=>{if(settled){db?.close();return}settled=true;resolve(db)};
+      setTimeout(()=>done(null),2000);
       try{
         const request=indexedDB.open('workanywhere',1);
         request.onupgradeneeded=()=>request.result.createObjectStore('threads',{keyPath:'id'}).createIndex('usedAt','usedAt');
-        request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>db.close();resolve(db)};
-        request.onerror=()=>resolve(null);
-      }catch{resolve(null)}
+        request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>db.close();done(db)};
+        request.onerror=()=>done(null);
+      }catch{done(null)}
     });
   }
   function storeThread(id){
