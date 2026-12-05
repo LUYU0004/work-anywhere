@@ -149,17 +149,18 @@
     .bubble.command.streaming .role::before{content:"";width:6px;height:6px;border-radius:50%;background:#4cc38a;flex:none;animation:stream-pulse 1.2s ease-in-out infinite}
     .bubble.command.streaming .role::after{content:"· 执行中";color:#86d6ab;font-weight:500}
     .command-group{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:4px 10px 4px 6px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:12px;line-height:1.4;text-align:left}
-    .command-group:hover{background:var(--surface-hover)}
     .command-group-arrow{flex:none;width:14px;height:14px;transition:transform .15s}
     .command-group[aria-expanded="true"] .command-group-arrow{transform:rotate(90deg)}
     .command-group-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .command-group.running .command-group-text::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--ok-dot);vertical-align:middle;animation:stream-pulse 1.2s ease-in-out infinite}
     .bubble.command[data-fold="hidden"]{display:none}
     .bubble.command[data-fold="line"]{min-height:32px;padding:6px 10px 6px 26px;max-height:none;overflow:hidden;border-color:transparent;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
-    .bubble.command[data-fold="line"]:hover{background:var(--surface-hover)}
     .bubble.command[data-fold="line"] .role{display:none}
     .bubble.command[data-fold="line"] .message-body{white-space:pre;overflow:hidden;text-overflow:ellipsis;max-height:1.5em}
     .bubble.command[data-fold="open"]{cursor:pointer}
+    /* Expanded items hug their summary row instead of taking the 20px gap between messages. */
+    .bubble.command[data-fold="line"]{margin-top:-16px}.bubble.command[data-fold="open"]{margin-top:-12px}
+    @media(hover:hover){.command-group:hover,.bubble.command[data-fold="line"]:hover{background:var(--surface-hover)}}
     @media(max-width:700px){.command-group{min-height:44px}}
     .bubble.turn-end{align-self:stretch;max-width:none;display:flex;align-items:center;gap:12px;border:0;border-radius:0;background:transparent;padding:0;margin-top:6px;text-align:center;color:var(--muted);font-size:12px}
     .bubble.turn-end:before,.bubble.turn-end:after{content:"";flex:1;height:1px;background:var(--line)}
