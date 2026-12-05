@@ -18,7 +18,7 @@
 - CLI 模式的回复请求固定为 `mode: 'queue'`、`confirmed: true`；新建请求固定为 `mode: 'immediate'`、`confirmed: true`。
 - CLI 模式的流程里不调用 `alert()`。
 - 新增样式只使用主题已有变量（`--warn`、`--warn-soft`、`--warn-line`、`--ink`、`--search-bg`、`--search-border`），不写死颜色。
-- 界面文字逐字使用：「发送」「排队发送」「在网页继续」「发送失败：」「＋ 新建任务」「新建任务」「开始执行」「工具」「模型」「默认」「电脑未连接 · 重试」「‹ 会话」「‹ 会话 · N」「继续你的工作」「Work Anywhere」。
+- 界面文字逐字使用：「发送」「排队发送」「在网页继续」「发送失败：」「＋ 新建会话」「新建任务」「开始执行」「工具」「模型」「默认」「电脑未连接 · 重试」「‹ 会话」「‹ 会话 · N」「继续你的工作」「Work Anywhere」。
 - `apps/mobile/index.html` 保持 CRLF 换行；每个任务提交前执行下面的「换行规范化」。
 
 ## 开始之前
@@ -485,11 +485,7 @@ Expected: FAIL，`AssertionError [ERR_ASSERTION]: Expected values to be strictly
 const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
 ```
 
-把 `$('newButton').textContent='＋ 新建 '+agentName+' 任务';` 替换为
-
-```js
-$('newButton').textContent=cliMode()?'＋ 新建任务':'＋ 新建 '+agentName+' 任务';
-```
+侧栏按钮 `#newButton` 不改：main 的 f902eed 已让它在两种工作区都固定为「＋ 新建会话」，`configureProvider` 不再设置它的文字。
 
 把 `$('newDialog').querySelector('h2').textContent='新建 '+agentName+' 任务';` 替换为
 
