@@ -202,3 +202,20 @@ git -c core.whitespace=cr-at-eol diff --check
 验证：新增的桥接测试（列表区分本机工具运行与网页任务运行）和 `scripts/test_mobile_cli_send.cjs` 新增段落（按钮禁用、Enter 不发送、运行结束后恢复、切到其他会话恢复）都先确认在修改前失败。Python 测试 71 项、浏览器测试 19 个全部通过。未截图检查外观。
 
 已部署（2026-12-05）：217 与 218 都发布了 `services/bridge/claude_bridge.py` 并在无运行或排队任务时重启，部署前两台运行的都是 main 上一版（14f5610），备份在 `~/.local/share/workanywhere/backup-20261205T170356-terminal-busy/`。重启后 217 的桥接立即把几条正在终端里运行的 Claude 会话标为 `external_active`（会话文件 10 秒内有写入）。云端用 `scripts/publish_cloud.py --deploy --from-head` 在 main（df34df6）上发布，发布前确认线上只有 `apps/mobile/index.html` 与 main 不同；云端备份 `jonty-20261205T170514-498e27`。
+
+## 2026-12-05 CLI 工作区恢复顶部工具切换
+
+「CLI 模式简化」（`dabe0b5`）在 CLI 工作区隐藏了侧栏顶部的 Codex / Gemini / Claude 切换栏，会话列表改为三个工具按文件夹合并。Jonty 要求恢复原样：保留顶部三个按钮，列表只列当前选中工具的会话。
+
+现在 CLI 工作区：
+
+- 侧栏顶部显示工具切换栏，未就绪的工具不可点；选中的工具记在 `localStorage` 的 `workanywhere-provider`，新建会话对话框默认选它。
+- 项目分组只列当前工具的项目，仍按文件夹分组（同名文件夹显示上级目录），折叠只数当前工具的文件夹；搜索只搜当前工具。
+- 「正在运行」「已结束 · 未读」两个分区和手机返回按钮上的未读数仍覆盖所有工具。
+- 刷新、运行摘要按钮和侧栏底部仍隐藏，新建会话仍在一个对话框里选工具、项目和模型。Windows Codex 桌面版工作区不变。
+
+改动：`apps/mobile/index.html`（不再隐藏 `#providerSwitch`；`visibleProjects()` 在 CLI 工作区按当前工具过滤；侧栏按文件夹分组时只用当前工具的项目；侧栏重绘指纹中的折叠集合也按当前工具计算）；`apps/mobile/README.md`。
+
+验证：改写 `scripts/test_mobile_providers.cjs`、`scripts/test_mobile_cli_list.cjs`、`scripts/test_mobile_project_fold.cjs` 的 CLI 部分，三者先确认在修改前失败（切换栏不可见）。折叠测试新增一项：当前工具的折叠集合变化而所有工具合计的折叠集合不变时侧栏要重绘；把指纹改回按所有工具计算会使该项失败。20 个浏览器测试全部通过（Playwright 1.58.2，本机 Chromium），Python 测试 70 项通过；桌面 1280 与手机 390 宽度截图检查切换栏显示正常。
+
+部署要求：只发布 `apps/mobile/index.html`，桥接不重启。
