@@ -367,3 +367,15 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 - 网页：发布前线上与上一版 main 一致，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希与该提交一致，云端备份 `jonty-20261206T012733-64d307`。
 - 218：替换 `claude_bridge.py`、`native_sessions.py` 并重启，备份 `backup-20261206T012757-gemini-history`。218 的 `/tmp/__pycache__` 属于别的用户，`py_compile` 在那里写不了缓存，改为在 `~/.cache` 下的私有目录暂存，用 `compile()` 检查语法。
 - 217：原来排队的 `workanywhere-deploy-no-timeout`（`8edfa72`）已停止，因为 `5fe0129` 包含它；改为 `systemd-run --user --unit=workanywhere-deploy-gemini-history deploy-bridge-when-idle.sh 5fe0129 gemini-history`，等没有任务在跑时替换并重启。结果看 `~/.local/share/workanywhere/deploy-*.log`。
+
+## 2026-12-06 停止按钮
+
+设计见 `docs/superpowers/specs/2026-12-06-stop-button-design.md`，按官方应用的做法：CLI 工作区里会话有网页任务在跑时，输入框为空则发送按钮为「■ 停止」，有文字则为「排队发送」并在旁边显示小的停止按钮 `#stop`。终端运行中的会话和 Windows（`provider: 'codex'`）工作区没有停止入口。
+
+- 桥接 `POST /threads/<id>/stop`（`stop_thread()`）：等待中的任务标 `cancelled`、`dropped` 并按顺序返回文字；运行中的任务记 `cancel_requested`，Codex 发 `turn/interrupt`（turn id 来自 `turn/start` 的结果，写 stdin 加锁），其他对进程组发 SIGTERM，`STOP_GRACE`（10 秒）后仍在则 SIGKILL。进程登记在 `RUNNING`；`claim_job` 之后、进程启动前收到的停止，在启动后立即执行。结束状态为 `cancelled`，加 `turn_interrupted`「已停止」；会话文件里没有这一行，`/threads` 在最近一次实际运行的任务被停止时把它补在末尾。`prune_jobs` 也清理 `cancelled`。
+- 云端 `POST /api/codex/threads/<id>/stop`：与发送消息相同的来源和 JSON 检查，按 `machine` 转发。
+- 网页 `stopTask()`：返回的排队文字用空行连接放回输入框（在已输入内容之前）；任务跟踪把 `cancelled` 当作结束状态，移除对应的待发气泡，不提示失败。顺带修复：打开会话清空输入框后按钮状态没有刷新。
+
+验证：桥接新增 4 项、云端新增 1 项，网页新增 `scripts/test_mobile_stop.cjs`，均先确认修改前失败；`test_mobile_cli_send.cjs` 中运行中会话的按钮文字按新行为改为「■ 停止」。Python 测试 118 项、`services/api` 测试、全部浏览器测试通过；亮色、暗色 390 宽度截图检查。
+
+已部署（2026-12-06）：main（`323c1de`）。218 桥接替换 `claude_bridge.py` 并重启（备份 `backup-20261206T020820-stop-button`）；217 由 `deploy-bridge-when-idle.sh 323c1de stop-button` 在空闲时替换。网页和 `app.py` 用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `bbf26e3` 一致，云端备份 `jonty-20261206T020843-18a58b`。217 桥接更新前，在 217 上点停止会提示「停止失败」。
