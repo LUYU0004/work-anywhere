@@ -283,3 +283,5 @@ main 上原本就有的两个滚动问题，与折叠无关，这次没有改：
 - 加载到最早一页时，「加载更早的消息」按钮隐藏，视图上移约 52px。
 
 部署只需发布 `apps/mobile/index.html`，桥接不重启。
+
+已部署（2026-12-05 21:48）：在 main（`beec94d`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希都与该提交一致。发布前发现线上 `index.html`（sha256 `ba17c036…`）已不是 21:00 发布的 main 版本，本机所有提交、worktree 和 GitHub `origin` 里都找不到它，其余 7 个文件仍与 main 一致；推测是从这台机器以外发布的。Jonty 要求更新后，用 `--prepare` 接受当时的线上版本再发布，被替换的文件在云端备份 `jonty-20261205T214841-ec32ed` 里，需要时由管理员取回合并。
