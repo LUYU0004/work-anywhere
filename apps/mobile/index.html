@@ -349,7 +349,7 @@
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop{animation:none}}
-    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode #refresh,.cli-mode #runningSummary,.cli-mode .side-foot,.cli-mode #providerSwitch{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
+    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode #refresh,.cli-mode #runningSummary,.cli-mode .side-foot{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
   </style>
 </head>
 <body>
@@ -373,6 +373,7 @@
     <div id="composerWrap" class="composer-wrap hidden">
       <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note">这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。</div>
+      <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div>
       <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div class="usage-box"><div id="usage" class="usage" role="status"></div><div class="usage-bar"><span id="usageBar"></span></div></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
@@ -475,8 +476,8 @@
   // The 217 workspace runs CLI tools through claude_bridge.py ('multi'); the Windows workspace runs Codex Desktop.
   // Only the CLI workspace gets the simplified flows; the Codex Desktop page stays as it was.
   function cliMode(){return workspaceProvider==='multi'}
-  // Both workspaces list every project: the CLI workspace shows all of its tools together.
-  function visibleProjects(){return projects}
+  // The CLI workspace lists the projects of the tool picked in the top bar.
+  function visibleProjects(){return cliMode()?projects.filter(p=>p.provider===activeProvider):projects}
   function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog(true);return}const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
   // CLI workspaces pick the tool, project and model in the new-task dialog and start without a confirmation step.
   let newTool=null,newRoot=null;
@@ -909,10 +910,13 @@
   }
   // agy cannot resume a conversation saved by the Antigravity desktop app, so the composer
   // starts a new web session that carries it on instead of replying in place.
+  // A session running in a terminal or editor on the computer takes nothing from the web, not even a queued reply.
   function refreshComposerMode(){
-    const handoff=Boolean(selectedThread?.desktop_only);
+    const handoff=Boolean(selectedThread?.desktop_only),terminal=!handoff&&cliMode()&&Boolean(selectedThread?.external_active);
     $('handoffNote').classList.toggle('hidden',!handoff);
-    $('send').textContent=handoff?'在网页继续':(cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count)?'排队发送':'发送');
+    $('terminalNote').classList.toggle('hidden',!terminal);
+    $('send').disabled=terminal||directBusy;
+    $('send').textContent=handoff?'在网页继续':terminal?'终端运行中':(cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count)?'排队发送':'发送');
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   function highlightActiveThread(id){
@@ -1041,7 +1045,7 @@
       if(!items.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+items.length;section.append(head);
       for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
     }
-    const {listed,older}=query?{listed:[],older:[]}:foldProjects(cliMode()?folderProjects():visibleProjects());
+    const {listed,older}=query?{listed:[],older:[]}:foldProjects(cliMode()?folderProjects(visibleProjects()):visibleProjects());
     fragment.append(...listed.map(projectGroup));
     if(older.length)fragment.append(olderProjectsGroup(older.map(projectGroup)));
     if(visibleProjects().length||fragment.childNodes.length)nav.replaceChildren(fragment);
@@ -1150,8 +1154,9 @@
       updateActivity(next);
       // The set of folded groups is part of the fingerprint: new activity alone can move a group in or out of the older group.
       // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
-      // The CLI workspace folds folders across every tool, so the fingerprint folds the same groups the sidebar shows.
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(cliMode()?folderProjects(next):next).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      // The CLI workspace lists the picked tool's folders, so the fingerprint folds the same groups the sidebar shows.
+      const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(cliMode()?folderProjects(scopedNext):scopedNext).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=multiMachine()?machineLabel():data.device;setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
@@ -1349,7 +1354,7 @@
     const source=request.threadId||request.continueFrom||null,movedAway=()=>!!source&&selectedThread?.id!==source;
     try{const data=await api(submitPath(request),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode,request)});if(movedAway())followInBackground(data,request);else{onAccepted();await afterSubmit(data,request)}}
     catch(error){showError('发送失败：'+error.message+(movedAway()?'（会话「'+request.title+'」）':''))}
-    finally{directBusy=false;button.disabled=false}
+    finally{directBusy=false;button.disabled=false;refreshComposerMode()}
   }
   // The user opened another session while the send was on its way: follow the job without touching the open view.
   // Only a session that is already cached keeps the message; a cache holding it alone would hide the older history.

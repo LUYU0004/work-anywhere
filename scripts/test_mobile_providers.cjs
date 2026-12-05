@@ -1,7 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
-// The Codex Desktop workspace keeps its tool bar; the CLI workspace ('multi') drops it, lists every tool's
-// projects together and picks the tool when a task is created.
+// Both workspaces keep the tool bar on top. On the CLI workspace ('multi') it picks whose projects are listed;
+// a new task still picks its tool in the dialog.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
@@ -24,8 +24,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
   modelList=[{id:'default',name:'Claude default',provider:'claude'},{id:'sonnet',name:'Sonnet',provider:'claude'},{id:'default',name:'Codex default',provider:'codex'},{id:'gpt-test',name:'GPT test',provider:'codex'}];
   configureWorkspace({provider:'multi',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini · 待登录',ready:false}]});renderSidebar();refreshNewProjects();
  });
- assert.equal(await page.locator('#providerSwitch').isVisible(),false,'no tool bar on the CLI workspace');
- assert.deepEqual(await page.locator('.project summary .project-name').allTextContents(),['robot_rl','mat_llm'],'every tool\'s projects are listed together');
+ assert(await page.locator('#providerSwitch').isVisible(),'the CLI workspace keeps its tool bar');
+ assert(await page.locator('#providerSwitch [data-provider="gemini"]').isDisabled(),'a tool that is not ready cannot be picked');
+ await page.locator('#providerSwitch [data-provider="claude"]').click();
+ assert.deepEqual(await page.locator('.project summary .project-name').allTextContents(),['mat_llm'],'only the picked tool\'s projects are listed');
+ await page.locator('#providerSwitch [data-provider="codex"]').click();
+ assert.deepEqual(await page.locator('.project summary .project-name').allTextContents(),['robot_rl']);
  await page.locator('.project summary').first().click();await page.getByRole('button',{name:'Codex history',exact:true}).click();
  assert.equal(await page.locator('#threadTitle').innerText(),'Codex history');
  assert.equal(await page.locator('#modelSelect option[value="sonnet"]').count(),0);
@@ -35,6 +39,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#newTool [aria-pressed="true"]').getAttribute('data-provider'),'codex','the last tool used is the default');
  assert.equal(await page.locator('#newProject').inputValue(),'codex-project');
  await page.click('#newCancel');await page.setViewportSize({width:320,height:700});assert(await page.evaluate(()=>document.documentElement.scrollWidth===320));
- assert.deepEqual(errors,[]);console.log('PASS: Codex Desktop keeps its tool bar; CLI lists every tool\'s projects together, filters models by the open session, offers only ready tools for new tasks, 320px');
+ assert.deepEqual(errors,[]);console.log('PASS: both workspaces keep the tool bar; CLI lists the picked tool\'s projects, filters models by the open session, offers only ready tools for new tasks, 320px');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -662,6 +662,22 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.submit(tid, mode='queue')
 
+    def test_listing_marks_sessions_running_in_a_local_tool(self):
+        # Both sessions show as running, but only the web job can take a queued reply,
+        # so the page needs to tell them apart.
+        b = self.bridge
+        b.MULTI = True
+        web = self.submit()
+        b.STATE['jobs'][web['job_id']]['status'] = 'running'
+        local = '0b8e7c1e-0000-4000-8000-000000000001'
+        (Path(self.tmp.name) / (local + '.jsonl')).write_text('')
+        with patch.object(b.native_sessions, 'discover', return_value=[self._native_claude(local, time.time(), True)]):
+            b.refresh_native()
+        self.assertEqual(self._thread_status(local)['runtime_phase'], 'running')
+        self.assertIs(self._thread_status(local).get('external_active'), True)
+        self.assertEqual(self._thread_status(web['thread_id'])['runtime_phase'], 'running')
+        self.assertNotIn('external_active', self._thread_status(web['thread_id']))
+
     def test_explicit_codex_in_progress_status_is_never_suppressed(self):
         b = self.bridge
         b.MULTI = True
