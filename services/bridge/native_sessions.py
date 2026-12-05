@@ -214,7 +214,11 @@ def discover():
         if history_db.exists():
             try:
                 with closing(sqlite3.connect(history_db.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
-                    active = {r[0] for r in db.execute("SELECT DISTINCT thread_id FROM thread_turns WHERE status='inProgress' AND completed_at IS NULL")}
+                    # Codex can leave a turn 'inProgress' forever when it is killed mid-turn.
+                    # A thread runs one turn at a time, so only its newest turn can be live.
+                    active = {r[0] for r in db.execute(
+                        "SELECT thread_id FROM thread_turns t WHERE status='inProgress' AND completed_at IS NULL"
+                        " AND rollout_ordinal=(SELECT MAX(rollout_ordinal) FROM thread_turns WHERE thread_id=t.thread_id)")}
                 for item in found:
                     if item['provider'] == 'codex':
                         item['external_active'] = item['id'] in active
