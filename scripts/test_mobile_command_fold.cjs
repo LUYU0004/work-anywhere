@@ -111,6 +111,27 @@ async function checkExpand(page){
  assert.equal(await fold(page,'c1'),'hidden');
  assert.equal(await head.getAttribute('aria-expanded'),'false');
 }
+async function checkRunning(page){
+ await open(page,T1);
+ const last=()=>page.locator('#messages > .command-group').last();
+ const lastText=()=>last().locator('.command-group-text').textContent();
+ t1Status='active';
+ await page.evaluate(()=>{selectedThread.status={type:'active'};renderActivity()});
+ assert.deepEqual(await heads(page),['运行了 3 条命令','读了 1 个文件 · 改了 1 个文件'],'runs followed by a reply are finished');
+ const stream=data=>page.evaluate(data=>handleStreamEvent({thread_id:selectedThread.id,role:'command',phase:'command',...data}),data);
+ await stream({op:'delta',id:'job:tool:1',delta:'▶ Bash'});
+ await page.waitForFunction(()=>document.querySelectorAll('#messages > .command-group').length===3);
+ assert.equal(await lastText(),'正在运行 · ▶ Bash');
+ assert.equal(await last().evaluate(node=>node.classList.contains('running')),true);
+ await stream({op:'done',id:'job:tool:1',final_id:'job:tool:1',text:'$ pytest -q'});
+ await page.waitForFunction(()=>document.querySelector('#messages > .command-group:last-of-type .command-group-text')?.textContent==='正在运行 · $ pytest -q');
+ await stream({op:'done',id:'job:tool:1',final_id:'job:tool:1',text:'$ pytest -q\n3 passed'});
+ assert.equal(await lastText(),'正在运行 · $ pytest -q','the label uses the first line only');
+ t1Status='idle';
+ await page.evaluate(()=>{selectedThread.status={type:'idle'};renderActivity()});
+ await page.waitForFunction(()=>!document.querySelector('#messages > .command-group.running'));
+ assert.equal(await lastText(),'运行了 1 条命令');
+}
 
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
@@ -121,6 +142,7 @@ async function checkExpand(page){
    await checkSummaries(page,'multi phone');
    assert((await page.locator('#messages > .command-group').first().boundingBox()).height>=44,'phone summary rows are at least 44px tall');
    await checkExpand(page);
+   await checkRunning(page);
    // Later tasks add their checks here.
    assert.deepEqual(errors,[]);await page.close();
   }

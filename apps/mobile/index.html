@@ -719,12 +719,13 @@
     return runs;
   }
   function setFoldAttr(node,name,value){if(node.getAttribute(name)===value)return false;node.setAttribute(name,value);return true}
+  function nextMessageAfter(node){let next=node.nextElementSibling;while(next?.classList.contains('command-group'))next=next.nextElementSibling;return next}
   function foldCommands(){
     foldQueued=false;
     const box=$('messages');if(!box)return;
     const threadId=selectedThread?.id||pendingNewThreadId||null;
     if(threadId!==foldThreadId){foldThreadId=threadId;expandedCommandGroups.clear();openCommands.clear()}
-    const runs=commandRuns(box),keep=new Set();
+    const runs=commandRuns(box),keep=new Set(),running=!!selectedThread&&isRunning(selectedThread);
     for(const run of runs){
       const ids=run.map(node=>node.dataset.messageId).filter(Boolean),expanded=ids.some(id=>expandedCommandGroups.has(id));
       if(expanded)for(const id of ids)expandedCommandGroups.add(id);
@@ -735,8 +736,11 @@
         box.insertBefore(head,run[0]);
       }
       keep.add(head);
-      const text=commandSummary(run),label=head.querySelector('.command-group-text');
+      // A run is live while one of its calls streams, or while the conversation runs and nothing follows the run.
+      const lastNode=run[run.length-1],live=run.some(node=>node.classList.contains('streaming'))||(running&&!nextMessageAfter(lastNode));
+      const text=live?'正在运行 · '+firstLine(lastNode._rawText):commandSummary(run),label=head.querySelector('.command-group-text');
       if(label.textContent!==text)label.textContent=text;
+      if(head.classList.contains('running')!==live)head.classList.toggle('running',live);
       setFoldAttr(head,'aria-expanded',String(expanded));
       for(const node of run){
         const state=expanded?(openCommands.has(node.dataset.messageId)?'open':'line'):'hidden';
@@ -1020,7 +1024,7 @@
     const running=selectedThread&&isRunning(selectedThread),queued=selectedThread?.queued_count||0;
     $('threadActivity').textContent=(selectedThread?.runtime_phase==='waiting'?'等待执行':(running?'运行中':'')+(queued?(running?' · ':'')+'排队 '+queued:''));
     $('threadActivity').classList.toggle('hidden',!running&&!queued);
-    refreshComposerMode();
+    refreshComposerMode();scheduleFoldCommands();
   }
   // agy cannot resume a conversation saved by the Antigravity desktop app, so the composer
   // starts a new web session that carries it on instead of replying in place.
