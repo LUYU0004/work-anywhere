@@ -1,6 +1,6 @@
 """Read the Linux user's native Claude/Codex sessions without modifying their stores."""
 import json
-from collections import ChainMap, OrderedDict
+from collections import ChainMap, OrderedDict, defaultdict
 from contextlib import closing
 import os
 from pathlib import Path
@@ -103,18 +103,39 @@ def _full_transcript_rows(transcript_path, wanted):
 
 
 def _unquote_tool_args(args):
-    """transcript.jsonl stores each tool argument as a JSON-encoded string, such as "\\"/etc/hostname\\""."""
+    """transcript.jsonl stores each tool argument JSON-encoded: "\\"/etc/hostname\\"", or "[{...}]" for a list."""
     if not isinstance(args, dict):
         return args
     decoded = {}
     for name, value in args.items():
-        if isinstance(value, str) and len(value) >= 2 and value[0] == value[-1] == '"':
+        if isinstance(value, str) and value[:1] in ('"', '[', '{'):
             try:
-                value = json.loads(value)
+                parsed = json.loads(value)
             except ValueError:
-                pass
+                parsed = None
+            if isinstance(parsed, (str, list, dict)):
+                value = parsed
         decoded[name] = value
     return decoded
+
+
+def _ask_question_text(args):
+    """What Gemini asked with ask_question. The web cannot answer it; agy then goes on by itself."""
+    questions = args.get('questions') if isinstance(args, dict) else None
+    lines = []
+    for question in questions if isinstance(questions, list) else []:
+        if isinstance(question, dict) and str(question.get('question') or '').strip():
+            lines.append(str(question['question']).strip())
+            lines += ['- ' + str(option).strip() for option in question.get('options') or [] if str(option).strip()]
+    return 'Gemini 提问：' + '\n'.join(lines) + '\n（网页上无法作答，Gemini 会自行继续）' if lines else None
+
+
+def _gemini_tool_record(name, args, key, order):
+    """A tool call as a page message: a question Gemini asks is shown to the user, other tools fold as commands."""
+    question = _ask_question_text(args) if name == 'ask_question' else None
+    if question:
+        return {'id': key, 'role': 'assistant', 'phase': 'commentary', 'text': question, '_order': order}
+    return {'id': key, 'role': 'command', 'phase': 'command', 'text': format_tool_summary(name, args), '_order': order}
 
 
 def _parse_antigravity_transcript_row(row, thread_id, line, full):
@@ -142,8 +163,7 @@ def _parse_antigravity_transcript_row(row, thread_id, line, full):
         for idx, tc in enumerate(tool_calls):
             if not isinstance(tc, dict):
                 continue
-            records.append({'id': f'{key}:tool:{idx}', 'role': 'command', 'text': format_tool_summary(tc.get('name'), tc.get('args')),
-                            'phase': 'command', '_order': line + 0.001 * (idx + 1)})
+            records.append(_gemini_tool_record(tc.get('name'), tc.get('args'), f'{key}:tool:{idx}', line + 0.001 * (idx + 1)))
     elif typ == 'ERROR_MESSAGE':
         err = row.get('content') or row.get('error') or ''
         if isinstance(err, str) and err.strip():
@@ -781,7 +801,7 @@ def codex_binary():
 GEMINI_CLI_STORE = 'antigravity-cli'
 # Listed with every Gemini thread. Bump it when Gemini history ids or contents change shape:
 # the page then replaces its saved copies instead of mixing them with the new ones.
-GEMINI_HISTORY_REV = 3
+GEMINI_HISTORY_REV = 4
 
 
 def _gemini_first_prompt(transcript):
@@ -871,15 +891,22 @@ def _gemini_transcript_records(item, transcript):
     except OSError:
         return [], None
     records = sorted(_parse_antigravity_lines(lines, item['id'], transcript), key=lambda r: r['_order'])
-    # Only the last reply of a turn ends it; the ones before it are notes between steps.
-    last = None
+    # Only the last reply of a turn ends it; the ones before it are notes between steps. An error that
+    # more work follows was retried (agy logs each failed API attempt), so it is a plain note.
+    last, errors = None, []
     for rec in records:
         if rec['role'] == 'user':
-            last = None
-        elif rec['role'] == 'assistant':
-            if last is not None and last['phase'] == 'final_answer':
-                last['phase'] = 'commentary'
-            last = rec
+            last, errors = None, []
+        elif rec['role'] == 'system' and rec.get('phase') == 'turn_failed':
+            errors.append(rec)
+        elif rec['role'] in ('assistant', 'command'):
+            for error in errors:
+                error['phase'] = None
+            errors = []
+            if rec['role'] == 'assistant':
+                if last is not None and last['phase'] == 'final_answer':
+                    last['phase'] = 'commentary'
+                last = rec
     first = None
     for _, text in lines:
         try:
@@ -889,6 +916,92 @@ def _gemini_transcript_records(item, transcript):
         if first is not None:
             break
     return records, first
+
+
+HANDOFF_SEPARATOR = '\n\n---\n新消息：\n'
+
+
+def _visible_prompt(message):
+    """A handoff prompt carries a long note for the agent before what the user typed: show the typed part."""
+    text = message.get('text') or ''
+    if message.get('role') == 'user' and text.startswith('【接续说明】') and HANDOFF_SEPARATOR in text:
+        return {**message, 'text': text.rsplit(HANDOFF_SEPARATOR, 1)[1], 'prompt': message.get('prompt') or text}
+    return message
+
+
+def _drop_joined_finals(messages):
+    """Before 2026-12-06 a web turn with several replies also saved agy's response, which joins them all,
+    as one more reply. Drop that copy and let the turn end on its last reply."""
+    messages = list(messages)
+    for final in [m for m in messages if m['role'] == 'assistant' and m['id'].endswith(':final')]:
+        job = final['id'][:-len(':final')]
+        replies = [i for i, m in enumerate(messages) if m is not final and m['role'] == 'assistant' and m['id'].startswith(job + ':')]
+        if replies and '\n'.join(messages[i]['text'].strip() for i in replies).strip() == final['text'].strip():
+            messages[replies[-1]] = {**messages[replies[-1]], 'phase': 'final_answer'}
+            messages.remove(final)
+    return messages
+
+
+def _split_turns(messages):
+    """Messages before the first prompt, and the turns: each one a prompt and what follows it."""
+    head, turns = [], []
+    for message in messages:
+        if message['role'] == 'user':
+            turns.append([message])
+        elif turns:
+            turns[-1].append(message)
+        else:
+            head.append(message)
+    return head, turns
+
+
+def _turn_ran(turn):
+    return any(message['role'] in ('assistant', 'command') for message in turn[1:])
+
+
+def _merge_bridge_turns(records, own, desktop_only=False):
+    """Put the bridge's copy of each web-run turn (it has the command output) in place of that turn as
+    read from Antigravity.
+
+    Turns pair one by one from the newest back, so terminal turns between web turns stay where they are
+    and a repeated short prompt like "继续" pairs with its latest occurrence. A web turn that never ran has
+    no record in agy to pair with: it stays next to the web turns around it, and is left out of a
+    desktop-app session, which the web cannot run at all.
+    """
+    head, turns = _split_turns(records)
+    own_head, own_turns = _split_turns(own)
+    keys = [_prompt_key(turn[0].get('prompt') or turn[0]['text']) for turn in turns]
+    match, limit = [None] * len(own_turns), len(turns)
+    for index in range(len(own_turns) - 1, -1, -1):
+        turn = own_turns[index]
+        if _turn_ran(turn):
+            key = _prompt_key(turn[0].get('prompt') or turn[0]['text'])
+            found = next((i for i in range(limit - 1, -1, -1) if keys[i] == key), None)
+            if found is not None:
+                match[index] = limit = found
+    before, after, tail = defaultdict(list), defaultdict(list), []
+    for index, turn in enumerate(own_turns):
+        if match[index] is not None:
+            continue
+        later = next((match[n] for n in range(index + 1, len(own_turns)) if match[n] is not None), None)
+        earlier = next((match[n] for n in range(index - 1, -1, -1) if match[n] is not None), None)
+        if later is not None:
+            before[later].append(turn)
+        elif earlier is not None:
+            after[earlier].append(turn)
+        elif not (desktop_only and not _turn_ran(turn)):
+            tail.append(turn)
+    replaced = {found: own_turns[index] for index, found in enumerate(match) if found is not None}
+    merged = list(head)
+    for index, turn in enumerate(turns):
+        for extra in before[index]:
+            merged += extra
+        merged += replaced.get(index, turn)
+        for extra in after[index]:
+            merged += extra
+    for extra in tail:
+        merged += extra
+    return merged + own_head
 
 
 def _prompt_key(text):
@@ -903,24 +1016,30 @@ def gemini_history(item):
     live, first = _gemini_transcript_records(item, transcript) if transcript is not None and transcript.is_file() else ([], None)
     earlier = [] if first == 0 else sorted((r for r in _gemini_indexed_records(item) if first is None or r['_step'] < first),
                                            key=lambda r: r['_step'])
-    records = [{k: v for k, v in r.items() if k not in ('_step', '_order')} for r in earlier + live]
-    # The bridge keeps its own copy of the turns it ran (with command output), which replaces
-    # those turns as read from Antigravity. Match bridge user prompts against the tail of the
-    # records so repeating a short prompt like "继续" never truncates earlier turns.
+    records = [_visible_prompt({k: v for k, v in r.items() if k not in ('_step', '_order')}) for r in earlier + live]
     # Before 2026-12-06 the bridge saved agy's prompt and note steps as commands too.
-    own = [m for m in item.get('messages', []) if not (m['role'] == 'command' and m.get('text') in ('▶ user_input', '▶ system_message'))]
-    own_users = [_prompt_key(m['text']) for m in own if m['role'] == 'user' and m.get('text')]
-    if own_users and records:
-        record_user_positions = [(i, _prompt_key(m['text'])) for i, m in enumerate(records) if m['role'] == 'user']
-        cut = len(records)
-        max_k = min(len(own_users), len(record_user_positions))
-        for k in range(max_k, 0, -1):
-            tail_texts = [t for _, t in record_user_positions[-k:]]
-            if tail_texts == own_users[:k]:
-                cut = record_user_positions[-k][0]
-                break
-        records = records[:cut]
-    return records + own
+    own = _drop_joined_finals([_visible_prompt(m) for m in item.get('messages', [])
+                               if not (m['role'] == 'command' and m.get('text') in ('▶ user_input', '▶ system_message'))])
+    merged = _merge_bridge_turns(records, own, bool(item.get('desktop_only')))
+    return [{k: v for k, v in m.items() if k != 'prompt'} if 'prompt' in m else m for m in merged]
+
+
+def gemini_last_tool_call(native_id):
+    """The newest tool call of a CLI conversation as a page message. agy streams some tools (ask_question)
+    as step_type 'unknown' with neither name nor arguments; the transcript has both."""
+    transcript = HOME / '.gemini' / GEMINI_CLI_STORE / 'brain' / str(native_id) / '.system_generated' / 'logs' / 'transcript.jsonl'
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as handle:
+            lines = list(enumerate(handle))
+    except OSError:
+        return None
+    for line, text in reversed(lines):
+        if '"tool_calls"' not in text:
+            continue
+        calls = [r for r in _parse_antigravity_lines([(line, text)], str(native_id), transcript) if ':tool:' in r['id']]
+        if calls:
+            return {k: v for k, v in calls[-1].items() if k != '_order'}
+    return None
 
 
 def gemini_handoff_context(item):

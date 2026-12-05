@@ -171,6 +171,82 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-2]['text'], 'ok')
 
+    def _run_gemini(self, events, cancel=False):
+        """Run one Gemini web turn whose agy prints the given events; returns (job, thread messages)."""
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        job = b.STATE['jobs'][new['job_id']]
+        if cancel:
+            job['cancel_requested'] = True
+        def process(*args, **kwargs):
+            class Process:
+                pid = 2 ** 22 + 1  # no such process: a stop request finds nothing to signal
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e, ensure_ascii=False) for e in events))
+                def wait(self): return 1 if cancel else 0
+                def poll(self): return 1 if cancel else 0
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=process):
+            b.execute(job)
+        return job, b.STATE['threads'][new['thread_id']]['messages']
+
+    @staticmethod
+    def _gemini_step(index, step_type, state='DONE', **extra):
+        return {'event': 'step_update', 'step_update': {'conversation_id': 'g', 'step_index': index, 'step_type': step_type, 'state': state, **extra}}
+
+    def test_gemini_turn_with_several_replies_ends_on_its_last_reply(self):
+        # agy's result.response joins every reply of the turn; it must not come back as one more bubble.
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'agent_response', text_delta='Starting.'),
+            step(2, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'true'}, 'output': ''}),
+            step(3, 'agent_response', text_delta='DONE'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'Starting.\nDONE\n'}}])
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual([(m['phase'], m['text']) for m in messages if m['role'] == 'assistant'],
+                         [('commentary', 'Starting.'), ('final_answer', 'DONE')])
+
+    def test_stopping_a_gemini_turn_keeps_the_step_in_progress(self):
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'agent_response', 'ACTIVE', text_delta='我先跑一下'),
+            step(2, 'tool', 'ACTIVE', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'sleep 30'}}),
+            {'event': 'result', 'result': {'status': 'ERROR', 'error': 'interrupted'}}], cancel=True)
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertEqual([(m['id'].split(':', 1)[1], m['role'], m['text']) for m in messages], [
+            ('user', 'user', 'hello'), ('step:1', 'assistant', '我先跑一下'), ('cmd:2', 'command', '$ sleep 30'), ('end', 'system', '已停止')])
+
+    def test_gemini_question_streamed_without_a_name_is_shown_from_the_transcript(self):
+        b = self.bridge
+        step = self._gemini_step
+        question = {'id': 'x', 'role': 'assistant', 'phase': 'commentary', 'text': 'Gemini 提问：红还是蓝？\n- 红\n- 蓝'}
+        with patch.object(b.native_sessions, 'gemini_last_tool_call', return_value=question) as lookup:
+            job, messages = self._run_gemini([
+                {'event': 'init', 'conversation_id': 'g'},
+                step(1, 'unknown', 'ACTIVE'),
+                step(1, 'unknown'),
+                step(2, 'agent_response', text_delta='没有选，我选红'),
+                {'event': 'result', 'result': {'status': 'SUCCESS', 'response': '没有选，我选红'}}])
+        lookup.assert_called_once_with('g')
+        self.assertEqual([(m['role'], m['text']) for m in messages if m['role'] != 'system'],
+                         [('user', 'hello'), ('assistant', 'Gemini 提问：红还是蓝？\n- 红\n- 蓝'), ('assistant', '没有选，我选红')])
+        self.assertNotIn('▶ unknown', [m['text'] for m in messages])
+
+    def test_stopping_a_queued_handoff_gives_back_what_the_user_typed(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        with b.LOCK:
+            new = b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertTrue(b.STATE['jobs'][new['job_id']]['input_text'].startswith('【接续说明】'))
+        self.assertEqual(b.stop_thread(new['thread_id'])['cancelled'], ['再采一批数据'])
+
     def test_gemini_turn_keeps_real_tool_calls_with_their_commands(self):
         # Events as agy 2026-12 sends them: the command and its output sit in tool_info, and the
         # user_input / system_message steps are the prompt and notes, not actions.

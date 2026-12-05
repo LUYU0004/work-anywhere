@@ -1020,6 +1020,12 @@
         if(!(node._rawText||'').trim())node.remove();
         else{node.dataset.streaming='done';node._shownLen=node._rawText.length;updateBubble(node,role,node._rawText,node.dataset.phase||'',false)}
       }
+      // The saved copy must not bring them back as still being written when the session is reopened.
+      const cached=threadCache.get(activeThreadId);
+      if(cached?.messages.some(item=>item.streaming)){
+        cached.messages=cached.messages.filter(item=>!item.streaming||(item.text||'').trim()).map(item=>item.streaming?{...item,streaming:false}:item);
+        cacheThread(activeThreadId,cached);storeThread(activeThreadId);
+      }
     }
   }
   // With several machines the status line is hidden and each machine's button shows this state instead.
@@ -1585,8 +1591,9 @@
     historyCursor=cached?.nextCursor||null;
     $('older').classList.toggle('hidden',!historyCursor);
     if(cached){
-      const fragment=document.createDocumentFragment();
-      for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming);
+      // A saved stream is still being written only while its session runs; a stop seen elsewhere ends it.
+      const fragment=document.createDocumentFragment(),running=isRunning(selectedThread);
+      for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming&&running);
       $('messages').append(fragment);renderQuestions();scrollToBottom(false);
       // A copy read after the session's last activity already shows the finished turn.
       if(cacheFresh(selectedThread.id)){markViewed(selectedThread.id);queueSync({history:true})}

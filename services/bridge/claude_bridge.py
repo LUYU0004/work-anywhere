@@ -498,7 +498,7 @@ def submit(thread_id, payload, project=None):
             if not source or not source.get('desktop_only') or source.get('provider') != provider or source.get('cwd') != cwd:
                 raise ValueError('要接续的会话不存在或不属于这个项目')
             draft = text
-            text = native_sessions.gemini_handoff_context(source) + '\n\n---\n新消息：\n' + text
+            text = native_sessions.gemini_handoff_context(source) + native_sessions.HANDOFF_SEPARATOR + text
             title = ('接续：' + (source.get('title') or 'Gemini 会话'))[:80]
         if not Path(cwd).is_dir():
             raise ValueError('项目目录已不存在，只能查看历史')
@@ -778,6 +778,15 @@ def execute(job):
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
                                     emit_stream_done(thread_id, msg_id, phase='commentary')
+                        # agy streams some tools (ask_question) with neither name nor arguments; its transcript has them.
+                        elif step_type == 'unknown' and not su.get('tool_name') and not su.get('tool_info'):
+                            found = native_sessions.gemini_last_tool_call(item.get('native_id') or native_id) if su.get('state') == 'DONE' else None
+                            if found:
+                                msg_id = f"{job['id']}:{'ask' if found['role'] == 'assistant' else 'cmd'}:{step_index}"
+                                with LOCK:
+                                    item['messages'].append({**found, 'id': msg_id})
+                                    item['updated_at'] = time.time()
+                                emit_stream_done(thread_id, msg_id, final_text=found['text'], phase=found['phase'], role=found['role'])
                         # The prompt and the notes agy adds for the model are steps too; only actions are commands.
                         elif step_type and step_type not in ('user_input', 'system_message'):
                             msg_id = f"{job['id']}:cmd:{step_index}"
@@ -894,6 +903,15 @@ def execute(job):
                     claude_has_text = False
                 elif event.get('type') == 'result':
                     result = event
+            if provider == 'gemini':
+                # A stopped or broken run ends mid-step: keep what was already streamed of that step.
+                unfinished = sorted([(index, 'assistant', text) for index, text in gemini_steps.items()]
+                                    + [(index, 'command', text) for index, text in gemini_cmd_steps.items()])
+                with LOCK:
+                    for index, role, text in unfinished:
+                        if text.strip():
+                            item['messages'].append({'id': f"{job['id']}:{'step' if role == 'assistant' else 'cmd'}:{index}", 'role': role,
+                                                     'phase': 'commentary' if role == 'assistant' else 'command', 'text': text.strip()[:30000]})
             code = process.wait()
         if stderr_thread is not None:
             stderr_thread.join(timeout=1)
@@ -914,7 +932,8 @@ def execute(job):
             last = next((m for m in reversed(item['messages']) if m['id'] == last_assistant_id), None) if last_assistant_id else None
             if last is None:
                 last = next((m for m in reversed(item['messages']) if m['id'].startswith(job['id']) and m['role'] == 'assistant'), None)
-            if last and (not final or last['text'].strip() == final.strip()):
+            # agy's response joins every reply of the turn, so for Gemini the last stored reply is the answer.
+            if last and (not final or last['text'].strip() == final.strip() or provider == 'gemini'):
                 last['phase'] = 'final_answer'
             elif final:
                 item['messages'].append({'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
@@ -982,7 +1001,7 @@ def stop_thread(thread_id):
         for job in jobs:
             if job['status'] == 'waiting':
                 job['status'], job['dropped'] = 'cancelled', True
-                cancelled.append(job['input_text'])
+                cancelled.append(job.get('draft_text') or job['input_text'])
         running = next((j for j in jobs if j['status'] == 'running'), None)
         handle = None
         if running:
@@ -1117,7 +1136,7 @@ class Handler(BaseHTTPRequestHandler):
                     messages.append(entry)
             messages = list(messages)
             for job in waiting_jobs:
-                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']},
+                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
                              {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
             # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
             note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
