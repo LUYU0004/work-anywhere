@@ -915,8 +915,15 @@
   }
   function projectsByActivity(list){return [...list].sort((a,b)=>latestActivity(b)-latestActivity(a))}
   // One collapsible group per project; null when every task of the project is already listed above.
+  function hasProjectGroup(project){return !project.threads.length||project.threads.some(thread=>!listedAbove(thread))}
+  // The fold rule: only the most recently active groups are listed, and folding a single group would save no row.
+  function foldProjects(list){
+    const groups=projectsByActivity(list).filter(hasProjectGroup);
+    return groups.length>foldAfter+1?{listed:groups.slice(0,foldAfter),older:groups.slice(foldAfter)}:{listed:groups,older:[]};
+  }
   function projectGroup(project){
-    const listed=project.threads.filter(thread=>!listedAbove(thread));if(project.threads.length&&!listed.length)return null;
+    if(!hasProjectGroup(project))return null;
+    const listed=project.threads.filter(thread=>!listedAbove(thread));
     const group=document.createElement('details'),head=document.createElement('summary'),label=document.createElement('span'),count=document.createElement('span'),latest=latestActivity(project);group.className='project';group.dataset.projectId=project.id;
     group.open=openProjects.has(project.id);label.className='project-name';label.textContent=project.name;count.className='project-count';count.textContent=String(listed.length);head.append(label);
     if(latest){const time=document.createElement('span');time.className='project-time';time.dataset.time=String(latest);time.textContent=relativeTime(latest);head.append(time)}
@@ -947,10 +954,9 @@
       if(!scoped.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+scoped.length;section.append(head);
       for(const {project,thread} of scoped)section.append(threadButton(project,thread,true));fragment.append(section);
     }
-    // Folding a single project would save no row, so the older group only appears with two or more.
-    const groups=query?[]:projectsByActivity(visibleProjects()).map(projectGroup).filter(Boolean),fold=groups.length>foldAfter+1;
-    fragment.append(...(fold?groups.slice(0,foldAfter):groups));
-    if(fold)fragment.append(olderProjectsGroup(groups.slice(foldAfter)));
+    const {listed,older}=query?{listed:[],older:[]}:foldProjects(visibleProjects());
+    fragment.append(...listed.map(projectGroup));
+    if(older.length)fragment.append(olderProjectsGroup(older.map(projectGroup)));
     if(visibleProjects().length||fragment.childNodes.length)nav.replaceChildren(fragment);
     else nav.textContent='没有找到 '+agentName+' 项目';
     nav.scrollTop=prevScroll;
@@ -1016,9 +1022,10 @@
       const data=await api('/api/codex/projects'),next=data.projects||[];configureWorkspace(data);
       persistWorkspaceSnapshot(data);
       updateActivity(next);
-      // The project order is part of the fingerprint: new activity alone can move a project in or out of the older group.
+      // The set of folded projects is part of the fingerprint: new activity alone can move a project in or out of the older group.
+      // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
       const scopedNext=next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider);
-      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),projectsByActivity(scopedNext).map(p=>p.id),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(scopedNext).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;setConnection(data.device?data.device+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem('working996-thread'),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();

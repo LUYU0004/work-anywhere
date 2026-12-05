@@ -68,7 +68,9 @@
 **Interfaces:**
 - Produces（页面内全局函数和变量，供以后的 CLI 简化计划使用）：
   - `projectsByActivity(list: Project[]): Project[]` — 按 `latestActivity` 降序返回新数组，不改原数组。
-  - `projectGroup(project: Project): HTMLDetailsElement | null` — 一个项目的 `<details class="project">` 分组；项目的会话全部列在「正在运行」「已结束 · 未读」里时返回 `null`。
+  - `hasProjectGroup(project: Project): boolean` — 项目是否渲染分组：没有会话，或至少一个会话不在「正在运行」「已结束 · 未读」里。
+  - `foldProjects(list: Project[]): {listed: Project[], older: Project[]}` — 折叠规则的唯一来源：按活动排序、过滤出有分组的项目；多于 `foldAfter + 1` 个时前 `foldAfter` 个为 `listed`，其余为 `older`，否则全部 `listed`。
+  - `projectGroup(project: Project): HTMLDetailsElement | null` — 一个项目的 `<details class="project">` 分组；`hasProjectGroup` 为假时返回 `null`。
   - `olderProjectsGroup(groups: HTMLDetailsElement[]): HTMLDetailsElement` — `#olderProjects` 折叠组。
   - `foldAfter = 5`（常量）、`olderProjectsOpen: boolean`（页面变量）。
 
@@ -214,8 +216,15 @@ Expected: FAIL，`AssertionError ... more than six project groups fold the older
 ```js
   function projectsByActivity(list){return [...list].sort((a,b)=>latestActivity(b)-latestActivity(a))}
   // One collapsible group per project; null when every task of the project is already listed above.
+  function hasProjectGroup(project){return !project.threads.length||project.threads.some(thread=>!listedAbove(thread))}
+  // The fold rule: only the most recently active groups are listed, and folding a single group would save no row.
+  function foldProjects(list){
+    const groups=projectsByActivity(list).filter(hasProjectGroup);
+    return groups.length>foldAfter+1?{listed:groups.slice(0,foldAfter),older:groups.slice(foldAfter)}:{listed:groups,older:[]};
+  }
   function projectGroup(project){
-    const listed=project.threads.filter(thread=>!listedAbove(thread));if(project.threads.length&&!listed.length)return null;
+    if(!hasProjectGroup(project))return null;
+    const listed=project.threads.filter(thread=>!listedAbove(thread));
     const group=document.createElement('details'),head=document.createElement('summary'),label=document.createElement('span'),count=document.createElement('span'),latest=latestActivity(project);group.className='project';group.dataset.projectId=project.id;
     group.open=openProjects.has(project.id);label.className='project-name';label.textContent=project.name;count.className='project-count';count.textContent=String(listed.length);head.append(label);
     if(latest){const time=document.createElement('span');time.className='project-time';time.dataset.time=String(latest);time.textContent=relativeTime(latest);head.append(time)}
@@ -238,15 +247,14 @@ Expected: FAIL，`AssertionError ... more than six project groups fold the older
 (c) 在 `renderSidebar()` 里，把从 `for(const project of query?[]:[...visibleProjects()].sort(` 开始、到对应的 `fragment.append(group);` 和循环的 `}` 为止的整段（约 11 行）替换为：
 
 ```js
-    // Folding a single project would save no row, so the older group only appears with two or more.
-    const groups=query?[]:projectsByActivity(visibleProjects()).map(projectGroup).filter(Boolean),fold=groups.length>foldAfter+1;
-    fragment.append(...(fold?groups.slice(0,foldAfter):groups));
-    if(fold)fragment.append(olderProjectsGroup(groups.slice(foldAfter)));
+    const {listed,older}=query?{listed:[],older:[]}:foldProjects(visibleProjects());
+    fragment.append(...listed.map(projectGroup));
+    if(older.length)fragment.append(olderProjectsGroup(older.map(projectGroup)));
 ```
 
 紧随其后的 `if(visibleProjects().length||fragment.childNodes.length)nav.replaceChildren(fragment);` 保持不变。
 
-- [ ] **Step 4: 让活动顺序变化触发重绘**
+- [ ] **Step 4: 让折叠集合变化触发重绘**
 
 约第 1004 行（`loadProjects` 内），把
 
@@ -257,9 +265,10 @@ Expected: FAIL，`AssertionError ... more than six project groups fold the older
 改为
 
 ```js
-      // The project order is part of the fingerprint: new activity alone can move a project in or out of the older group.
+      // The set of folded projects is part of the fingerprint: new activity alone can move a project in or out of the older group.
+      // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
       const scopedNext=next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider);
-      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),projectsByActivity(scopedNext).map(p=>p.id),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(scopedNext).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
 ```
 
 - [ ] **Step 5: 样式**
@@ -301,15 +310,15 @@ Expected: 15 行全部为 `ok`（原有 14 个 + `test_mobile_project_fold.cjs`�
 运行「开始之前」第 4 步，然后：
 
 ```bash
-git diff --check
+git -c core.whitespace=cr-at-eol diff --check
 file apps/mobile/index.html   # 应含 "with CRLF line terminators"
 git add apps/mobile/index.html scripts/test_mobile_project_fold.cjs
 git commit -m "Fold all but the five most recent projects in the sidebar
 
 Projects past the five most recently active wait in a collapsed
 \"更早的项目 · N\" group at the bottom; six or fewer are all listed.
-The list fingerprint now includes the project order, so new activity
-alone moves a project back to the top.
+The list fingerprint now includes the set of folded projects, so new
+activity alone moves a project back to the top.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```

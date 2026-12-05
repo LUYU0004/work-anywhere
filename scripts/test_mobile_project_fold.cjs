@@ -53,6 +53,18 @@ const range=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k);
  assert.deepEqual(await topNames(),['P8','P1','P2','P3','P4'],'a folded project with new activity returns to the top five');
  assert.deepEqual(await olderNames(),['P5','P6','P7']);
 
+ // Two sessions in different listed projects take turns being newest, as terminals do while they write.
+ // Only the folded set matters for a redraw, so the listed groups must stay the same nodes.
+ await page.evaluate(()=>{for(const g of document.querySelectorAll('#projects > details.project'))g.dataset.tag='kept'});
+ for(let k=1;k<=4;k++){
+  const stamp=now+k*10;
+  listing.projects[0].threads[0].updated_at=stamp+(k%2);
+  listing.projects[1].threads[0].updated_at=stamp+1-(k%2);
+  await sync(t=>projects.find(p=>p.id==='p1')?.threads[0].updated_at===t,stamp+(k%2));
+ }
+ assert.equal(await page.locator('#projects > details.project[data-tag="kept"]').count(),5,'reordering among the listed groups does not redraw the sidebar');
+ assert.deepEqual((await olderNames()),['P5','P6','P7']);
+
  await page.locator('#olderProjects > summary').click();
  assert.equal(await olderOpen(),true);
  await groupIn('P6').locator('summary').click();
@@ -75,9 +87,14 @@ const range=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k);
 
  await page.locator('#olderProjects > summary').click();
  assert.equal(await olderOpen(),false);
- await page.locator('#runningTasks .thread').filter({hasText:'Task 7'}).click();
- await page.waitForFunction(()=>selectedThread?.title==='Task 7');
+ // P5 is folded and the test has not opened its group; opening one of its sessions must not expand anything.
+ assert.equal(await groupIn('P5').evaluate(e=>e.open),false);
+ await page.fill('#sessionSearch','Task 5');
+ await page.locator('#searchResults .thread').filter({hasText:'Task 5'}).click();
+ await page.waitForFunction(()=>selectedThread?.title==='Task 5');
+ await page.fill('#sessionSearch','');
  assert.equal(await olderOpen(),false,'opening a session of a folded project does not expand the older group');
+ assert.equal(await groupIn('P5').evaluate(e=>e.open),false,'nor the project group of that session');
 
  await page.locator('#olderProjects > summary').click();
  assert.equal(await olderOpen(),true);
@@ -99,6 +116,12 @@ const range=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k);
  await page.locator('#providerSwitch [data-provider="claude"]').click();
  assert.deepEqual(await topNames(),['P4','P5','P6','P7','P8'],'seven Claude projects: five listed');
  assert.equal(await olderLabel(),'更早的项目 · 2');
+ listing.projects.find(p=>p.id==='p10').threads[0].updated_at=now;
+ await page.evaluate(()=>queueSync({projects:true}));
+ await page.waitForFunction(t=>projects.find(p=>p.id==='p10')?.threads[0].updated_at===t,now);await page.waitForTimeout(150);
+ assert.deepEqual(await topNames(),['P10','P4','P5','P6','P7'],'a folded Claude project with new activity returns to the top five');
+ assert.equal(await olderLabel(),'更早的项目 · 2');
+ assert.deepEqual(await olderNames(),['P8','P9']);
  await page.locator('#providerSwitch [data-provider="codex"]').click();
  assert.equal(await older().count(),0,'three Codex projects need no folding, even with ten projects in all');
  assert.deepEqual(await topNames(),['P1','P2','P3']);
