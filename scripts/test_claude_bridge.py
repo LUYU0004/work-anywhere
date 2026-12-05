@@ -741,6 +741,83 @@ class BridgeTests(unittest.TestCase):
                 b.account_monitor()
         self.assertEqual(calls, ['claude', 'gemini', 'claude', 'gemini'])
 
+    def _preread_sessions(self):
+        """Imported sessions for the pre-read thread: {name: thread id}."""
+        b = self.bridge
+        now = time.time()
+        sessions = {}
+        for name, provider, age, running in [('recent', 'claude', 0, False), ('old_running', 'codex', 3600, True),
+                                             ('old_idle', 'claude', 3600, False), ('gemini', 'gemini', 0, False)]:
+            path = Path(self.tmp.name) / (name + '.jsonl')
+            path.write_text(json.dumps({'uuid': 'u', 'type': 'user', 'message': {'content': name}}) + '\n')
+            os.utime(path, (now - age, now - age))
+            tid = '0b8e7c1e-0000-4000-8000-00000000000' + str(len(sessions))
+            self._imported_thread(tid, provider, b.ROOT, path)
+            if running:
+                b.STATE['jobs']['f' * 31 + str(len(sessions))] = {'id': 'f' * 31 + str(len(sessions)), 'thread_id': tid, 'status': 'running'}
+            sessions[name] = tid
+        self._imported_thread('0b8e7c1e-0000-4000-8000-000000000009', 'claude', b.ROOT, '')  # no session file
+        return sessions
+
+    def _run_prereads(self):
+        b = self.bridge
+        read = []
+        def history(item):
+            read.append((item['id'], b.LOCK._is_owned()))
+            return []
+        with patch.object(b.native_sessions, 'history', side_effect=history):
+            while b.preread_next(block=False):
+                pass
+        return read
+
+    def test_preread_reads_changed_sessions_that_run_or_changed_lately(self):
+        b = self.bridge
+        sessions = self._preread_sessions()
+        b.queue_preread()
+        b.queue_preread()  # a session already waiting is not added twice
+        read = self._run_prereads()
+        self.assertEqual(sorted(read), sorted([(sessions['recent'], False), (sessions['old_running'], False)]),
+                         'only running or recently written Claude/Codex sessions, read without the state lock')
+        b.queue_preread()
+        self.assertEqual(self._run_prereads(), [], 'files unchanged since their pre-read')
+        with (Path(self.tmp.name) / 'recent.jsonl').open('a') as handle:
+            handle.write('{}\n')
+        b.queue_preread()
+        self.assertEqual(self._run_prereads(), [(sessions['recent'], False)])
+
+    def test_preread_failure_is_logged_in_one_line_and_does_not_stop_others(self):
+        b = self.bridge
+        sessions = self._preread_sessions()
+        b.queue_preread()
+        read = []
+        def history(item):
+            if item['id'] == sessions['recent']:
+                raise UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid start byte')
+            read.append(item['id'])
+            return []
+        output = io.StringIO()
+        with patch.object(b.native_sessions, 'history', side_effect=history), patch('sys.stdout', output):
+            while b.preread_next(block=False):
+                pass
+        self.assertEqual(read, [sessions['old_running']])
+        self.assertEqual(output.getvalue(), 'Session pre-read failed: UnicodeDecodeError\n')
+
+    def test_native_monitor_queues_prereads_after_each_refresh(self):
+        b = self.bridge
+        class StopLoop(Exception):
+            pass
+        calls = []
+        def refresh():
+            calls.append('refresh')
+            raise OSError('locked store')
+        output = io.StringIO()
+        with patch.object(b, 'refresh_native', side_effect=refresh), \
+             patch.object(b, 'queue_preread', side_effect=lambda: calls.append('preread')), \
+             patch.object(b.time, 'sleep', side_effect=[None, StopLoop()]), patch('sys.stdout', output):
+            with self.assertRaises(StopLoop):
+                b.native_monitor()
+        self.assertEqual(calls, ['refresh', 'preread', 'refresh', 'preread'])
+
     def test_targeted_save_does_not_push_history_change_to_other_threads(self):
         b = self.bridge
         first = self.submit()

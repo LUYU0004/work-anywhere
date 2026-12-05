@@ -1,13 +1,15 @@
 """Read the Linux user's native Claude/Codex sessions without modifying their stores."""
 import json
-from collections import OrderedDict
+from collections import ChainMap, OrderedDict
 from contextlib import closing
+import os
 from pathlib import Path
 import re
 import sqlite3
 import threading
 import time
 import uuid
+import weakref
 from datetime import datetime
 from urllib.parse import urlsplit, unquote
 
@@ -15,8 +17,11 @@ HOME = Path.home()
 CACHE = {}
 HISTORY_CACHE = OrderedDict()
 HISTORY_CACHE_LOCK = threading.Lock()
-HISTORY_CACHE_LIMIT = 8
-HISTORY_CACHE_BYTES = 8 * 1024 * 1024
+HISTORY_CACHE_LIMIT = 32
+HISTORY_CACHE_BYTES = 64 * 1024 * 1024
+# Claude parse states still in use, so a request and the pre-read thread share one
+# state (and its lock) even after the cache has evicted it.
+CLAUDE_STATES = weakref.WeakValueDictionary()
 USER_REQUEST_RE = re.compile(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', re.DOTALL)
 # An unfinished Codex turn whose transcript has been silent this long is taken to
 # have died. The longest silence measured inside a live turn was ~36 minutes.
@@ -242,12 +247,18 @@ def history(item):
     # SQLite-backed histories (including Gemini's live bridge messages) must be
     # read afresh. File histories can reuse parsed messages while unchanged.
     path = Path(item.get('native_path', ''))
+    key = (item['provider'], item.get('native_id'), str(path))
     if item['provider'] not in ('claude', 'codex') or not path.is_file():
+        if item['provider'] == 'claude':
+            # Let go of a deleted session's open file so its disk space is freed.
+            with HISTORY_CACHE_LOCK:
+                HISTORY_CACHE.pop(key, None)
         return _read_history(item)
     def signature():
         stat = path.stat()
         return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-    key = (item['provider'], item.get('native_id'), str(path))
+    if item['provider'] == 'claude':
+        return _claude_history(key, path)
     stamp = signature()
     with HISTORY_CACHE_LOCK:
         cached = HISTORY_CACHE.get(key)
@@ -258,13 +269,162 @@ def history(item):
     # Do not cache a partial snapshot if the CLI appended while we were reading.
     if signature() == stamp:
         weight = sum(4 * (len(m.get('text', '')) + len(m['id'])) + 512 for m in messages)
-        with HISTORY_CACHE_LOCK:
-            HISTORY_CACHE.pop(key, None)
-            if weight <= HISTORY_CACHE_BYTES:
-                HISTORY_CACHE[key] = (stamp, messages, weight)
-            while (len(HISTORY_CACHE) > HISTORY_CACHE_LIMIT or
-                   sum(entry[2] for entry in HISTORY_CACHE.values()) > HISTORY_CACHE_BYTES):
-                HISTORY_CACHE.popitem(last=False)
+        _cache_history(key, (stamp, messages, weight), weight)
+    return messages
+
+
+def _cache_history(key, entry, weight):
+    with HISTORY_CACHE_LOCK:
+        HISTORY_CACHE.pop(key, None)
+        if weight <= HISTORY_CACHE_BYTES:
+            HISTORY_CACHE[key] = entry
+        while (len(HISTORY_CACHE) > HISTORY_CACHE_LIMIT or
+               sum(e.weight if isinstance(e, _ClaudeHistory) else e[2] for e in HISTORY_CACHE.values()) > HISTORY_CACHE_BYTES):
+            HISTORY_CACHE.popitem(last=False)
+
+
+class _ClaudeHistory:
+    """What has been parsed so far of one Claude session file.
+
+    The file stays open between reads: on 217 an on-access virus scanner makes the
+    first open of a large file after each change take about half a second.
+    """
+    __slots__ = ('lock', 'ident', 'offset', 'tail', 'nodes', 'last', 'stamp', 'messages', 'weight',
+                 'handle', 'closer', '__weakref__')
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.handle = self.closer = None
+        self.reset(None)
+
+    def reset(self, ident):
+        if self.closer:
+            self.closer()
+        self.handle = self.closer = None
+        self.ident, self.offset, self.tail, self.nodes, self.last = ident, 0, b'', {}, None
+        self.stamp, self.messages, self.weight = None, [], 0
+
+    def read(self, path):
+        """The bytes from just before what was parsed (the tail) to the end of the file."""
+        if self.handle is None:
+            # Reset states start at offset 0, so a file replaced since the stat is read whole.
+            self.handle = path.open('rb')
+            self.closer = weakref.finalize(self, self.handle.close)
+            stat = os.fstat(self.handle.fileno())
+            self.ident = (stat.st_dev, stat.st_ino)
+        self.handle.seek(self.offset - len(self.tail))
+        return self.handle.read()
+
+
+def _claude_history(key, path):
+    with HISTORY_CACHE_LOCK:
+        state = CLAUDE_STATES.get(key)
+        if state is None:
+            state = CLAUDE_STATES[key] = _ClaudeHistory()
+    with state.lock:
+        stat = path.stat()
+        stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        if state.stamp != stamp:
+            try:
+                end = _claude_update(state, path, stat)
+            except BaseException:
+                state.reset(None)
+                raise
+            # Remember the signature only for a snapshot read exactly as it was stat'ed.
+            state.stamp = stamp if end == stat.st_size else None
+        messages, weight = state.messages, state.weight
+    _cache_history(key, state, weight)
+    return messages
+
+
+def _claude_node(row):
+    """uuid and (parentUuid, type, isMeta, text, stop_reason) of a row _read_history() keeps, else None."""
+    if row.get('isSidechain') or not row.get('uuid'):
+        return None
+    role, meta, text, stop = row.get('type'), bool(row.get('isMeta')), '', None
+    if role in ('user', 'assistant') and not meta:
+        message = row.get('message', {})
+        if isinstance(message, dict):
+            text, stop = text_parts(message.get('content'))[:30000], message.get('stop_reason')
+    return row['uuid'], (row.get('parentUuid'), role, meta, text, stop)
+
+
+def _claude_ingest(lines, nodes, last, weights=None):
+    # Text-mode reading splits lines the way bytes.splitlines() does, and decoding
+    # errors are raised outside the JSON try block, exactly as _read_history() does.
+    for raw in lines:
+        line = raw.decode('utf-8')
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        node = _claude_node(row)
+        if node is None:
+            continue
+        uid, value = node
+        if weights is not None:
+            old = nodes.get(uid)
+            weights[0] += _node_weight(value) - (_node_weight(old) if old else 0)
+        nodes[uid] = value
+        if value[1] in ('user', 'assistant'):
+            last = uid
+    return last
+
+
+def _node_weight(node):
+    return 4 * len(node[3]) + 400
+
+
+def _claude_update(state, path, stat):
+    """Parse what was appended since the last call; return the byte offset read up to."""
+    ident = (stat.st_dev, stat.st_ino)
+    if ident != state.ident or stat.st_size < state.offset:
+        state.reset(ident)
+    data = state.read(path)
+    if not data.startswith(state.tail):
+        # Rewritten in place: what was read before is no longer there.
+        state.reset(ident)
+        data = state.read(path)
+    else:
+        data = data[len(state.tail):]
+    cut = data.rfind(b'\n') + 1
+    complete, partial = data[:cut], data[cut:]
+    if complete:
+        weights = [state.weight]
+        state.last = _claude_ingest(complete.splitlines(), state.nodes, state.last, weights)
+        state.weight = weights[0]
+        state.offset += cut
+        state.tail = (state.tail + complete)[-64:]
+    nodes, last = state.nodes, state.last
+    if partial:
+        # A full read also parses the unfinished last line; it may already be a whole row.
+        overlay = {}
+        try:
+            last = _claude_ingest(partial.splitlines(), overlay, last)
+        except UnicodeDecodeError:
+            overlay = {}
+            last = state.last
+        if overlay:
+            nodes = ChainMap(overlay, nodes)
+    state.messages = _claude_messages(nodes, last)
+    return state.offset + len(partial)
+
+
+def _claude_messages(nodes, last):
+    # Follow the current leaf's parent chain so rewound branches are not duplicated.
+    chain = []
+    visited = set()
+    while last and last in nodes and last not in visited:
+        visited.add(last)
+        chain.append(last)
+        last = nodes[last][0]
+    messages = []
+    for uid in reversed(chain):
+        _, role, meta, text, stop = nodes[uid]
+        if role not in ('user', 'assistant') or meta or not text:
+            continue
+        phase = 'final_answer' if stop == 'end_turn' else 'commentary'
+        messages.append({'id': uid, 'role': role, 'text': text, 'phase': phase if role == 'assistant' else None})
     return messages
 
 
