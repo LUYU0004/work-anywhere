@@ -167,4 +167,6 @@ git -c core.whitespace=cr-at-eol diff --check
 - iOS：图标源文件是 `apps/ios/AppIcon.svg`（渐变底 + 白色轨道），用 `node scripts/render_app_icon.cjs` 渲染成 `AppIcon.png`；`create_project.py` 不再依赖 Pillow。新图标需要在 Xcode 重新编译安装后才会出现在手机上。
 - 测试：新增 `scripts/test_mobile_logo.cjs`、`scripts/test_app_icon.py`。
 
-部署要求：只发布 `apps/mobile/index.html`（`scripts/publish_cloud.py --deploy`），发布前与用户确认；bridge 不重启。
+验证：Python 测试 63 项通过（新增 2 项），16 个浏览器测试全部通过；三套主题 × 1440/390 截图自查，侧栏和空白页元素位置与改动前逐一比对一致；`git diff --check` 无问题。
+
+部署要求：只发布 `apps/mobile/index.html`，bridge 不重启。先合并到 main，再运行无参数的 `scripts/publish_cloud.py`，确认线上与本地只有 `apps/mobile/index.html` 不同，然后在 main 上运行 `scripts/publish_cloud.py --deploy --from-head`，避免把未提交或无关的改动带上线。

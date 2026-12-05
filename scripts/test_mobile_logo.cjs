@@ -47,6 +47,7 @@ const GEMINI='rgb(66, 133, 244)',CLASSIC='rgb(30, 113, 80)';
  assert.ok((await favicon()).includes('1e7150'),'a reload in classic starts with the green tab icon');
  await page.emulateMedia({colorScheme:'dark'});
  await choose('auto');
+ assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),'gemini-dark','auto follows a dark system');
  assert.ok((await favicon()).includes('4285f4'),'auto mode uses the Gemini tab icon');
  await page.emulateMedia({colorScheme:'light'});
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='gemini-light');
