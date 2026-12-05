@@ -258,3 +258,13 @@ git -c core.whitespace=cr-at-eol diff --check
 已部署（2026-12-05）：发布前确认线上 7 个文件都与 main（`c23d1a6`）一致、发布基线也是最新的，这次只有 `index.html` 和 `app.py` 变化。在 main（`694f6ec`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，服务端重启了 API 并通过健康检查，返回的 7 个哈希都与该提交一致。云端备份 `jonty-20261205T191314-75aad4`。main 工作区里另一会话未提交的设置按钮改动没有发布，仍保留在工作区。
 
 新代码兼容单机配置，管理员改 `/etc/voiceide-workspaces.json` 之前页面没有变化。218 接入还差云端隧道、令牌和账号配置，见 `docs/claude-218.md`。
+
+## 2026-12-05 发布项目归档、会话预加载、5 小时额度和设置按钮
+
+三个功能各在自己的分支开发（`project-archive`、`session-preload`、`usage-windows`），设计见 `docs/superpowers/specs/2026-12-05-project-archive-design.md`、`2026-12-05-session-preload-design.md`、`2026-12-05-usage-windows-design.md`。归档和预加载都合入了 main 的多机器切换：归档标识在第一台机器上不变，其他机器加 `<机器 id>:` 前缀；预加载切换机器时清空预取队列，迟到的回答丢弃。另一会话留在 main 工作区的设置按钮改动（移到侧栏底部）按 Jonty 的要求一并提交（`d8b3b40`）。
+
+三个分支在 `integrate` 分支上合并，冲突两处：切换机器时同时清空预取队列和额度区；列表读取成功后启动预取，离线时照样读入归档列表。独立审查找出 6 个问题，均已修复：过期缓存只取最后一页会留下缺口（改为整页替换）；Codex 会话每 4 秒整份提前读（改为文件静止后才读）；原地重写只比对读取位置前 64 字节（加比对文件开头）；已删除的会话文件要等淘汰才关闭（刷新时关闭）；IndexedDB 打开无回应时预取停住（2 秒超时）；大文件首次读取内存峰值约 3 倍（改为分块）。
+
+验证：Python 测试 104 项（`scripts`）及 `services/api`、`services/runner` 全部通过；23 个浏览器测试通过（`test_web_login.cjs` 由 `test_web_login.py` 调用时通过）。217 实测 23–27MB 的 Claude 会话：整份重读 0.5–0.96 秒，文件不变时 0.06 毫秒，追加后 0.4–0.7 毫秒，结果与整份重读一致（本机全部 Claude 会话逐个比对）。
+
+已部署（2026-12-05）：main（`3668a34`）用 `scripts/publish_cloud.py --deploy --from-head` 发布。发布前确认线上文件都来自 main 的历史版本（`index.html` 为 `ee547ef`），发布基线过期，先 `--prepare` 再发布；返回的 8 个哈希都与该提交一致，云端备份 `jonty-20261205T210036-42f412`。218 桥接换上 `claude_bridge.py`、`native_sessions.py` 后重启，备份 `~/.local/share/workanywhere/backup-20261205T210053-session-preload/`。217 桥接由 `~/.local/share/workanywhere/deploy-bridge-when-idle.sh`（经 `systemd-run --user` 启动）在没有运行中任务时备份、替换并重启，日志在同目录的 `deploy-*.log`：网页会话本身是桥接的子进程，不能在会话里直接重启桥接。
