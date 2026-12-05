@@ -611,7 +611,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ### Task 3: CLI 会话列表（按目录合并的项目分组）
 
-本任务在项目收纳（`docs/superpowers/plans/2026-12-05-project-folding.md`，本分支提交 413cf22）之上实施，复用它产出的 `projectsByActivity`、`projectGroup`、`olderProjectsGroup`、`foldAfter`。
+本任务在项目收纳（`docs/superpowers/plans/2026-12-05-project-folding.md`，已在 main 上：330ce16，以及「只在收纳集合变化时重绘侧栏」的 0c8994a）之上实施，复用它产出的 `foldProjects`、`projectGroup`、`olderProjectsGroup`、`foldAfter`。
 
 **Files:**
 - Modify: `apps/mobile/index.html`
@@ -624,9 +624,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes:
   - `cliMode()`（Task 1）；`folderLabels(list)`（Task 2）。
-  - `projectsByActivity(list)`、`projectGroup(project)`、`olderProjectsGroup(groups)`、`foldAfter`（项目收纳）。`projectGroup` 只用到 `project.id`（展开状态的键）、`project.name`、`project.threads`，并把 `project` 原样交给 `populateProjectGroup`。
+  - `foldProjects(list): {listed, older}`、`projectGroup(project)`、`olderProjectsGroup(groups)`、`foldAfter`（项目收纳）。`foldProjects` 按最近活动排序，前 `foldAfter` 个分组和仍有会话在运行或有未读结果的分组列在外面，其余放进「更早的项目」。`projectGroup` 只用到 `project.id`（展开状态的键）、`project.name`、`project.threads`，并把 `project` 原样交给 `populateProjectGroup`。
 - Produces:
-  - `folderProjects(): Folder[]` — CLI 模式下每个目录一个分组：`{id:'folder:'+目录, name, root, threads, owners}`。`threads` 是该目录下所有工具的会话；`owners` 是 `Map<threadId, project>`，卡片打开会话时用会话自己的项目；`name` 是目录名，同名不同目录时为「上级目录/目录名」。
+  - `folderProjects(source=projects): Folder[]` — CLI 模式下每个目录一个分组（`loadProjects` 计算指纹时传入新数据 `next`）：`{id:'folder:'+目录, name, root, threads, owners}`。`threads` 是该目录下所有工具的会话；`owners` 是 `Map<threadId, project>`，卡片打开会话时用会话自己的项目；`name` 是目录名，同名不同目录时为「上级目录/目录名」。
   - `providerBadge(project, thread): HTMLSpanElement` — 会话所用工具的小图标（`.thread-provider`）。
   - `threadButton(project, thread, showProject=false, toolIcon=false)` — 新增第 4 个参数：标题前显示工具图标，不显示项目名（目录分组里的卡片）。
   - `renderBackLabel(): void` — 手机返回键文字。
@@ -815,9 +815,9 @@ name.className='thread-name';if(showProject){const context=document.createElemen
   // CLI workspaces: one group per folder, whichever tools ran there. A folder stands in for a project in
   // projectGroup(): its id keys the open state, its threads are every tool's sessions in the folder, and
   // owners maps each session back to its own project.
-  function folderProjects(){
+  function folderProjects(source=projects){
     const folders=new Map();
-    for(const project of projects){
+    for(const project of source){
       const key=project.root||project.id;let folder=folders.get(key);
       if(!folder){folder={id:'folder:'+key,name:project.name,root:project.root,threads:[],owners:new Map()};folders.set(key,folder)}
       for(const thread of project.threads){folder.threads.push(thread);folder.owners.set(thread.id,project)}
@@ -851,23 +851,28 @@ name.className='thread-name';if(showProject){const context=document.createElemen
 
 (e) 同一函数里：
 
-- 把 `projectsByActivity(visibleProjects()).map(projectGroup)` 改为 `projectsByActivity(cliMode()?folderProjects():visibleProjects()).map(projectGroup)`。
+- 把 `foldProjects(visibleProjects())` 改为 `foldProjects(cliMode()?folderProjects():visibleProjects())`（即 `const {listed,older}=query?{listed:[],older:[]}:foldProjects(...)` 这一行）。
 - 把 `    else nav.textContent='没有找到 '+agentName+' 项目';` 替换为 `    else nav.textContent=cliMode()?'还没有项目':'没有找到 '+agentName+' 项目';`。
 - 把 `    nav.scrollTop=prevScroll;` 替换为 `    nav.scrollTop=prevScroll;if(cliMode())renderBackLabel();`。
 
 - [ ] **Step 6: 列表刷新覆盖全部工具，打开会话时更新返回键**
 
-在 `loadProjects` 中，把这两行
+在 `loadProjects` 中，把这几行
 
 ```js
+      // The set of folded projects is part of the fingerprint: new activity alone can move a project in or out of the older group.
+      // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
       const scopedNext=next.filter(p=>workspaceProvider!=='multi'||p.provider===activeProvider);
-      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),projectsByActivity(scopedNext).map(p=>p.id),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([activeProvider,scopedNext.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(scopedNext).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
 ```
 
-替换为（列表不再按工具筛选，指纹覆盖全部工具的会话）
+替换为（列表不再按工具筛选，指纹覆盖全部工具的会话；CLI 模式按目录收纳，指纹里的收纳集合也按目录算，和侧栏一致）
 
 ```js
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),projectsByActivity(next).map(p=>p.id),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      // The set of folded groups is part of the fingerprint: new activity alone can move a group in or out of the older group.
+      // The order among listed groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
+      // The CLI workspace folds folders across every tool, so the fingerprint folds the same groups the sidebar shows.
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),foldProjects(cliMode()?folderProjects(next):next).older.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
 ```
 
 把 `$('projects').textContent='打开装有 Codex 的电脑后点击刷新。'` 替换为 `$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。'`。
