@@ -219,3 +219,20 @@ git -c core.whitespace=cr-at-eol diff --check
 验证：改写 `scripts/test_mobile_providers.cjs`、`scripts/test_mobile_cli_list.cjs`、`scripts/test_mobile_project_fold.cjs` 的 CLI 部分，三者先确认在修改前失败（切换栏不可见）。折叠测试新增一项：当前工具的折叠集合变化而所有工具合计的折叠集合不变时侧栏要重绘；把指纹改回按所有工具计算会使该项失败。20 个浏览器测试全部通过（Playwright 1.58.2，本机 Chromium），Python 测试 70 项通过；桌面 1280 与手机 390 宽度截图检查切换栏显示正常。
 
 部署要求：只发布 `apps/mobile/index.html`，桥接不重启。
+
+## 2026-12-05 返回列表后发送失败，列表上会提示
+
+手机上发出回复后马上点「‹ 会话」回到列表，如果这次发送失败，错误原来写在已经看不见的输入框上方。再打开那条会话时，`showThread()` 会清空错误和输入框，所以错误看不到，写的内容也丢了。
+
+现在：
+
+- 发送失败时如果没有打开任何会话（手机回到了列表，或电脑上没选会话），侧栏顶部、工具栏上方出现提示「发送失败：原因（会话「X」）。点这里回到这条会话，内容还在。」，点它打开那条会话。
+- 发送失败时已经离开原会话的，不管当时在列表还是在别的会话，没发出去的内容都会记下来，再打开原会话时放回输入框，上方显示失败原因。只放回一次。
+- 失败时正开着别的会话，照旧在那条会话的输入框上方显示错误并写明是哪条会话，列表上不再重复提示。
+- 返回列表后发送成功的，不显示任何提示。
+
+改动：`apps/mobile/index.html`（`#sendFailure` 及 `.compose-error.send-failure` 样式；`failedSends`、`showListFailure()`；`submitDirect()` 失败分支；`showThread()` 打开时放回内容）。保持 CRLF 换行。
+
+验证：新增 `scripts/test_mobile_cli_send_failure.cjs`（手机尺寸：回到列表后失败有提示、点提示或从列表打开都能放回内容、放回只一次、重发正常、成功不提示、失败时开着别的会话），修改前在等待提示处失败。Python 测试 71 项、浏览器测试 20 个全部通过；`git -c core.whitespace=cr-at-eol diff --check` 无告警。三套主题下的手机截图已检查，提示与工具栏、搜索框左右对齐。
+
+已部署（2026-12-05）：只发布网页，桥接不重启。发布前线上 `index.html` 是 74a5ee5（另一会话已发布的工具栏改动），其余文件与 main 一致；在 main（af79872）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，发布后线上四个文件都与 af79872 一致。云端备份 `jonty-20261205T171733-cf5af7`。
