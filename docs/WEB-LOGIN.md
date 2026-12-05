@@ -4,6 +4,15 @@ Safari 和“添加到主屏幕”的网页入口使用同一套网页登录。�
 
 两个入口可能有独立的 Cookie 存储，需要各登录一次。清除网站数据、无痕浏览及系统清理可能使登录提前失效，不能保证任何设备始终保留满 30 天。Safari 17.2 起添加到主屏幕时可以复制已有 Cookie，但以后两边不会持续共享登录数据：[WebKit 官方说明](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/)。
 
+## 当前发布状态（2026-12-05）
+
+登录实现提交 `70fc7a1`、主屏幕登录页快捷入口补充提交 `8f7433d` 已发布到云端，发布门禁的 API 健康检查通过。**Nginx 仍是旧配置，保持登录尚未启用**：公网匿名访问 `/` 和 `/login` 均仍为 401。下一步只需管理员按下面步骤应用两份 Nginx 配置。
+
+- 本次改动之前的云端备份：`/opt/voice-ide-backups/jonty-20261205T182104-d58de8`。
+- 快捷入口补充发布前的备份：`/opt/voice-ide-backups/jonty-20261205T182230-71a251`。
+- 已通过 8 项会话/API 单元测试、真实 Nginx 容器路由测试、Chromium/WebKit 浏览器测试和现有配色设置回归。主屏幕图标如果保存了 `/login`，有效 Cookie 也会自动回到工作区。未绑定电脑的账号也可以退出。
+- 217 CLI 桥接进程未重启。主工作区原有的设置按钮位置调整仍保留为未提交改动，未混入本次 `--from-head` 发布；原手机页面工作副本另保存在 `/tmp/workanywhere-before-remember-login-20261205.html`。
+
 ## 设计与权限
 
 - 现有 Nginx `/etc/nginx/voiceide.htpasswd` 继续验证密码；API 不读取密码文件。登录页面只在一次 HTTPS 登录请求中发送 Basic Authorization，不存储密码。
