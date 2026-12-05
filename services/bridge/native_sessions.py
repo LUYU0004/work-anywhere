@@ -211,6 +211,30 @@ def command_text(summary, name, result=None):
     return (summary + '\n' + out)[:4000] if out and (name in COMMAND_TOOLS or error) else summary
 
 
+def codex_command(item):
+    """The command row of a Codex command or file change: an app-server item in a live run, or the item of a
+    rollout item_completed record. Both give the same text, shown under the id cmd:<item id>."""
+    kind = str(item.get('type') or '').lower()
+    if kind == 'commandexecution':
+        cmd = item.get('command') or ''
+        if isinstance(cmd, list):
+            cmd = ' '.join(str(x) for x in cmd)
+        out = ANSI.sub('', item.get('aggregatedOutput') or item.get('aggregated_output') or '').strip()
+        code = item.get('exitCode', item.get('exit_code'))
+        parts = (['$ ' + str(cmd).strip()[:1000]] if cmd else []) + ([out[-3000:]] if out else []) + (
+            [f'[exit {code}]'] if code not in (None, 0) else [])
+        return '\n'.join(parts)[:4000] or None
+    if kind == 'filechange':
+        return format_tool_summary('fileChange', item)
+    return None
+
+
+def codex_thread_open(thread_id):
+    """Whether a Codex window holds this thread open: Codex keeps a writer lock file meanwhile, and refuses to open
+    the thread anywhere else."""
+    return bool(thread_id) and (HOME / '.codex/thread-writer-locks' / f'{thread_id}.lock').exists()
+
+
 IDE_CONTEXT = re.compile(r'<(ide_opened_file|ide_selection)>.*</\1>', re.S)
 
 
@@ -245,6 +269,7 @@ def claude_notice(row, text):
     return None
 
 
+IDE_REQUEST = re.compile(r'^## My request[^\n]*:[ \t]*$', re.M)
 CODEX_CONTEXT_TAGS = ('environment_context', 'recommended_plugins', 'external_codex_apps_open_page', 'user_instructions')
 
 
@@ -268,8 +293,8 @@ def codex_user_text(content):
             except (ValueError, TypeError, AttributeError):
                 part = ''
             part = part or '已回答问题'
-        elif text.startswith('# Context from my IDE setup:') and '## My request:' in text:
-            part = text.split('## My request:', 1)[1].strip()
+        elif text.startswith('# Context from my IDE setup:') and IDE_REQUEST.search(text):
+            part = text[[m.end() for m in IDE_REQUEST.finditer(text)][-1]:].strip()
         kept.append(part)
     return '\n'.join(kept)
 
@@ -394,7 +419,8 @@ def discover():
                     found.append({'id': row['id'], 'native_id': row['id'], 'provider': 'codex', 'cwd': cwd,
                                   'title': codex_user_text(row['title'] or '').strip() or 'Codex 会话', 'updated_at': updated,
                                   'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
-                                  'native_path': rollout_path, 'external_active': False})
+                                  'native_path': rollout_path, 'external_active': False,
+                                  'local_open': codex_thread_open(row['id'])})
         except (OSError, sqlite3.Error):
             pass
         history_db = HOME / '.codex/thread_history_1.sqlite'
@@ -738,6 +764,11 @@ def codex_rollout(path, session_id):
                     records.append({'id': message_id, 'role': 'user', 'text': text[:30000], '_source': 'event'})
             elif row.get('type') == 'event_msg' and typ == 'agent_message':
                 phases[payload.get('message', '')[:30000]] = payload.get('phase')
+            elif row.get('type') == 'event_msg' and typ == 'item_completed':
+                done = payload.get('item') or {}
+                text = codex_command(done)
+                if text and done.get('id'):
+                    records.append({'id': 'cmd:' + str(done['id']), 'role': 'command', 'text': text, 'phase': 'command'})
             elif row.get('type') == 'event_msg' and typ == 'task_complete':
                 final = payload.get('last_agent_message')
                 if isinstance(final, str) and final:
@@ -1055,11 +1086,11 @@ def _parse_codex_tail_lines(lines, session_id):
             elif role == 'assistant' and text:
                 messages.append({'id': msg_id, 'role': 'assistant', 'text': text,
                                  'phase': payload.get('phase') or 'final_answer'})
-        elif rtype == 'response_item' and typ in ('function_call', 'custom_tool_call', 'local_shell_call'):
-            name = payload.get('name') or ('shell' if typ == 'local_shell_call' else 'tool')
-            args = payload.get('arguments') or payload.get('action') or payload.get('input')
-            messages.append({'id': msg_id + ':cmd', 'role': 'command',
-                             'text': format_tool_summary(name, args), 'phase': 'command'})
+        elif rtype == 'event_msg' and typ == 'item_completed':
+            done = payload.get('item') or {}
+            text = codex_command(done)
+            if text and done.get('id'):
+                messages.append({'id': 'cmd:' + str(done['id']), 'role': 'command', 'text': text, 'phase': 'command'})
         elif rtype == 'event_msg' and typ == 'task_complete':
             final = payload.get('last_agent_message')
             if isinstance(final, str) and final:
