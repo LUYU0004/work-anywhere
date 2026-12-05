@@ -119,6 +119,51 @@ class NativeTests(unittest.TestCase):
                 ('assistant', '全部通过'),
             ])
 
+    def test_gemini_discover_marks_desktop_app_conversations(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            project = Path(directory) / 'proj'
+            project.mkdir()
+            for store, conv in [('antigravity', 'desk-1'), ('antigravity-cli', 'cli-1')]:
+                base = Path(directory) / '.gemini' / store
+                (base / 'conversations').mkdir(parents=True)
+                (base / 'conversations' / (conv + '.db')).write_text('')
+                with sqlite3.connect(base / 'conversation_summaries.db') as db:
+                    db.execute('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, status TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)')
+                    db.execute('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)',
+                               (conv, conv, json.dumps([project.as_uri()]), 'CASCADE_RUN_STATUS_IDLE', '2026-12-05T02:56:12Z', '', 0))
+            found = {item['id']: item for item in native.gemini_discover()}
+            # The agy CLI cannot resume conversations saved by the Antigravity desktop app.
+            self.assertTrue(found['desk-1']['desktop_only'])
+            self.assertFalse(found['cli-1']['desktop_only'])
+
+    def test_gemini_handoff_context_summarizes_the_desktop_conversation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / 'antigravity'
+            (base / 'conversations').mkdir(parents=True)
+            native_path = base / 'conversations' / 'desk-1.db'
+            native_path.write_text('')
+            log_dir = base / 'brain' / 'desk-1' / '.system_generated' / 'logs'
+            log_dir.mkdir(parents=True)
+            rows = [
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n先跑一遍基准\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '旧的结论'},
+                {'step_index': 2, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n结果怎么样\n</USER_REQUEST>'},
+                {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': 'cat RESULTS.md'}}]},
+                {'step_index': 4, 'type': 'PLANNER_RESPONSE', 'content': 'MatTools 准确率 61%'},
+            ]
+            (log_dir / 'transcript.jsonl').write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\n', encoding='utf-8')
+            item = {'id': 'desk-1', 'native_id': 'desk-1', 'provider': 'gemini', 'title': 'MATARIA-GYM', 'native_path': str(native_path),
+                    'messages': [{'id': 'j:user', 'role': 'user', 'text': '网页里失败的消息'},
+                                 {'id': 'j:failed', 'role': 'system', 'text': 'AI 执行未成功', 'phase': 'turn_failed'}]}
+            context = native.gemini_handoff_context(item)
+            self.assertIn('MATARIA-GYM', context)
+            self.assertIn(str(log_dir / 'transcript.jsonl'), context)
+            self.assertIn('结果怎么样', context)
+            self.assertIn('MatTools 准确率 61%', context)
+            self.assertNotIn('旧的结论', context, 'only the latest turn is quoted; the file holds the rest')
+            self.assertNotIn('网页里失败的消息', context, "the bridge's failed attempts are not part of the desktop conversation")
+
     def test_tail_native_claude_codex_and_gemini_incrementally(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

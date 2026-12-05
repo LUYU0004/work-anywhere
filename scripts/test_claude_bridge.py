@@ -166,6 +166,59 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-2]['text'], 'ok')
 
+    def _desktop_gemini_thread(self):
+        b = self.bridge
+        base = Path(self.tmp.name) / 'antigravity'
+        (base / 'conversations').mkdir(parents=True)
+        native_path = base / 'conversations' / 'desk-1.db'
+        native_path.write_text('')
+        log_dir = base / 'brain' / 'desk-1' / '.system_generated' / 'logs'
+        log_dir.mkdir(parents=True)
+        (log_dir / 'transcript.jsonl').write_text(json.dumps(
+            {'step_index': 0, 'type': 'PLANNER_RESPONSE', 'content': '最新结论'}, ensure_ascii=False) + '\n', encoding='utf-8')
+        b.STATE['threads']['desk-1'] = {'id': 'desk-1', 'native_id': 'desk-1', 'provider': 'gemini', 'cwd': str(b.ROOT),
+                                        'title': 'Creating MATARIA-GYM Environment Ideas', 'updated_at': 1.0, 'model': 'default',
+                                        'resumable': True, 'imported': True, 'desktop_only': True, 'messages': [],
+                                        'native_path': str(native_path), 'archived': False, 'external_active': False}
+        return log_dir / 'transcript.jsonl'
+
+    def test_desktop_gemini_conversation_is_read_only_and_continues_in_a_new_session(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        transcript = self._desktop_gemini_thread()
+        project = {'provider': 'gemini', 'root': str(b.ROOT)}
+        listed = [t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == 'desk-1']
+        self.assertTrue(listed[0]['desktop_only'])
+        with b.LOCK:
+            with self.assertRaisesRegex(RuntimeError, '在网页继续'):
+                b.submit('desk-1', {'text': '结果呢', 'confirmed': True})
+            self.assertFalse(b.STATE['jobs'], 'no job may be queued for a conversation agy cannot resume')
+            new = b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, project)
+        thread, job = b.STATE['threads'][new['thread_id']], b.STATE['jobs'][new['job_id']]
+        self.assertEqual(thread['title'], '接续：Creating MATARIA-GYM Environment Ideas')
+        self.assertNotIn('desktop_only', thread)
+        self.assertIn(str(transcript), job['input_text'])
+        self.assertIn('最新结论', job['input_text'])
+        self.assertTrue(job['input_text'].rstrip().endswith('再采一批数据'))
+        self.assertEqual(job['draft_text'], '再采一批数据')
+        with b.LOCK:
+            for source, root in [('missing', str(b.ROOT)), (new['thread_id'], str(b.ROOT)), ('desk-1', str(Path(self.tmp.name) / 'other'))]:
+                with self.assertRaises(ValueError):
+                    b.submit(None, {'text': 'x', 'confirmed': True, 'continue_from': source}, {'provider': 'gemini', 'root': root})
+
+    def test_refresh_marks_existing_desktop_gemini_threads_read_only(self):
+        b = self.bridge
+        b.MULTI = b.GEMINI = True
+        self._desktop_gemini_thread()
+        del b.STATE['threads']['desk-1']['desktop_only']
+        source = {key: b.STATE['threads']['desk-1'][key] for key in
+                  ('id', 'native_id', 'provider', 'cwd', 'title', 'updated_at', 'model', 'resumable', 'native_path', 'archived', 'external_active')}
+        with patch.object(b.native_sessions, 'discover', return_value=[]), \
+             patch.object(b.native_sessions, 'gemini_discover', return_value=[{**source, 'desktop_only': True}]):
+            b.refresh_native()
+        self.assertTrue(b.STATE['threads']['desk-1']['desktop_only'])
+
     def _start_sse_reader(self, port, thread_id):
         events = []
         ready = threading.Event()

@@ -245,6 +245,8 @@ def snapshot():
         thread = {k: item[k] for k in ('id', 'title', 'updated_at', 'model')}
         if item.get('archived'):
             thread['title'] += ' · 已归档'
+        if item.get('desktop_only'):
+            thread['desktop_only'] = True
         thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
                       runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
@@ -274,7 +276,8 @@ def refresh_native():
                 changed_threads.add(item['id'])
             else:
                 active = any(j['thread_id'] == item['id'] and j['status'] == 'running' for j in STATE['jobs'].values())
-                for field in ['native_path', 'cwd', 'archived', 'external_active'] + (['updated_at', 'title', 'model'] if item.get('imported') and not active else []):
+                for field in (['native_path', 'cwd', 'archived', 'external_active'] + (['desktop_only'] if source['provider'] == 'gemini' else [])
+                              + (['updated_at', 'title', 'model'] if item.get('imported') and not active else [])):
                     value = source[field]
                     # Claude activity is inferred from a recent session-file write, and the
                     # bridge's own turn writes that file. Only a write after the turn ended
@@ -370,22 +373,36 @@ def submit(thread_id, payload, project=None):
         raise ValueError('无效模型或执行模式')
     if thread_id is not None and thread_id not in STATE['threads']:
         raise KeyError('会话不存在')
+    if thread_id and STATE['threads'][thread_id].get('desktop_only'):
+        raise RuntimeError('这条会话在 Antigravity（VS Code）中创建，网页无法直接续接，请用「在网页继续」新开会话')
     if thread_id and STATE['threads'][thread_id].get('external_active'):
         raise RuntimeError('这条会话正在本机工具中运行，请等待完成后再续聊')
     if thread_id and payload.get('mode', 'immediate') == 'immediate' and any(
         j['thread_id'] == thread_id and j['status'] in ('running', 'waiting') for j in STATE['jobs'].values()
     ):
         raise RuntimeError('这条会话正在执行，请选择排队执行')
+    draft = None
     if thread_id is None:
         cwd = (project or {}).get('root', str(ROOT))
+        title = text.strip().splitlines()[0][:80]
+        source_id = payload.get('continue_from')
+        if source_id is not None:
+            # A desktop-app conversation goes on in a new CLI session that is told where its record is.
+            source = STATE['threads'].get(source_id) if isinstance(source_id, str) else None
+            if not source or not source.get('desktop_only') or source.get('provider') != provider or source.get('cwd') != cwd:
+                raise ValueError('要接续的会话不存在或不属于这个项目')
+            draft = text
+            text = native_sessions.gemini_handoff_context(source) + '\n\n---\n新消息：\n' + text
+            title = ('接续：' + (source.get('title') or 'Gemini 会话'))[:80]
         if not Path(cwd).is_dir():
             raise ValueError('项目目录已不存在，只能查看历史')
         thread_id = str(uuid.uuid4())
-        STATE['threads'][thread_id] = {'id': thread_id, 'title': text.strip().splitlines()[0][:80],
+        STATE['threads'][thread_id] = {'id': thread_id, 'title': title,
                                      'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd}
     job_id = uuid.uuid4().hex
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
-                             'input_text': text, 'model': model, 'created_at': time.time()}
+                             'input_text': text, 'model': model, 'created_at': time.time(),
+                             **({'draft_text': draft} if draft is not None else {})}
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     return {'job_id': job_id, 'thread_id': thread_id, 'status': 'waiting'}
 

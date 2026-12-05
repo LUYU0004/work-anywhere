@@ -378,10 +378,14 @@ def codex_binary():
     return str(max(binaries, key=lambda p: p.stat().st_mtime))
 
 
+GEMINI_CLI_STORE = 'antigravity-cli'
+
+
 def gemini_discover():
     found = {}
-    # Desktop and CLI share IDs, but have separate on-disk stores.
-    for directory in ['antigravity', 'antigravity-cli']:
+    # Desktop and CLI share IDs, but have separate on-disk stores. The agy CLI the bridge
+    # runs can only resume its own store's conversations ("trajectory not found" otherwise).
+    for directory in ['antigravity', GEMINI_CLI_STORE]:
         base = HOME / '.gemini' / directory
         path = base / 'conversation_summaries.db'
         if not path.exists():
@@ -409,6 +413,7 @@ def gemini_discover():
                     value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
                              'cwd': cwd, 'title': row['title'] or 'Gemini 会话', 'updated_at': updated,
                              'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
+                             'desktop_only': directory != GEMINI_CLI_STORE,
                              'external_active': row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')}
                     previous = found.get(value['id'])
                     if previous is None or previous['updated_at'] < value['updated_at']:
@@ -473,6 +478,28 @@ def gemini_history(item):
                 break
         records = records[:cut]
     return records + own
+
+
+def gemini_handoff_context(item):
+    """Opening note for a new CLI session that carries on a desktop-app conversation."""
+    title = item.get('title') or 'Gemini 会话'
+    lines = [f'【接续说明】这是从 Antigravity（VS Code）会话「{title}」接续的新会话，原会话无法在这里直接续接。']
+    transcript = antigravity_transcript_path(item)
+    if transcript is not None and transcript.is_file():
+        lines.append(f'原会话的完整记录在本机文件 {transcript}（JSONL，每行一步，越往后越新）。文件可能很大，'
+                     '请先只读末尾（例如 tail -n 80）弄清之前的目标、进展和结论，需要更早的细节时再查。')
+    try:
+        # Only the desktop conversation itself: the bridge's own failed attempts are not part of it.
+        records = [m for m in gemini_history({**item, 'messages': []}) if m['role'] in ('user', 'assistant')]
+    except (OSError, ValueError, sqlite3.Error):
+        records = []
+    last_user = next((m['text'] for m in reversed(records) if m['role'] == 'user'), '')
+    last_reply = next((m['text'] for m in reversed(records) if m['role'] == 'assistant'), '')
+    if last_user:
+        lines += ['', '原会话最后一条用户消息：', last_user[:1500]]
+    if last_reply:
+        lines += ['', '原会话最后的回复' + ('（已截断）' if len(last_reply) > 6000 else '') + '：', last_reply[:6000]]
+    return '\n'.join(lines)
 
 
 def _sqlite_stamp(dbpath):
