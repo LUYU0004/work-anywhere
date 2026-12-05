@@ -123,7 +123,10 @@
     .activity-section{margin-bottom:14px}
     #completedTasks .thread{background:var(--surface)}
     #completedTasks .thread:hover{background:var(--surface-hover)}
-    .side-foot{padding:12px 22px 16px;color:var(--muted);font-size:11px;line-height:1.6}
+    .sidebar-bottom{flex:none;padding:8px 16px max(12px,env(safe-area-inset-bottom))}
+    .settings-button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 12px;font-size:14px}
+    .settings-button svg{width:20px;height:20px;flex:none}
+    .side-foot{padding:0 6px 8px;color:var(--muted);font-size:11px;line-height:1.6}
     .chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg);position:relative}
     .chat-head{height:64px;flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:0 24px;background:var(--bg)}
     .back{display:none}
@@ -182,7 +185,7 @@
     .field{font-size:13px;font-weight:600;color:var(--ink-2);margin:18px 0 8px;display:block}
     select{width:100%;padding:12px;border:1px solid var(--line-strong);border-radius:14px;background:var(--field-bg);color:var(--ink);font-size:16px}
     dialog textarea:focus,dialog select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring);outline:0}
-    @media(max-width:700px){.shell{display:block;height:100dvh}.sidebar{height:100dvh;border:0}.chat{display:none;height:100dvh}.shell.chat-open .sidebar{display:none}.shell.chat-open .chat{display:flex;animation:view-in .16s cubic-bezier(.2,.8,.2,1) both}.back{display:inline-block;padding:6px 10px 6px 4px;min-width:45px;font-size:13px;color:var(--ink-2)}.chat-head{grid-template-columns:auto minmax(0,1fr) auto;padding:0 12px;height:60px;gap:6px}.chat-title{font-size:15px}.history{padding:20px 18px}.composer-wrap{padding:6px 10px max(10px,env(safe-area-inset-bottom))}.hint{display:none}.side-top{padding:calc(18px + env(safe-area-inset-top)) 16px 12px}.projects{padding:2px 10px 22px}.side-foot{padding-bottom:max(16px,env(safe-area-inset-bottom))}.thread{padding:10px 14px;min-height:44px}.project summary,.project-fold>summary{min-height:44px}.empty strong{font-size:26px}
+    @media(max-width:700px){.shell{display:block;height:100dvh}.sidebar{height:100dvh;border:0}.chat{display:none;height:100dvh}.shell.chat-open .sidebar{display:none}.shell.chat-open .chat{display:flex;animation:view-in .16s cubic-bezier(.2,.8,.2,1) both}.back{display:inline-block;padding:6px 10px 6px 4px;min-width:45px;font-size:13px;color:var(--ink-2)}.chat-head{grid-template-columns:auto minmax(0,1fr) auto;padding:0 12px;height:60px;gap:6px}.chat-title{font-size:15px}.history{padding:20px 18px}.composer-wrap{padding:6px 10px max(10px,env(safe-area-inset-bottom))}.hint{display:none}.side-top{padding:calc(18px + env(safe-area-inset-top)) 16px 12px}.projects{padding:2px 10px 22px}.thread{padding:10px 14px;min-height:44px}.project summary,.project-fold>summary{min-height:44px}.empty strong{font-size:26px}
     #sessionSearch{font-size:16px}.bubble{font-size:15px;line-height:1.7}.notifications{padding:8px}}
     .chat-meta{display:flex;gap:8px;align-items:center;min-width:0}
     .chat-subtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -371,14 +374,17 @@
     <div class="side-top">
       <div class="brand">Work <span>Anywhere</span></div>
       <div class="status" id="connection">正在连接电脑…</div>
-      <div class="side-actions"><button id="newButton" class="primary" type="button">＋ 新建会话</button><button id="refresh" class="icon" type="button" aria-label="刷新会话" title="刷新会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg></button><button id="settingsButton" class="icon" type="button" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
+      <div class="side-actions"><button id="newButton" class="primary" type="button">＋ 新建会话</button><button id="refresh" class="icon" type="button" aria-label="刷新会话" title="刷新会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg></button></div>
     </div>
     <div aria-live="assertive"><button id="sendFailure" class="compose-error send-failure hidden" type="button"></button><div id="archiveFailure" class="compose-error send-failure hidden"></div></div>
     <div id="machineSwitch" class="provider-switch machine-switch hidden" role="group" aria-label="机器"></div>
     <div id="providerSwitch" class="provider-switch hidden" role="group" aria-label="AI 工具"></div>
     <div class="session-search"><input id="sessionSearch" type="search" placeholder="搜索会话或项目" aria-label="搜索会话或项目" autocomplete="off" enterkeyhint="search"></div>
     <nav id="projects" class="projects" aria-label="Codex 项目和会话"></nav>
-    <div class="side-foot">电脑保持在线，即可继续任务。</div>
+    <div class="sidebar-bottom">
+      <div class="side-foot">电脑保持在线，即可继续任务。</div>
+      <button id="settingsButton" class="secondary settings-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settingsDialog" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>设置</span></button>
+    </div>
   </aside>
   <main class="chat">
     <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div id="threadTitle" class="chat-title">选择一条会话</div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="运行中 0，查看最近会话"><span id="runningLabel">运行中 0</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
