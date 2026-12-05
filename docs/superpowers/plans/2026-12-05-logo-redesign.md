@@ -10,6 +10,8 @@
 
 **设计文档:** `docs/superpowers/specs/2026-12-05-logo-redesign-design.md`
 
+> **执行后的改动：** 4 个任务按本计划完成后（到 58188ef），用户在真实页面里看了觉得「光标星球」不好看，改选「开口轨道」。实现结构不变：`--brand-mark` 遮罩、主题渐变、`#favicon` 切换、AppIcon.svg 渲染、测试都沿用。变的只是三个 SVG，也就是网页标识、两个标签页图标和 `apps/ios/AppIcon.svg`，以及 `AppIcon.png`。最终的形状以设计文档为准；下文代码里的星球 SVG 只是执行时的历史记录。
+
 ## Global Constraints
 
 - 在仓库根目录 `/home/jghuang/work-anywhere` 执行所有命令。

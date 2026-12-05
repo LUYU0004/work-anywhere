@@ -1,4 +1,4 @@
-# 新 logo「光标星球」— 设计
+# 新 logo「开口轨道」— 设计
 
 日期：2026-12-05　范围：`apps/mobile/index.html`、iOS App 图标及相关脚本和测试；bridge 和云端 API 不变。
 
@@ -10,7 +10,9 @@
 
 ## 图形
 
-**光标星球**：一个实心圆（星球），镂空出一个竖向的经线椭圆，椭圆中间再镂空出终端提示符 `>_`。星球代表「任何地方」，`>_` 代表「写代码」。
+**开口轨道**：一条不封口的圆形轨道，缺口在右上方，缺口里有一颗卫星圆点；轨道中间是终端提示符 `>_`。轨道和卫星代表「信号到得了任何地方」，`>_` 代表「写代码」。
+
+第一版是「光标星球」：一个实心星球，镂空出竖向经线椭圆和 `>_`。实现后放进真实页面一看，用户觉得不好看（经线把圆切成三瓣，像硬币）。之后用户从六个备选里选了现在这一版，备选的预览是 `.superpowers/brainstorm/logo-v2/options.png`。
 
 和用户确定的三条原则：
 
@@ -18,34 +20,38 @@
 - **没有底板**：网页上不放背景色、圆角方块或阴影。带底色的方块在换主题时显得突兀。
 - **颜色跟着主题走**：网页上用主题的文字渐变 `--text-gradient` 上色，和侧栏「Anywhere」文字同一套颜色。Gemini 浅色和深色是 `linear-gradient(74deg,#4285f4,#9b72cb 35%,#d96570 70%)`，经典绿是 `linear-gradient(90deg,#1e7150,#2fa574)`。
 
-形状源码（viewBox `0 0 100 100`；不透明部分是星球，透明部分是镂空）：
+形状源码（viewBox `0 0 100 100`；白色部分是形状，其余透明）：
 
 ```svg
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <defs>
-    <mask id="k" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
-      <rect width="100" height="100" fill="#fff"/>
-      <ellipse cx="50" cy="50" rx="29" ry="46" fill="none" stroke="#000" stroke-width="4"/>
-      <path d="M36 37 48 50 36 63" fill="none" stroke="#000" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <rect x="51" y="58" width="15" height="7.5" rx="3.75" fill="#000"/>
-    </mask>
-  </defs>
-  <circle cx="50" cy="50" r="46" fill="#fff" mask="url(#k)"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M91.67 44.72A42 42 0 1 1 55.28 8.33" stroke-width="7"/>
+    <path d="M35 36 48 50 35 64" stroke-width="9.5"/>
+  </g>
+  <circle cx="79.7" cy="20.3" r="6.5" fill="#fff"/>
+  <rect x="52" y="58" width="16" height="8.5" rx="4.25" fill="#fff"/>
 </svg>
 ```
+
+轨道的参数：
+- 半径 42，线宽 7。
+- 缺口以右上 45° 方向为中心，两端圆头之间留出 66°。
+- 卫星在 45° 方向的轨道线上，半径 6.5。
 
 ### 版本
 
 | 版本 | 用途 | 做法 |
 |---|---|---|
 | 网页标识 | 侧栏 30 px、空白页 52 px | 上面的形状作为 CSS `mask`，用 `var(--text-gradient)` 填色，所有主题共用一个形状 |
-| 标签页·Gemini | 浏览器标签页图标（Gemini 浅色 / 深色 / 跟随系统） | 去掉经线椭圆（16 px 下太挤）；星球 `r="48"`；提示符加粗为 `<path d="M32 34 47 50 32 66" stroke-width="10" …/>` 加 `<rect x="52" y="60" width="19" height="9" rx="4.5"/>`；用 SVG 线性渐变 `x1=0 y1=.64 x2=1 y2=.36`（近似 CSS 的 74deg），色标 `0 #4285f4 / .35 #9b72cb / .7 #d96570` |
+| 标签页·Gemini | 浏览器标签页图标（Gemini 浅色 / 深色 / 跟随系统） | 加粗版，16 px 下更清楚：轨道半径 40、线宽 10（`M89.63 44.55A40 40 0 1 1 55.45 10.37`），缺口 60°；卫星 `cx=78.28 cy=21.72 r=8.5`；提示符 `<path d="M34 35 47 50 34 65" stroke-width="11"/>` 加 `<rect x="52" y="59" width="17" height="10" rx="5"/>`。形状放在 mask 里，用 SVG 线性渐变填一个满版方块：渐变方向 `x1=0 y1=.64 x2=1 y2=.36`（近似 CSS 的 74deg），色标 `0 #4285f4 / .35 #9b72cb / .7 #d96570` |
 | 标签页·经典绿 | 浏览器标签页图标（经典绿） | 同上的形状，水平渐变 `#1e7150 → #2fa574` |
-| iOS | App 图标 | 满版渐变底（左上到右下：`0 #4285f4 / .55 #9b72cb / 1 #d96570`），白色星球（网页同款形状）缩放到 62% 居中；不带圆角，由系统裁切 |
+| iOS | App 图标 | 满版渐变底（左上到右下：`0 #4285f4 / .55 #9b72cb / 1 #d96570`），白色形状（网页同款）缩放到 62% 居中；不带圆角，由系统裁切 |
 
 SVG 里一律不出现 `%` 字符，因为 `%` 放进 data URI 会被当成转义符。
 
-预览图（不提交）：`.superpowers/brainstorm/3347266-1796453013/simple-sheet.png`（网页，S3 行）、`ios-sheet.png`（iOS，方案 A）。
+预览图（不提交）：
+- `.superpowers/brainstorm/logo-v2/options.png`：六个备选。
+- `.superpowers/brainstorm/logo-v2/shots/`：真实页面截图，以及标签页和 iOS 图标的效果。
 
 ## 网页（`apps/mobile/index.html`）
 

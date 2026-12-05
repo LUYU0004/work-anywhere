@@ -1,6 +1,6 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
-// The brand mark is the cursor-planet silhouette painted with the theme's text gradient, so it changes colour with the theme.
+// The brand mark is the open-orbit silhouette painted with the theme's text gradient, so it changes colour with the theme.
 const GEMINI='rgb(66, 133, 244)',CLASSIC='rgb(30, 113, 80)';
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
@@ -22,7 +22,7 @@ const GEMINI='rgb(66, 133, 244)',CLASSIC='rgb(30, 113, 80)';
   for(const selector of ['.brand','#empty']){
    const m=await mark(selector);
    assert.equal(m.content,'""',`${label}: ${selector} no longer shows the letter W`);
-   assert.ok(m.mask.startsWith('url("data:image/svg+xml'),`${label}: ${selector} is cut to the planet shape`);
+   assert.ok(m.mask.startsWith('url("data:image/svg+xml'),`${label}: ${selector} is cut to the mark shape`);
    assert.ok(m.image.startsWith('linear-gradient(')&&m.image.includes(colour),`${label}: ${selector} is painted with the theme gradient`);
    assert.equal(m.colour,'rgba(0, 0, 0, 0)',`${label}: ${selector} has no background tile`);
    assert.equal(m.shadow,'none',`${label}: ${selector} has no tile shadow`);

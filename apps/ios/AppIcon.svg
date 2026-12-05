@@ -5,15 +5,14 @@
 <stop offset='.55' stop-color='#9b72cb'/>
 <stop offset='1' stop-color='#d96570'/>
 </linearGradient>
-<mask id='k' maskUnits='userSpaceOnUse' x='0' y='0' width='100' height='100'>
-<rect width='100' height='100' fill='#fff'/>
-<ellipse cx='50' cy='50' rx='29' ry='46' fill='none' stroke='#000' stroke-width='4'/>
-<path d='M36 37 48 50 36 63' fill='none' stroke='#000' stroke-width='8.5' stroke-linecap='round' stroke-linejoin='round'/>
-<rect x='51' y='58' width='15' height='7.5' rx='3.75' fill='#000'/>
-</mask>
 </defs>
 <rect width='100' height='100' fill='url(#g)'/>
 <g transform='translate(50 50) scale(.62) translate(-50 -50)'>
-<circle cx='50' cy='50' r='46' fill='#fff' mask='url(#k)'/>
+<g fill='none' stroke='#fff' stroke-linecap='round' stroke-linejoin='round'>
+<path d='M91.67 44.72A42 42 0 1 1 55.28 8.33' stroke-width='7'/>
+<path d='M35 36 48 50 35 64' stroke-width='9.5'/>
+</g>
+<circle cx='79.7' cy='20.3' r='6.5' fill='#fff'/>
+<rect x='52' y='58' width='16' height='8.5' rx='4.25' fill='#fff'/>
 </g>
 </svg>
