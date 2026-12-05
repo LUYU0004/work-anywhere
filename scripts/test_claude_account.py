@@ -87,6 +87,42 @@ class FakeClock:
         return self.now
 
 
+class HourlyRefreshTests(unittest.TestCase):
+    """Quota changes slowly: every account reads it at most once an hour, and the Claude model list too."""
+
+    def test_quota_and_the_claude_model_list_are_read_at_most_once_an_hour(self):
+        self.assertEqual(claude_account.USAGE_INTERVAL, 3600)
+        clock, calls = FakeClock(1_000_000.0), []
+        def popen(command, **kwargs):
+            calls.append(Path(command[0]).name)
+            raise OSError('not started')
+        def run(command, **kwargs):
+            calls.append(Path(command[0]).name)
+            return subprocess.CompletedProcess(command, 0, stdout='[]', stderr='')
+        def urlopen(request, timeout):
+            calls.append('usage-api')
+            raise OSError('offline')
+        with tempfile.TemporaryDirectory() as home, patch.object(claude_account, 'time', clock), \
+                patch.object(claude_account.Path, 'home', return_value=Path(home)), \
+                patch.object(claude_account.subprocess, 'Popen', side_effect=popen), \
+                patch.object(claude_account.subprocess, 'run', side_effect=run), \
+                patch.object(claude_account.urllib.request, 'urlopen', side_effect=urlopen):
+            (Path(home) / '.claude').mkdir()
+            (Path(home) / '.claude/.credentials.json').write_text(json.dumps({'claudeAiOauth': {'accessToken': 't'}}))
+            claude = ClaudeAccount('claude', home)
+            claude.models_at = clock.now  # the model list was just read
+            accounts = [claude, CodexAccount(lambda: 'codex'), GeminiAccount('agy', home)]
+            for offset in (0, 60, 1800, 3599):
+                clock.now = 1_000_000.0 + offset
+                for account in accounts:
+                    account.refresh()
+            self.assertEqual(sorted(calls), ['agy', 'codex', 'usage-api'], 'one read each in the first hour, failures included')
+            clock.now = 1_000_000.0 + 3600
+            for account in accounts:
+                account.refresh()
+            self.assertEqual(sorted(calls), ['agy', 'agy', 'claude', 'codex', 'codex', 'usage-api', 'usage-api'])
+
+
 class ClaudeRateLimitTests(unittest.TestCase):
     """The usage endpoint is shared with Claude Code itself; back off when it throttles."""
 
@@ -105,7 +141,8 @@ class ClaudeRateLimitTests(unittest.TestCase):
             if isinstance(response, Exception):
                 raise response
             return io.BytesIO(json.dumps(response).encode())
-        self.patches = [patch.object(claude_account, 'time', self.clock),
+        # These tests check the backoff and restart mechanics at a one-minute cadence; the real cadence is hourly.
+        self.patches = [patch.object(claude_account, 'USAGE_INTERVAL', 60), patch.object(claude_account, 'time', self.clock),
                         patch.object(claude_account.Path, 'home', return_value=home),
                         patch.object(claude_account.urllib.request, 'urlopen', side_effect=urlopen)]
         for item in self.patches:
@@ -125,7 +162,7 @@ class ClaudeRateLimitTests(unittest.TestCase):
     def shown_percent(self):
         return self.account.usage['rateLimitsByLimitId']['0']['primary']['usedPercent']
 
-    def test_restart_shows_last_usage_and_keeps_the_one_minute_cadence(self):
+    def test_restart_shows_last_usage_and_keeps_the_cadence(self):
         self.responses = [{'five_hour': {'utilization': 9}}, {'five_hour': {'utilization': 11}}]
         self.refresh_at(0)
         self.clock.now = 1_000_020.0
@@ -192,7 +229,7 @@ class ClaudeRateLimitTests(unittest.TestCase):
             self.refresh_at(offset)
         self.assertEqual([t - 1_000_000.0 for t in self.requests], [0, 300, 900, 2100, 3900, 5700])
         self.assertFalse(self.account.usage['stale'])
-        self.refresh_at(5760)  # normal one-minute cadence after a success
+        self.refresh_at(5760)  # normal cadence after a success
         self.refresh_at(6059)
         self.refresh_at(6060)
         self.assertEqual([t - 1_000_000.0 for t in self.requests][-2:], [5760, 6060])
@@ -206,7 +243,7 @@ class ClaudeRateLimitTests(unittest.TestCase):
         self.refresh_at(1200)
         self.assertEqual(len(self.requests), 2)
 
-    def test_other_failures_keep_the_one_minute_retry(self):
+    def test_other_failures_keep_the_normal_retry(self):
         self.responses = [urllib.error.URLError('network down'), {'five_hour': {'utilization': 9}}]
         self.refresh_at(0)
         self.refresh_at(60)

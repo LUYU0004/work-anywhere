@@ -105,7 +105,7 @@ class GeminiAccount:
 
     def refresh(self):
         now = time.time()
-        if now - self.usage_at < 120:
+        if now - self.usage_at < USAGE_INTERVAL:
             return
         self.usage_at = now
         try:
@@ -129,7 +129,7 @@ class CodexAccount:
 
     def refresh(self):
         now = time.time()
-        if now - self.usage_at < 120:
+        if now - self.usage_at < USAGE_INTERVAL:
             return
         self.usage_at = now
         process = None
@@ -191,6 +191,8 @@ class CodexAccount:
                     process.wait()
 
 
+# Quota changes slowly, so each account reads it at most once an hour (also the Claude model list).
+USAGE_INTERVAL = 3600
 RATE_LIMIT_PAUSE = 300
 RATE_LIMIT_MAX_PAUSE = 1800
 
@@ -245,7 +247,7 @@ class ClaudeAccount:
 
     def refresh(self):
         now = time.time()
-        if now - self.models_at >= 900:
+        if now - self.models_at >= USAGE_INTERVAL:
             self.models_at = now
             try:
                 request = {'type': 'control_request', 'request_id': 'models', 'request': {'subtype': 'initialize'}}
@@ -261,8 +263,8 @@ class ClaudeAccount:
                         if rows:
                             self.models = normalize_models(rows)
             except Exception:  # keep the last model list; retry soon, then refresh usage below
-                self.models_at = now - 840
-        if now - self.usage_at >= 60 and now >= self.usage_paused_until:
+                self.models_at = now - USAGE_INTERVAL + 300
+        if now - self.usage_at >= USAGE_INTERVAL and now >= self.usage_paused_until:
             self.usage_at = now
             try:
                 credentials = json.loads((Path.home() / '.claude/.credentials.json').read_text())
