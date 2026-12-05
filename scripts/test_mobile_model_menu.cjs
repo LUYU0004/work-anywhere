@@ -34,8 +34,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await page.locator('#modelOptions [role="menuitemradio"]').allTextContents(),['Model A','Model B','Model C']);
  assert.equal(await item('model-a').getAttribute('aria-checked'),'true','the current model is checked');
  assert.equal(await item('model-b').getAttribute('aria-checked'),'false');
- await page.waitForFunction(()=>/周额度已用 85%/.test(document.querySelector('#modelMenu').textContent));
- assert.equal(await page.locator('#usageBar').evaluate(e=>e.style.width),'85%','the quota bar shows the weekly use');
+ await page.waitForFunction(()=>/周额度 已用 85%/.test(document.querySelector('#modelMenu').textContent));
+ assert.equal(await page.locator('#usage [role="progressbar"][aria-label="周额度"] span').evaluate(e=>e.style.width),'85%','the quota bar shows the weekly use');
  assert.equal(await page.locator('#modelButton').evaluate(e=>e.classList.contains('quota-warning')),true,'80% and above warns on the pill');
 
  await item('model-b').click();

@@ -115,8 +115,6 @@
     .activity-section{margin-bottom:14px}
     #completedTasks .thread{background:var(--surface)}
     #completedTasks .thread:hover{background:var(--surface-hover)}
-    .usage{flex:1;min-width:0;margin:0;color:var(--muted);font-size:11px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
-    .usage.warning{color:var(--warn)}
     .side-foot{padding:12px 22px 16px;color:var(--muted);font-size:11px;line-height:1.6}
     .chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg);position:relative}
     .chat-head{height:64px;flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:0 24px;background:var(--bg)}
@@ -331,13 +329,17 @@
     .model-button.quota-warning:after{content:"";order:-1;width:7px;height:7px;flex:none;border-radius:50%;background:var(--warn)}
     .model-menu{position:absolute;left:0;bottom:calc(100% + 10px);z-index:30;width:320px;max-width:calc(100vw - 24px);max-height:min(440px,60dvh);overflow:auto;overscroll-behavior:contain;padding:8px;background:var(--card);color:var(--ink);border:1px solid var(--dialog-border);border-radius:22px;box-shadow:var(--shadow-lg);animation:menu-in .14s cubic-bezier(.2,.8,.2,1) both}
     .model-backdrop{display:none}
-    .usage-box{padding:12px 14px;margin-bottom:6px;border-radius:16px;background:var(--surface)}
-    .usage-box:has(#usage:empty){display:none}
-    .usage-box .usage{font-size:12px;color:var(--ink-2)}
-    .usage-box .usage.warning{color:var(--warn);font-weight:500}
-    .usage-bar{height:6px;margin-top:9px;border-radius:999px;background:var(--surface-strong);overflow:hidden}
+    .usage-box{display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:baseline;column-gap:12px;padding:12px 14px;margin-bottom:6px;border-radius:16px;background:var(--surface);color:var(--ink-2);font-size:12px;line-height:1.5}
+    .usage-box:empty{display:none}
+    .usage-row{display:contents}
+    .usage-row>span{white-space:nowrap}
+    .usage-row+.usage-row>span{margin-top:12px}
+    .usage-label{font-weight:500}
+    .usage-reset{overflow:hidden;text-overflow:ellipsis;text-align:right;color:var(--muted)}
+    .usage-row.warning>span{color:var(--warn);font-weight:500}
+    .usage-bar{grid-column:1/-1;height:6px;margin-top:7px;border-radius:999px;background:var(--surface-strong);overflow:hidden}
     .usage-bar span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s}
-    .usage-box:has(.usage.warning) .usage-bar span{background:var(--warn)}
+    .usage-row.warning .usage-bar span{background:var(--warn)}
     .model-menu-title{padding:8px 12px 6px;font-size:12px;font-weight:600;color:var(--muted)}
     .model-options{display:flex;flex-direction:column;gap:2px}
     .model-options [role="menuitemradio"]{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:14px;background:transparent;color:var(--ink);font-size:14px;text-align:left;overflow-wrap:anywhere}
@@ -378,7 +380,7 @@
       <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note">这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。</div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div>
-      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div class="usage-box"><div id="usage" class="usage" role="status"></div><div class="usage-bar"><span id="usageBar"></span></div></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
+      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usage" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -1066,15 +1068,18 @@
   function renderUsage(payload,provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)){
     const data=payload.usageByProvider?(payload.usageByProvider[provider]||{}):payload,limits=Object.values(data.rateLimitsByLimitId||{});
       if(!limits.length&&data.rateLimits)limits.push(data.rateLimits);
-    const windows=limits.flatMap(limit=>[limit.primary,limit.secondary].filter(Boolean));
-    const weekly=windows.find(window=>window.windowDurationMins===10080),session=windows.find(window=>window.windowDurationMins===300),lines=[];
-    if(typeof weekly?.usedPercent==='number')lines.push('周额度已用 '+weekly.usedPercent+'%');
-    if(session?.resetsAt)lines.push('5 小时重置 '+new Date(session.resetsAt*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}));
-    $('usage').textContent=lines.join(' · ');
+    // The first 5-hour and weekly windows with a number win; scoped weekly limits (e.g. Claude · Fable) come later and are left out.
+    const windows=limits.flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
+    const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+'月'+at.getDate()+'日 ')+two(at.getHours())+':'+two(at.getMinutes())+' 重置'};
+    const rows=[[300,'5 小时额度'],[10080,'周额度']].flatMap(([minutes,label])=>{
+      const win=windows.find(window=>window.windowDurationMins===minutes);if(!win)return [];
+      const row=document.createElement('div'),value=Math.max(0,Math.min(100,win.usedPercent));row.className='usage-row'+(win.usedPercent>=80?' warning':'');
+      row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">已用 '+win.usedPercent+'%</span> <span class="usage-reset">'+(win.resetsAt?resetText(win.resetsAt):'')+'</span><div class="usage-bar" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+value+'"><span></span></div>';
+      row.querySelector('.usage-bar span').style.width=value+'%';return [row];
+    });
+    $('usage').replaceChildren(...rows);
     $('usage').title=data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'';
-    const warning=typeof weekly?.usedPercent==='number'&&weekly.usedPercent>=80;
-    $('usage').classList.toggle('warning',warning);$('modelButton').classList.toggle('quota-warning',warning);
-    $('usageBar').parentElement.classList.toggle('hidden',typeof weekly?.usedPercent!=='number');$('usageBar').style.width=Math.max(0,Math.min(100,Number(weekly?.usedPercent)||0))+'%';
+    $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
   }
 
   let usageCheckedAt=0,usageBusy=false;
@@ -1129,7 +1134,7 @@
     eventStream?.close();eventStream=null;eventThread=null;
     selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;
     projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
-    usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';$('usageBar').parentElement.classList.add('hidden');
+    usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';
   }
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.
