@@ -346,4 +346,9 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 
 验证：`scripts/test_native_sessions.py` 新增 5 项（读完整记录与阶段划分、截断回复和用户消息补全、步号重复全部保留、开头缺失时由索引补、无标题会话取首句），实时跟踪的 id 断言改为行号。Python 111 项通过。用 217 和 218 的全部 17 个 Gemini 会话对比新旧解析：无重复 id，用户消息与原来一致（只差零宽空格），最大会话 59ms。
 
-部署：只更新两台机器的 bridge（`native_sessions.py`），网页不变。消息 id 改为行号后，页面缓存的旧 id 会在下次完整加载时替换。
+页面缓存：消息 id 变了而会话本身没变，页面会认为浏览器里保存的副本仍然有效，把新 id 的最近几条接在旧内容后面（用浏览器模拟复现过，重新打开后仍然重复）。所以 bridge 在会话列表里给 Gemini 会话加 `history_rev`（`native_sessions.GEMINI_HISTORY_REV = 2`），页面把它和副本一起保存（IndexedDB 记录多一个 `rev` 字段）：
+- `cacheFresh()` 要求 `rev` 一致，版本不同的副本会被后台预加载刷新；
+- 已打开的会话，如果版本变了，下一次后台同步改为整页加载，不再合并。
+以后改变历史的 id 或结构时，提高这个数字即可。新增 `scripts/test_mobile_history_rev.cjs`；去掉 `cacheFresh` 的版本比较或「同步改为整页」任意一处，测试都会失败（各跑 3 次）。`test_mobile_preload.cjs` 的记录字段断言加上 `rev`，`test_claude_bridge.py` 新增列表带 `history_rev` 的检查。
+
+部署顺序：先发布网页（旧 bridge 不带 `history_rev`，页面行为不变），再更新 218 的 bridge，最后用「等空闲」脚本更新 217 的 bridge（Jonty 的对话就跑在 217 的 bridge 下）。
