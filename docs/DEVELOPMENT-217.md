@@ -258,3 +258,18 @@ git -c core.whitespace=cr-at-eol diff --check
 已部署（2026-12-05）：发布前确认线上 7 个文件都与 main（`c23d1a6`）一致、发布基线也是最新的，这次只有 `index.html` 和 `app.py` 变化。在 main（`694f6ec`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，服务端重启了 API 并通过健康检查，返回的 7 个哈希都与该提交一致。云端备份 `jonty-20261205T191314-75aad4`。main 工作区里另一会话未提交的设置按钮改动没有发布，仍保留在工作区。
 
 新代码兼容单机配置，管理员改 `/etc/voiceide-workspaces.json` 之前页面没有变化。218 接入还差云端隧道、令牌和账号配置，见 `docs/claude-218.md`。
+
+## 2026-12-05 命令输出折叠
+
+会话里连续的工具调用（命令、读文件、改文件等）默认合成一行摘要，例如「运行了 5 条命令 · 读了 2 个文件」。点摘要后每项显示一行，点某一项才显示完整命令和输出；会话运行中，最后一组显示「正在运行 · 当前命令」。对所有工具和两种后端都生效。设计见 `docs/superpowers/specs/2026-12-05-command-fold-design.md`，计划见 `docs/superpowers/plans/2026-12-05-command-fold.md`。
+
+改动：只改 `apps/mobile/index.html`。命令气泡仍是 `#messages` 的直接子元素，每组前插入 `.command-group` 按钮，组员用 `data-fold`（`hidden`、`line`、`open`）表示状态；`foldCommands()` 由 `#messages` 上的 `MutationObserver`、`updateBubble()`（命令消息）和 `renderActivity()` 触发。高度变化后自己恢复滚动位置（Safari 没有滚动锚定）：停在底部就滚回底部，否则以顶边在屏幕内的第一条消息为锚点。不以只露出一条边的消息为锚点，因为新摘要行可能正好插在它下面。展开的行用负上边距贴近摘要行；hover 背景只在有鼠标的设备上显示。保持 CRLF 换行。
+
+验证：新增 `scripts/test_mobile_command_fold.cjs`（手机 CLI 工作区与电脑 Windows 工作区：分组与摘要、展开与单项输出、选中文字不收回、键盘、重新渲染保留状态、切换会话收起、运行中提示、停在底部、加载更早消息时视口不动）。去掉恢复滚动的那一行，测试报告位移 640px。`scripts/test_mobile_jobs.cjs` 在 Node vm 里运行页面脚本，补上了 `MutationObserver` 和 `queueMicrotask`。Python 测试、22 个浏览器测试、`test_web_login.py` 全部通过；手机和电脑、浅色和深色主题截图检查过。
+
+main 上原本就有的两个滚动问题，与折叠无关，这次没有改：
+
+- 打开长会话后不在最底部：屏幕外的气泡用 `content-visibility:auto`，按 84px 估算高度，真实高度算出来后底部位置会变。同样 60 条消息的测试会话，main 上离底部 988px，折叠后 71px（大部分命令气泡已隐藏，估算误差变小）。
+- 加载到最早一页时，「加载更早的消息」按钮隐藏，视图上移约 52px。
+
+部署只需发布 `apps/mobile/index.html`，桥接不重启。
