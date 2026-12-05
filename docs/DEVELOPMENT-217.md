@@ -427,3 +427,14 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 验证：新增一项测试（修改前失败），Python 测试 129 项通过。
 
 已部署（2026-12-06）：main（`d05eed9`）。218 替换 `native_sessions.py` 并重启（备份 `backup-20261206T053648-claude-meta`）；217 由 `deploy-bridge-when-idle.sh d05eed9 claude-meta` 在空闲时替换。
+
+## 2026-12-06 Claude 历史带命令记录、网页对话不再因分叉消失、按 Claude Code 登记判断电脑上的会话
+
+- 命令记录：会话历史为每次工具调用生成一条命令消息（Bash 和失败的调用附上输出，`native_sessions.command_text()`，实时运行共用），编号统一为 `tool:<工具调用 id>`；桥接实时显示、实时追踪和历史都用这个编号，刷新后命令不再消失也不会重复。217 上补回 9002 条。
+- 分叉：电脑上开着却没重新打开的窗口会从它记得的位置接着写，网页写的几轮落到旁支。拼历史时把旁支上 `entrypoint: sdk-cli`（网页的 `claude -p`）且能接回主线的行按时间插回；本地写的旁支（主动撤回）仍不显示。217 上 3 个会话找回内容：`bdeaf0f7` 27 条，本会话 4 条（正是此前显示成「No response requested.」的那几轮总结）。
+- 完整读取 `_read_history()` 改为整份读取后走同一套逐行规则（`_claude_ingest`、`_claude_messages`），对照测试改为检验增量读取本身（偏移、半行、改写检测）。
+- 电脑上的会话：`native_sessions.local_claude_sessions()` 读 Claude Code 的登记 `~/.claude/sessions/<pid>.json`，只认活着、启动时间对得上、且父进程不是本桥接的进程。开着为 `local_open`；开着且登记为 busy 或 12 秒内写过文件才是 `external_active`（禁止发送）。没有登记目录时退回旧的 12 秒判断。网页对 `local_open` 的会话在输入框上方提示回到电脑后重新打开。217 上识别出 VS Code 开着的 `bdeaf0f7`、`3241b7f6`，桥接自己的运行被排除。
+
+验证：新增 4 项 Python 测试和浏览器检查，均先确认修改前失败；Python 测试 132 项、全部浏览器测试通过；79 个会话增量读取与整份读取 0 处不一致，最大 27MB 会话首次读取约 0.5 秒（与之前相同）。
+
+已部署（2026-12-06）：main（`d5fd7b5`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T061547-history-sync`）；217 由 `deploy-bridge-when-idle.sh d5fd7b5 history-sync` 在空闲时替换。网页发布前确认线上文件都与 `9a5f52a` 一致，云端备份 `jonty-20261206T061609-a2e445`。
