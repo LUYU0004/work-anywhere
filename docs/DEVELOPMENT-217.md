@@ -297,3 +297,5 @@ main 上原本就有的两个滚动问题，与折叠无关，当时没有改（
 验证：新增 `scripts/test_mobile_scroll_position.cjs`（手机和电脑，关掉 Chrome 的滚动锚定以模拟 Safari）：打开长会话停在底部、输入框变高仍在底部、往上翻后不被拉动、加载最早一页时画面不动。三处修复分别撤掉时，测试分别报告差 26px、跳 52px、跳 745px。`scripts/test_mobile_command_fold.cjs` 去掉了原先绕开这两个问题的写法，改按真实配置测试。`scripts/test_mobile_jobs.cjs` 的 vm 环境补上 `ResizeObserver`。Python 104 项、浏览器 25 个、`test_web_login.py` 全部通过。
 
 部署只需发布 `apps/mobile/index.html`，桥接不重启。
+
+已部署（2026-12-05 22:16）：在 main（`cf447b1`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布。发布前线上与发布基线一致，只有 `apps/mobile/index.html` 变化；返回的 8 个哈希都与该提交一致。云端备份 `jonty-20261205T221626-e18d22`。
