@@ -10,43 +10,49 @@
 
 ## 图形
 
-**光标星球**：一颗渐变星球，表面是白色终端提示符 `>_`，并淡淡画出一条经线、一条纬线。星球代表「任何地方」，`>_` 代表「写代码」。
+**光标星球**：一个实心圆（星球），镂空出一个竖向的经线椭圆，椭圆中间再镂空出终端提示符 `>_`。星球代表「任何地方」，`>_` 代表「写代码」。
 
-**网页里没有底板和背景色**，只有星球本身。带底色的方块在换主题时会显得突兀；单独的星球在浅色、深色、经典绿下都自然。iOS App 图标必须是不透明的方块，所以只有它加上夜空底和柔光。
+和用户确定的三条原则：
 
-经纬线裁切在星球圆内，否则在大尺寸上能看到线头的尖角伸出星球边缘。滤镜范围用小数（`-.5`、`2`）而不是百分号，因为 `%` 放进 data URI 会被当成转义符。下面是网页·蓝紫版的源码，viewBox 正好框住星球，其余版本只在注明处不同：
+- **简单**：只有一种颜色，没有立体渐变、柔光和经纬网格。
+- **没有底板**：网页上不放背景色、圆角方块或阴影。带底色的方块在换主题时显得突兀。
+- **颜色跟着主题走**：网页上用主题的文字渐变 `--text-gradient` 上色，和侧栏「Anywhere」文字同一套颜色。Gemini 浅色和深色是 `linear-gradient(74deg,#4285f4,#9b72cb 35%,#d96570 70%)`，经典绿是 `linear-gradient(90deg,#1e7150,#2fa574)`。
+
+形状源码（viewBox `0 0 100 100`；不透明部分是星球，透明部分是镂空）：
 
 ```svg
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="21 21 58 58">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
   <defs>
-    <radialGradient id="planet" cx=".32" cy=".28" r=".85"><stop offset="0" stop-color="#9ec0ff"/><stop offset=".35" stop-color="#6d7cf0"/><stop offset=".7" stop-color="#9a5fd6"/><stop offset="1" stop-color="#d9607e"/></radialGradient>
-    <clipPath id="clip"><circle cx="50" cy="50" r="29"/></clipPath>
+    <mask id="k" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+      <rect width="100" height="100" fill="#fff"/>
+      <ellipse cx="50" cy="50" rx="29" ry="46" fill="none" stroke="#000" stroke-width="4"/>
+      <path d="M36 37 48 50 36 63" fill="none" stroke="#000" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="51" y="58" width="15" height="7.5" rx="3.75" fill="#000"/>
+    </mask>
   </defs>
-  <circle cx="50" cy="50" r="29" fill="url(#planet)"/>
-  <g clip-path="url(#clip)"><path d="M50 21C37 32 37 68 50 79M50 21C63 32 63 68 50 79M21 50H79" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="1.5"/></g>
-  <path d="M38 40 48 50 38 60" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="51.5" y="57" width="12" height="5" rx="2.5" fill="#fff"/>
+  <circle cx="50" cy="50" r="46" fill="#fff" mask="url(#k)"/>
 </svg>
 ```
 
 ### 版本
 
-| 版本 | 用途 | 与网页·蓝紫版的区别 |
+| 版本 | 用途 | 做法 |
 |---|---|---|
-| 网页·蓝紫 | 侧栏、空白页（Gemini 浅色 / 深色 / 跟随系统） | — |
-| 网页·绿 | 侧栏、空白页（经典绿） | `planet` 色标为 `0 #a6efc9 / .4 #3cb282 / .75 #1e7150 / 1 #11452f` |
-| 标签页·蓝紫 | 浏览器标签页图标 | viewBox `0 0 100 100`；去掉经纬线；星球 `r="48"`；提示符加粗为 `<path d="M30 32 47 50 30 68" stroke-width="11" …/>` 加 `<rect x="52" y="60" width="22" height="10" rx="5"/>`，16 px 也看得清 |
-| 标签页·绿 | 浏览器标签页图标（经典绿） | 标签页版的形状 + 网页·绿的 `planet` 颜色 |
-| iOS | App 图标 | viewBox `0 0 100 100`，满版夜空底（`#0d1330→#1c1240` 纵向渐变，不带圆角，由系统裁切）；星球背后一圈柔光（`r="31"`，`#4f8bff→#a77bf0→#ff7a9a` 横向渐变，高斯模糊 6，透明度 `.45`）；星球和裁切圆 `r="30"`；经纬线和提示符以 (50,50) 为中心放大 1.035 倍 |
+| 网页标识 | 侧栏 30 px、空白页 52 px | 上面的形状作为 CSS `mask`，用 `var(--text-gradient)` 填色，所有主题共用一个形状 |
+| 标签页·Gemini | 浏览器标签页图标（Gemini 浅色 / 深色 / 跟随系统） | 去掉经线椭圆（16 px 下太挤）；星球 `r="48"`；提示符加粗为 `<path d="M32 34 47 50 32 66" stroke-width="10" …/>` 加 `<rect x="52" y="60" width="19" height="9" rx="4.5"/>`；用 SVG 线性渐变 `x1=0 y1=.64 x2=1 y2=.36`（近似 CSS 的 74deg），色标 `0 #4285f4 / .35 #9b72cb / .7 #d96570` |
+| 标签页·经典绿 | 浏览器标签页图标（经典绿） | 同上的形状，水平渐变 `#1e7150 → #2fa574` |
+| iOS | App 图标 | 满版渐变底（左上到右下：`0 #4285f4 / .55 #9b72cb / 1 #d96570`），白色星球（网页同款形状）缩放到 62% 居中；不带圆角，由系统裁切 |
 
-预览图（不提交）：`.superpowers/brainstorm/3347266-1796453013/bare-sheet.png`。
+SVG 里一律不出现 `%` 字符，因为 `%` 放进 data URI 会被当成转义符。
+
+预览图（不提交）：`.superpowers/brainstorm/3347266-1796453013/simple-sheet.png`（网页，S3 行）、`ios-sheet.png`（iOS，方案 A）。
 
 ## 网页（`apps/mobile/index.html`）
 
-- **主题变量**：新增 `--brand-logo`（网页版 SVG 的 data URI）。`:root` 给蓝紫版，Gemini 深色沿用 `:root`，`classic` 覆盖为绿色版。
-- **侧栏和空白页**：`.brand:before`（30 px）和 `.empty:before`（52 px）不再显示文字「W」：`content:""`，背景为 `var(--brand-logo) center/contain no-repeat`；没有背景色、圆角和阴影。尺寸、间距和布局不变。
-- **清理**：`--brand-gradient` 和 `--brand-shadow` 只被这两处使用，改完后从所有主题块里删除（包括 Gemini 深色里的 `--brand-shadow`）。`--text-gradient`（「Anywhere」文字渐变）保留不动。
-- **标签页图标**：在 `<head>` 中、`#themeBoot` 脚本之前加入 `<link id="favicon" rel="icon" type="image/svg+xml">`，属性 `data-default`、`data-classic` 分别存放两个标签页版的 data URI。`#themeBoot` 解析出主题后设置 `href`（`classic` 用绿色版，其余用蓝紫版），保证首帧就正确；`applyTheme` 每次切换（包括「跟随系统」随系统变化）时同步更新。
+- **形状变量**：在 `:root` 新增 `--brand-mark: url("data:image/svg+xml,…")`，所有主题共用；颜色直接用各主题已有的 `--text-gradient`，不需要按主题定义 logo。
+- **侧栏和空白页**：`.brand:before`（30 px）和 `.empty:before`（52 px）不再显示文字「W」，改为 `content:""`、`display:block`、`background:var(--text-gradient)`，以及 `-webkit-mask` 和 `mask` 都设为 `var(--brand-mark) center/contain no-repeat`。没有背景色、圆角和阴影；尺寸、间距和布局不变。
+- **清理**：`--brand-gradient` 和 `--brand-shadow` 只被这两处使用，改完后从所有主题块里删除（`:root`、Gemini 深色、经典绿）。
+- **标签页图标**：在 `<head>` 中、`#themeBoot` 脚本之前加入 `<link id="favicon" rel="icon" type="image/svg+xml">`，属性 `data-default`、`data-classic` 分别存放两个标签页版的 data URI。`#themeBoot` 解析出主题后设置 `href`（`classic` 用绿色版，其余用 Gemini 版），保证首帧就正确；`applyTheme` 每次切换（包括「跟随系统」随系统变化）时同步更新。
 - **data URI 编码**：SVG 用单引号属性，`#` 写作 `%23`，`<` `>` 写作 `%3C` `%3E`，不做 base64。
 - 不新增需要服务器提供的文件，`services/api/app.py` 和 `scripts/publish_cloud.py` 不变。
 - 保持 CRLF 换行。
@@ -55,22 +61,22 @@
 
 - 新增 `apps/ios/AppIcon.svg`：上表中的 iOS 版，是 App 图标的源文件。
 - 新增 `scripts/render_app_icon.cjs`：用 Playwright 和无头 Chromium（与浏览器测试一样读取 `PLAYWRIGHT_MODULE`、`CHROME_PATH` 环境变量）把 `AppIcon.svg` 截成 1024×1024 的 PNG，写入 `apps/ios/Working996/Assets.xcassets/AppIcon.appiconset/AppIcon.png`。Chromium 截图本身是不带透明通道的 RGB PNG（color type 2），符合 App 图标要求。
-- `apps/ios/create_project.py`：删除用 Pillow 画「WA」的代码和 `PIL` 导入，只写 `Contents.json`。如果 `AppIcon.png` 不存在，打印一行提示，告诉使用者运行 `scripts/render_app_icon.cjs`。
+- `apps/ios/create_project.py`：删除用 Pillow 画「WA」的代码和 `PIL` 导入，只写 `Contents.json`。如果 `AppIcon.png` 不存在，打印一行提示，告诉使用者运行 `scripts/render_app_icon.cjs`。不要在 217 上运行这个脚本做验证：仓库里的工程文件是 Windows 生成的 CRLF 换行，在 Linux 上重新生成会产生只有换行差异的改动。
 - 新图标在 Xcode 重新编译安装后才会出现在手机上。服务器上供下载的 `WorkAnywhere-iOS.zip` 不在本次范围内。
 
 ## 测试
 
 - 新增 `scripts/test_mobile_logo.cjs`（写法同 `test_mobile_theme.cjs`）：
-  - 侧栏 `.brand` 和空白页 `.empty` 的 `::before` 文字为空，`background-image` 是 SVG data URI，背景色透明、没有阴影；
-  - 默认主题用蓝紫版，切到 `classic` 后两处都换成绿色版，切回后恢复；
-  - `#favicon` 首次加载即存在且为蓝紫版；切到 `classic` 变绿色版；`auto` 模式下随 `prefers-color-scheme` 切换仍为蓝紫版；
+  - 侧栏 `.brand` 和空白页 `.empty` 的 `::before` 文字为空，`mask-image` 是 SVG data URI，`background-image` 是线性渐变，背景色透明，没有阴影；尺寸为 30 px 和 52 px；
+  - Gemini 浅色和深色的渐变以 `#4285f4` 开头，切到 `classic` 后变成以 `#1e7150` 开头的绿色渐变，切回后恢复；`--brand-gradient`、`--brand-shadow` 不再存在；
+  - `#favicon` 首次加载即存在且为 Gemini 版；切到 `classic` 变绿色版，刷新后仍是绿色版；`auto` 模式下随 `prefers-color-scheme` 切换始终是 Gemini 版；
   - 无页面错误。
+- 新增 `scripts/test_app_icon.py`（只用标准库读 PNG）：`AppIcon.png` 为 1024×1024、8 位、color type 2，左上角是渐变起始色 `#4285f4`；`Contents.json` 引用它。
 - 现有浏览器测试和 Python 测试全部通过。
-- 新增 `scripts/test_app_icon.py`（只用标准库读 PNG）：`AppIcon.png` 为 1024×1024、8 位、color type 2，左上角是深色夜空；`Contents.json` 引用它。
-- 截图自查：三套主题 × 1440×900 与 390×844，看侧栏标识和空白页标识在每套主题下都没有底色、不突兀。
+- 截图自查：三套主题 × 1440×900 与 390×844，看侧栏标识和空白页标识的颜色是否与「Anywhere」文字一致、没有底色方块。
 
 ## 上线
 
 网页只发布 `index.html`（`scripts/publish_cloud.py --deploy`），发布前与用户确认；bridge 不重启。
 
-logo 改动基于已提交的主题改版（14e0b33）。CLI 模式简化和侧栏项目折叠（见同日的两份设计）也在改 `index.html` 的侧栏；实现时以最新 main 为准，只改标识相关的规则、`<head>` 和 `applyTheme`，不动侧栏其余结构。
+logo 改动基于已提交的主题改版（14e0b33）。CLI 模式简化和侧栏项目折叠（见同日的设计）也在改 `index.html` 的侧栏；实现时以最新 main 为准，只改标识相关的规则、`<head>` 和 `applyTheme`，不动侧栏其余结构。
