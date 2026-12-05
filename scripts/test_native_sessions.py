@@ -650,6 +650,47 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         titled.write_bytes(jsonl({**ide, 'parentUuid': None, 'cwd': str(Path.home())}))
         self.assertEqual(native.claude_metadata(titled)['title'], '测试一下最新的接口')
 
+    def test_session_title_and_folder_follow_rename_and_relocation(self):
+        # /rename appends a custom-title row and moving into a worktree a relocated row, anywhere in the file.
+        home = Path.home()
+        worktree = home / '.wa-test-worktree'
+        path = Path(self.tmp.name) / '00000000-0000-4000-8000-000000000003.jsonl'
+        pasted = {'uuid': 'p1', 'parentUuid': None, 'type': 'user', 'cwd': str(home),
+                  'message': {'content': '<pasted_content id="4033">Deploy log\nline two</pasted_content>'}}
+        path.write_bytes(jsonl(pasted))
+        meta = native.claude_metadata(path)
+        self.assertEqual((meta['title'], meta['cwd']), ('Deploy log', str(home)))
+        worktree.mkdir(exist_ok=True)
+        try:
+            with path.open('ab') as handle:
+                handle.write(jsonl({'type': 'relocated', 'relocatedCwd': str(worktree), 'sessionId': 's'},
+                                   claude_row('a1', 'p1', text='ok'), {'type': 'custom-title', 'customTitle': '部署检查', 'sessionId': 's'}))
+                handle.write(b'{"type": "custom-title", "customTitle": "half')  # still being written
+            meta = native.claude_metadata(path)
+            self.assertEqual((meta['title'], meta['cwd']), ('部署检查', str(worktree)))
+            with path.open('ab') as handle:
+                handle.write(b' written"}\n')
+            self.assertEqual(native.claude_metadata(path)['title'], 'half written')
+            # Only the appended bytes are read once the beginning has been seen.
+            reads = []
+            real_open = Path.open
+            def counting_open(self_, *args, **kwargs):
+                handle = real_open(self_, *args, **kwargs)
+                original = handle.read
+                handle.read = lambda *a: reads.append(len(chunk := original(*a))) or chunk
+                return handle
+            with path.open('ab') as handle:
+                handle.write(jsonl(claude_row('u2', 'a1', 'user', 'more')))
+            with patch.object(native.Path, 'open', counting_open):
+                native.claude_metadata(path)
+            self.assertLess(sum(reads), 200)
+            # A worktree that is gone again sends the session back to its first folder rather than off the list.
+            worktree.rmdir()
+            self.assertEqual(native.claude_metadata(path)['cwd'], str(home))
+        finally:
+            if worktree.exists():
+                worktree.rmdir()
+
     def test_rewound_branch_and_repeated_uuid_match_a_full_read(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('old', 'u1', text='Old branch'),
                                     claude_row('u2', 'old', 'user', 'Follow up')))

@@ -259,29 +259,53 @@ def codex_user_text(content):
     return '\n'.join(kept)
 
 
+PASTED = re.compile(r'</?pasted_content[^>]*>')
+CLAUDE_META = {}  # path -> what has been read of a session file so far, see claude_metadata()
+
+
 def claude_metadata(path):
     stat = path.stat()
     signature = (stat.st_mtime_ns, stat.st_size)
     cached = CACHE.get(str(path))
     if cached and cached[0] == signature:
-        return dict(cached[1])
-    cwd = None
-    title = None
-    with path.open(encoding='utf-8') as handle:
-        for line in handle:
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if row.get('isSidechain'):
-                continue
-            cwd = cwd or allowed_root(row.get('cwd'))
-            if row.get('type') == 'user' and not row.get('isMeta'):
-                text = claude_text(row)
-                if text and claude_notice(row, text) is None:
-                    title = title or text.strip().splitlines()[0][:100]
-            if cwd and title:
-                break
+        value, first = dict(cached[1]), CLAUDE_META.get(str(path), {}).get('cwd')
+        if first and value['cwd'] != first and not Path(value['cwd']).is_dir():
+            value['cwd'] = first  # the worktree it moved into is gone
+        return value
+    # /rename appends a custom-title row and moving into a worktree a relocated row, anywhere in the file, so the
+    # whole file counts; only what was appended since the last call is read, and once the first folder and question
+    # are known only lines that can carry those two rows are parsed.
+    state = CLAUDE_META.get(str(path))
+    if not state or state['file'] != (stat.st_dev, stat.st_ino) or stat.st_size < state['offset']:
+        state = {'file': (stat.st_dev, stat.st_ino), 'offset': 0, 'cwd': None, 'title': None, 'custom': None, 'relocated': None}
+    with path.open('rb') as handle:
+        handle.seek(state['offset'])
+        data = handle.read()
+    end = data.rfind(b'\n') + 1  # an unfinished last line waits for the next call
+    for raw in data[:end].splitlines():
+        if state['cwd'] and state['title'] and b'"custom-title"' not in raw and b'"relocated"' not in raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        kind = row.get('type')
+        if kind == 'custom-title' and isinstance(row.get('customTitle'), str) and row['customTitle'].strip():
+            state['custom'] = row['customTitle'].strip().splitlines()[0][:100]
+        elif kind == 'relocated':
+            state['relocated'] = allowed_root(row.get('relocatedCwd')) or state['relocated']
+        if row.get('isSidechain'):
+            continue
+        state['cwd'] = state['cwd'] or allowed_root(row.get('cwd'))
+        if kind == 'user' and not row.get('isMeta') and not state['title']:
+            text = claude_text(row)
+            if text and claude_notice(row, text) is None:
+                title = PASTED.sub('', text).strip()
+                state['title'] = title.splitlines()[0][:100] if title else None
+    state['offset'] += end
+    CLAUDE_META[str(path)] = state
+    relocated = state['relocated'] if state['relocated'] and Path(state['relocated']).is_dir() else None
+    cwd, title = relocated or state['cwd'], state['custom'] or state['title']
     if not cwd or not title:
         return None
     value = {'id': path.stem, 'native_id': path.stem, 'provider': 'claude', 'cwd': cwd,
