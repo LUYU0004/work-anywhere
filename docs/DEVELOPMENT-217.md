@@ -309,3 +309,13 @@ Jonty 反映发消息时会冒出一大段「终端消息」。原因是 Claude 
 验证：`scripts/test_native_sessions.py` 新增一项（修改前失败），Python 测试 105 项通过，浏览器测试通过；本机 73 个 Claude 会话完整读取与增量读取 0 处不一致，共识别 159 条提示，没有残留的超长注入消息。
 
 已部署（2026-12-05）：main（`0fbd3f8`）。只改了 `native_sessions.py`，网页不变。218 已替换并重启（备份 `backup-20261205T222553-injected-rows`）；217 由 `deploy-bridge-when-idle.sh 0fbd3f8 injected-rows` 在空闲时替换并重启。Codex 会话里也有类似的注入内容（`# AGENTS.md instructions`、`<environment_context>`、IDE 上下文），这次没有处理。
+
+## 2026-12-05 Codex 会话只显示用户真正发送的内容
+
+Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.md instructions`、`<environment_context>`、`<recommended_plugins>`（可装插件列表）、`<external_codex_apps_open_page>`，以及包住真正问题的 `# Context from my IDE setup: … ## My request:`；回答 Codex 提问时写入 `<send_user_message_question_reply>` 加 JSON。217 上 248 个 rollout 只有 1 个带 `event_msg/user_message`，其余都把这些当用户消息显示；52 个会话标题是「# Context from my IDE setup:…」。
+
+`native_sessions.codex_user_text()` 按段处理（一条消息可能有 2–3 段）：纯上下文段去掉，IDE 包装只留「## My request:」之后的内容，提问回复只显示答案（多个答案分行，列表答案用「、」连接，解析失败显示「已回答问题」）。rollout 完整读取、实时追踪、`thread_history_1.sqlite` 的完整读取和追踪、会话标题都用它。Windows 的 Codex 桌面版走 `desktop_bridge.py`，没有改。
+
+验证：新增一项测试（修改前失败），Python 测试 106 项通过，浏览器测试通过。对 217 全部 248 个 rollout 比对新旧解析：104 条用户消息不变，271 条纯上下文隐藏，416 条去掉包装，没有残留注入内容；助手和系统消息完全一致；82 个 Codex 会话标题都不再以「#」「<」开头。
+
+已部署（2026-12-05）：main（`200c3f2`）。218 已替换 `native_sessions.py` 并重启（备份 `backup-20261205T223359-codex-rows`）；217 原先排队的 `0fbd3f8` 更新任务尚未执行，已停止，改为 `deploy-bridge-when-idle.sh 200c3f2 codex-rows`，空闲时一并更新。
