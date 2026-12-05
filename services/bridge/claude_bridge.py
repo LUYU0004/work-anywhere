@@ -521,7 +521,6 @@ def execute(job):
     cwd = Path(item.get('cwd', str(ROOT)))
     result = None
     process = None
-    timer = None
     last_assistant_id = None
     try:
         if provider == 'codex':
@@ -553,15 +552,6 @@ def execute(job):
                     pass
             stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
             stderr_thread.start()
-        def expire():
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-        timer = threading.Timer(1800, expire)
-        timer.daemon = True
-        timer.start()
         if provider == 'codex':
             def send_rpc(message):
                 process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
@@ -891,8 +881,6 @@ def execute(job):
             job['status'] = 'failed'
             job['error'] = str(exc)[:250] if isinstance(exc, RuntimeError) else 'AI 进程启动失败，请检查桥接服务'
     finally:
-        if timer:
-            timer.cancel()
         if process is not None and hasattr(process, 'poll') and process.poll() is None:
             try:
                 if getattr(process, 'stdin', None):
