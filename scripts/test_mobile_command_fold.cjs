@@ -37,7 +37,8 @@ async function newPage(browser,mode,viewport){
   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects')return route.fulfill({json:listing(mode)});
-  if(path==='/api/codex/threads/'+T3)return route.fulfill({json:url.searchParams.get('cursor')?{messages:older3,next_cursor:null}:{messages:page3,next_cursor:'older'}});
+  // The older page still has a cursor: hiding the "older" button on the last page moves the view by itself (on main too).
+  if(path==='/api/codex/threads/'+T3)return route.fulfill({json:url.searchParams.get('cursor')?{messages:older3,next_cursor:'older2'}:{messages:page3,next_cursor:'older'}});
   if(path.startsWith('/api/codex/threads/')&&history[id])return route.fulfill({json:{messages:history[id],next_cursor:null}});
   return route.fulfill({json:{}});
  });
@@ -132,6 +133,34 @@ async function checkRunning(page){
  await page.waitForFunction(()=>!document.querySelector('#messages > .command-group.running'));
  assert.equal(await lastText(),'运行了 1 条命令');
 }
+async function checkScroll(page){
+ // Safari has no scroll anchoring; switch Chromium's off so the test sees what an iPhone sees.
+ // content-visibility's 84px size guesses move the bottom by themselves (on main too), so turn them off to measure folding alone.
+ await page.addStyleTag({content:'#history{overflow-anchor:none}.bubble{content-visibility:visible!important}'});
+ const viewport=page.locator('#history');
+ const distance=()=>viewport.evaluate(v=>v.scrollHeight-v.scrollTop-v.clientHeight);
+ await open(page,T3);
+ await page.waitForTimeout(100);
+ assert((await distance())<4,'a freshly opened conversation sits at the bottom');
+ // A new run arriving at the bottom keeps the view at the bottom.
+ await page.evaluate(()=>handleStreamEvent({op:'done',thread_id:selectedThread.id,id:'t3new',final_id:'t3new',role:'command',phase:'command',text:'$ tail\n'+'x\n'.repeat(30)}));
+ await page.waitForTimeout(50);
+ assert((await distance())<4,'stays at the bottom after a new command');
+ // Scrolled up: loading older messages (which brings new summary rows above) must not move what is on screen.
+ await viewport.evaluate(v=>{v.scrollTop=0;v.dispatchEvent(new Event('scroll'))});
+ await page.waitForFunction(()=>!stickToBottom);
+ const anchor=await page.evaluate(()=>{
+  const v=document.querySelector('#history'),top=v.getBoundingClientRect().top;
+  const node=[...document.querySelectorAll('#messages > [data-message-id]')].find(n=>n.offsetHeight&&n.getBoundingClientRect().bottom>top+40);
+  return {id:node.dataset.messageId,top:node.getBoundingClientRect().top};
+ });
+ await page.click('#older');
+ await page.waitForSelector('[data-message-id="t3oc9"]',{state:'attached'});
+ await page.waitForTimeout(100);
+ const after=await page.evaluate(id=>document.querySelector(`[data-message-id="${id}"]`).getBoundingClientRect().top,anchor.id);
+ assert(Math.abs(after-anchor.top)<=2,`loading older messages moved the view by ${after-anchor.top}px`);
+ assert.equal((await heads(page)).length>=2,true);
+}
 
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
@@ -143,7 +172,7 @@ async function checkRunning(page){
    assert((await page.locator('#messages > .command-group').first().boundingBox()).height>=44,'phone summary rows are at least 44px tall');
    await checkExpand(page);
    await checkRunning(page);
-   // Later tasks add their checks here.
+   await checkScroll(page);
    assert.deepEqual(errors,[]);await page.close();
   }
   {

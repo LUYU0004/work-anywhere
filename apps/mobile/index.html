@@ -719,18 +719,34 @@
     return runs;
   }
   function setFoldAttr(node,name,value){if(node.getAttribute(name)===value)return false;node.setAttribute(name,value);return true}
+  // Anchor on the first item whose top edge is on screen: a sliver of the item above may get a new summary row under it.
+  function firstVisibleMessage(box,viewport){
+    const {top,bottom}=viewport.getBoundingClientRect();let partial=null;
+    for(const node of box.children){
+      if(node.dataset.fold==='hidden')continue;
+      const rect=node.getBoundingClientRect();if(!rect.height||rect.bottom<=top)continue;
+      if(rect.top>=top&&rect.top<bottom)return {node,top:rect.top};
+      partial??={node,top:rect.top};
+      if(rect.top>=bottom)break;
+    }
+    return partial;
+  }
   function nextMessageAfter(node){let next=node.nextElementSibling;while(next?.classList.contains('command-group'))next=next.nextElementSibling;return next}
   function foldCommands(){
     foldQueued=false;
     const box=$('messages');if(!box)return;
     const threadId=selectedThread?.id||pendingNewThreadId||null;
     if(threadId!==foldThreadId){foldThreadId=threadId;expandedCommandGroups.clear();openCommands.clear()}
+    const viewport=$('history');let anchor,changed=false;
+    // Safari has no scroll anchoring: remember what is on screen before the first change and put it back afterwards.
+    const touch=()=>{if(!changed){changed=true;anchor=stickToBottom||!viewport?null:firstVisibleMessage(box,viewport)}};
     const runs=commandRuns(box),keep=new Set(),running=!!selectedThread&&isRunning(selectedThread);
     for(const run of runs){
       const ids=run.map(node=>node.dataset.messageId).filter(Boolean),expanded=ids.some(id=>expandedCommandGroups.has(id));
       if(expanded)for(const id of ids)expandedCommandGroups.add(id);
       let head=run[0].previousElementSibling;
       if(!head?.classList.contains('command-group')||keep.has(head)){
+        touch();
         head=document.createElement('button');head.type='button';head.className='command-group';
         head.innerHTML='<svg class="command-group-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="command-group-text"></span>';
         box.insertBefore(head,run[0]);
@@ -739,16 +755,19 @@
       // A run is live while one of its calls streams, or while the conversation runs and nothing follows the run.
       const lastNode=run[run.length-1],live=run.some(node=>node.classList.contains('streaming'))||(running&&!nextMessageAfter(lastNode));
       const text=live?'正在运行 · '+firstLine(lastNode._rawText):commandSummary(run),label=head.querySelector('.command-group-text');
-      if(label.textContent!==text)label.textContent=text;
+      if(label.textContent!==text){touch();label.textContent=text}
       if(head.classList.contains('running')!==live)head.classList.toggle('running',live);
       setFoldAttr(head,'aria-expanded',String(expanded));
       for(const node of run){
         const state=expanded?(openCommands.has(node.dataset.messageId)?'open':'line'):'hidden';
-        setFoldAttr(node,'data-fold',state);
+        if(node.dataset.fold!==state){touch();node.dataset.fold=state}
         if(state!=='hidden'){setFoldAttr(node,'role','button');setFoldAttr(node,'tabindex','0');setFoldAttr(node,'aria-expanded',String(state==='open'))}
       }
     }
-    for(const node of [...box.children])if(node.classList.contains('command-group')&&!keep.has(node))node.remove();
+    for(const node of [...box.children])if(node.classList.contains('command-group')&&!keep.has(node)){touch();node.remove()}
+    if(!changed||!viewport)return;
+    if(stickToBottom)scrollToBottom(false);
+    else if(anchor?.node.isConnected){viewport.scrollTop+=anchor.node.getBoundingClientRect().top-anchor.top;lastScrollTop=viewport.scrollTop}
   }
   function scheduleFoldCommands(){if(foldQueued)return;foldQueued=true;queueMicrotask(foldCommands)}
   const foldObserver=new MutationObserver(()=>{foldCommands();foldObserver.takeRecords()});
