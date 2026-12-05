@@ -539,7 +539,7 @@ git commit -m "Route each request to the machine it names in one login"
   - `loadActivity(id = currentMachine): {seen, unread, runtime: Map}`、`storeActivity(state, id = currentMachine)`。
   - `api(path, options = {})`：`options.machine` 指定机器，此时切换机器不影响这个请求。不指定时属于当前机器：切换后它的读请求被取消，抛出 `error.stale === true` 的错误。HTTP 错误带 `error.status` 和 `error.data`。
   - `adoptMachines(list, active)`、`useMachine(id)`、`switchMachine(id): Promise`、`renderMachineSwitch()`。
-  - `trackedJobs[jobId].machine: string`。
+  - `trackedJobs[jobId].machine: string`，由 `trackJob(id, info)` 和问题表单的提交写入。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -822,11 +822,11 @@ const stream=new EventSource(machineUrl('/api/codex/events?thread='+encodeURICom
 
 | 找到 | 改为 |
 |---|---|
-| `trackedJobs[id]={threadId:jobThreadId,isNew:jobIsNew,projectId:jobProjectId};` | `trackedJobs[id]={threadId:jobThreadId,isNew:jobIsNew,projectId:jobProjectId,machine:currentMachine};` |
+| `function trackJob(id,info){trackedJobs[id]=info;saveTrackedJobs()}` | `function trackJob(id,info){trackedJobs[id]={...info,machine:currentMachine};saveTrackedJobs()}` |
 | `trackedJobs[result.job_id]={threadId:target,formId:item.id};` | `trackedJobs[result.job_id]={threadId:target,formId:item.id,machine:currentMachine};` |
 | `try{data=await api('/api/codex/jobs/'+id+'?after=0')}` | `try{data=await api('/api/codex/jobs/'+id+'?after=0',{machine:info.machine??(multiMachine()?machines[0].id:'')})}` |
 
-没有 `machine` 的旧记录按第一台处理。只有一台机器时传入空字符串，请求不带 `machine`。
+`trackJob` 由 `pollJob` 和 `followInBackground` 调用，两者都在发送过程中执行，而发送期间 `switchMachine` 不切换，所以这时的 `currentMachine` 就是收下任务的机器。没有 `machine` 的旧记录按第一台处理。只有一台机器时传入空字符串，请求不带 `machine`。
 
 - [ ] **Step 8: 读取列表时采用机器列表，连接状态和新建标题用机器名**
 

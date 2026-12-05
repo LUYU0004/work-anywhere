@@ -37,6 +37,38 @@ ALLOWED_ORIGIN = os.environ.get("VOICEIDE_ALLOWED_ORIGIN", "https://996.oridock.
 OWNER_USER = "lipengwan267"
 TASK_ID = re.compile(r"^[0-9a-f]{32}$")
 LAUNCH_LOCK = threading.Lock()
+MACHINE_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
+
+
+def workspace_machines(entry: dict) -> list[dict]:
+    """The bridges one account can reach, in config order.
+
+    An entry is either {"machines": [{id, label, bridge_port, bridge_token_file}, ...]} or the older
+    single-bridge form {bridge_port, bridge_token_file}, which counts as one machine called "default".
+    Entries that do not validate are skipped; when an id repeats, the first one wins.
+    """
+    raw = entry.get("machines")
+    if raw is None:
+        raw = [{"id": "default", "bridge_port": entry.get("bridge_port"),
+                "bridge_token_file": entry.get("bridge_token_file")}]
+    machines, seen = [], set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        machine_id, port, token = item.get("id"), item.get("bridge_port"), item.get("bridge_token_file")
+        if (not isinstance(machine_id, str) or not MACHINE_ID.fullmatch(machine_id) or machine_id in seen
+                or type(port) is not int or not 1024 <= port <= 65535 or not isinstance(token, str)):
+            continue
+        seen.add(machine_id)
+        label = item.get("label")
+        machines.append({"id": machine_id, "label": label if isinstance(label, str) and label else machine_id,
+                         "base": f"http://127.0.0.1:{port}", "token_file": Path(token)})
+    return machines
+
+
+def machine_listing(machines: list[dict]) -> list[dict]:
+    """What the page may know about the machines: never ports or token paths."""
+    return [{"id": machine["id"], "label": machine["label"]} for machine in machines]
 
 
 def bridge_request(path: str, payload: dict | None = None, *, base: str, token_file: Path) -> tuple[int, dict]:
@@ -90,22 +122,32 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
         except (OSError, ValueError, UnicodeError):
             return None
 
-    def bridge_target(self):
+    def machines(self):
         workspace = self.workspace()
-        if not workspace:
-            return None
-        entry = workspace[1]
-        port = entry.get("bridge_port")
-        token = entry.get("bridge_token_file")
-        if type(port) is not int or not 1024 <= port <= 65535 or not isinstance(token, str):
-            return None
-        return f"http://127.0.0.1:{port}", Path(token)
+        return workspace_machines(workspace[1]) if workspace else []
 
-    def bridge_request(self, path, payload=None):
-        target = self.bridge_target()
-        if not target:
-            return 503, {"error": "此工作区尚未绑定电脑", "online": False}
-        return bridge_request(path, payload, base=target[0], token_file=target[1])
+    def machine_target(self):
+        """Pick the bridge for this request's ?machine= (the first machine when it is absent).
+
+        Returns (machine, machines, None), or (None, machines, (status, body)) when it cannot.
+        """
+        machines = self.machines()
+        if not machines:
+            return None, machines, (503, {"error": "此工作区尚未绑定电脑", "online": False})
+        wanted = parse_qs(urlsplit(self.path).query).get("machine", [None])[0]
+        machine = machines[0] if wanted is None else next((m for m in machines if m["id"] == wanted), None)
+        if machine is None:
+            return None, machines, (404, {"error": "没有这台机器", "machines": machine_listing(machines)})
+        return machine, machines, None
+
+    def bridge_request(self, path, payload=None, *, with_machines=False):
+        machine, machines, error = self.machine_target()
+        if error:
+            return error
+        code, data = bridge_request(path, payload, base=machine["base"], token_file=machine["token_file"])
+        if with_machines and isinstance(data, dict):
+            data = {**data, "machines": machine_listing(machines), "machine": machine["id"]}
+        return code, data
 
     def allow_request(self, path):
         workspace = self.workspace()
@@ -157,15 +199,15 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
         if not self.allow_request(path):
             return
         if path == '/api/codex/events':
-            target = self.bridge_target()
-            if not target:
-                return self.send_json(503, {"error": "此工作区尚未绑定电脑", "online": False})
+            machine, _, error = self.machine_target()
+            if error:
+                return self.send_json(*error)
             thread_id = parse_qs(url.query).get('thread', [''])[0]
             if thread_id and not re.fullmatch(r'[0-9a-f-]{36}', thread_id):
                 return self.send_json(400, {'error': 'Invalid thread'})
             try:
-                token = target[1].read_text(encoding='ascii').strip()
-                request = urllib.request.Request(target[0] + '/events?' + urlencode({'thread': thread_id}),
+                token = machine["token_file"].read_text(encoding='ascii').strip()
+                request = urllib.request.Request(machine["base"] + '/events?' + urlencode({'thread': thread_id}),
                     headers={'X-Voiceide-Bridge-Token': token})
                 upstream = urllib.request.urlopen(request, timeout=25)
             except (OSError, ValueError, urllib.error.URLError):
@@ -192,7 +234,7 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
             code, data = self.bridge_request("/models")
             return self.send_json(code, data)
         if path == "/api/codex/projects":
-            code, data = self.bridge_request("/projects")
+            code, data = self.bridge_request("/projects", with_machines=True)
             return self.send_json(code, data)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})", path)
         if match:
@@ -214,7 +256,7 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
             return self.send_file(ROOT / "apps" / "mobile" / "vendor" / "markdown-it.min.js",
                                   "application/javascript; charset=utf-8",
                                   cache_control="public, max-age=86400")
-        if path == "/" and not self.bridge_target():
+        if path == "/" and not self.machines():
             name = html.escape(self.workspace()[0])
             body = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
                     '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -311,8 +353,9 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
             return
         if not self.allow_request(urlsplit(self.path).path):
             return
-        new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", self.path)
-        match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", self.path)
+        path = urlsplit(self.path).path
+        new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", path)
+        match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", path)
         if match or new_match:
             if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
                 return self.send_json(403, {"error": "Invalid origin"})
@@ -331,7 +374,7 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
                            "/projects/" + new_match.group(1) + "/threads")
             code, data = self.bridge_request(bridge_path, payload)
             return self.send_json(code, data)
-        if self.path != "/api/tasks":
+        if path != "/api/tasks":
             return self.send_json(404, {"error": "Not found"})
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             return self.send_json(415, {"error": "JSON required"})

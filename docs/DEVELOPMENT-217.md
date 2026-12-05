@@ -248,3 +248,13 @@ git -c core.whitespace=cr-at-eol diff --check
 部署只需发布 `apps/mobile/index.html`，不重启桥接。
 
 已部署（2026-12-05）：在 main（`8a5ccbd`）上通过 `scripts/publish_cloud.py --deploy --from-head` 发布；发布前确认只有 `apps/mobile/index.html` 与线上不同，发布后重新读取线上哈希，四个发布文件均与该提交一致。云端备份 `jonty-20261205T173650-05e859`，217 桥接进程未重启。
+
+## 2026-12-05 发布 217/218 切换
+
+把 `machine-switch` 分支合进 main（`694f6ec`）。合并 main 时，`api()` 与浏览器登录改动冲突，两边都保留：请求仍按机器路由，遇到 401 并带登录页标记时跳转到 `/login`。`machineUrl()` 只给 `/api/codex/` 路径加 `machine` 参数，`/api/auth/*` 不受影响。
+
+验证：Python 测试 81 项（`scripts`）及 `services/api`、`services/runner` 全部通过；21 个浏览器测试通过（需设置 `PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright` 和 `CHROME_PATH`）；`scripts/test_web_login.py` 用真实 Nginx 和浏览器跑通。
+
+已部署（2026-12-05）：发布前确认线上 7 个文件都与 main（`c23d1a6`）一致、发布基线也是最新的，这次只有 `index.html` 和 `app.py` 变化。在 main（`694f6ec`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，服务端重启了 API 并通过健康检查，返回的 7 个哈希都与该提交一致。云端备份 `jonty-20261205T191314-75aad4`。main 工作区里另一会话未提交的设置按钮改动没有发布，仍保留在工作区。
+
+新代码兼容单机配置，管理员改 `/etc/voiceide-workspaces.json` 之前页面没有变化。218 接入还差云端隧道、令牌和账号配置，见 `docs/claude-218.md`。
