@@ -182,6 +182,14 @@ async function backgroundPrefetch(browser){
   assert.deepEqual(fetched(from),[17]);
   assert.deepEqual(await page.evaluate(id=>threadCache.get(id).messages.map(m=>m.text),tid(17)),['Newer reply of '+tid(17),'queued reply']);
 
+  // A prefetched unread session already holds the finished turn: opening it clears the mark without waiting for a sync.
+  const releaseUnread=server.hold(e=>e.path==='/api/codex/threads/'+tid(3));
+  try{
+   await openSession(page,tid(3));
+   assert.equal(await page.evaluate(id=>Boolean(completionUnread[id]),tid(3)),false,'read as soon as it is shown');
+   assert.equal(await page.locator('.skeleton-list').count(),0);
+  }finally{releaseUnread()}
+
   // The open session has its own sync and is never prefetched.
   await openSession(page,tid(18));await settled();
   listed(18).updated_at=6000;from=server.log.length;

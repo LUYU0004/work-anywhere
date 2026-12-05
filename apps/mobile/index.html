@@ -1213,6 +1213,8 @@
       const fragment=document.createDocumentFragment();
       for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming);
       $('messages').append(fragment);renderQuestions();scrollToBottom(false);
+      // A copy read after the session's last activity already shows the finished turn.
+      if(cacheFresh(selectedThread.id))markViewed(selectedThread.id);
       queueSync({history:true});
     }else{$('messages').replaceChildren(renderHistorySkeleton());await loadHistory(false)}
   }
