@@ -292,6 +292,8 @@
     .show-more:hover{background:var(--surface-hover)}
     .search-empty{padding:28px 12px;text-align:center;color:var(--muted);font-size:13px}
     .projects,.history{scrollbar-color:var(--scrollbar) transparent}
+    #signOut{width:100%;min-height:44px;margin-top:16px;background:var(--surface)}#signOut[hidden]{display:none}
+    #settingsAuthStatus:empty{display:none}
     #settingsDialog{width:min(92vw,440px)}
     .settings-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
     .settings-head h2{margin:0}
@@ -382,7 +384,7 @@
     </div>
   </main>
 </div>
-<dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅色</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深色</span></label><label class="theme-option"><input type="radio" name="theme" value="auto"><span class="theme-swatch" data-swatch="auto" aria-hidden="true"></span><span>跟随系统</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p></dialog>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅色</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深色</span></label><label class="theme-option"><input type="radio" name="theme" value="auto"><span class="theme-swatch" data-swatch="auto" aria-hidden="true"></span><span>跟随系统</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
 <dialog id="activityDialog" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
 <dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><label class="field" for="newProject">项目</label><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
 <dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即插入</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
@@ -450,6 +452,7 @@
   let jobBusy=false;
   let jobId=null,jobCursor=0,jobTimer=null,jobIsNew=false,jobThreadId=null,jobProjectId=null,pending=null;
   function setBusy(value){$('newButton').disabled=value;$('refresh').disabled=value;$('clear').disabled=value;$('send').disabled=value}
+  let authRedirecting=false;
   async function api(path,options={}){
     // Bound read requests so a lost connection cannot leave a sync lane busy.
     // Submissions are never retried automatically: they may already be accepted.
@@ -462,6 +465,7 @@
     const stale=()=>own&&controller&&epoch!==machineEpoch?Object.assign(new Error('已切换机器'),{stale:true}):null;
     try{
       const response=await fetch(machineUrl(path,own?currentMachine:machine),{cache:'no-store',...init,...(controller?{signal:controller.signal}:{})});
+      if(response.status===401&&response.headers.get('X-WorkAnywhere-Login-Page')==='/login'&&!authRedirecting){authRedirecting=true;eventStream?.close();location.replace('/login')}
       const data=await response.json(),dropped=stale();if(dropped)throw dropped;
       if(!response.ok){const error=new Error(data.error||'请求失败');error.status=response.status;error.data=data;throw error}return data;
     }catch(error){if(error.stale)throw error;const dropped=stale();if(dropped)throw dropped;if(controller?.signal.aborted)throw new Error('请求超时，请检查网络后重试');throw error}
@@ -480,6 +484,7 @@
   function cliMode(){return workspaceProvider==='multi'}
   // The CLI workspace lists the projects of the tool picked in the top bar.
   function visibleProjects(){return cliMode()?projects.filter(p=>p.provider===activeProvider):projects}
+  function visibleThreadEntries(){return visibleProjects().flatMap(project=>project.threads.map(thread=>({project,thread})))}
   function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog(true);return}const select=$('newProject'),previous=select.value;select.replaceChildren();for(const project of visibleProjects())select.add(new Option(project.name,project.id));if(visibleProjects().some(p=>p.id===previous))select.value=previous;else if(visibleProjects().some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
   // CLI workspaces pick the tool, project and model in the new-task dialog and start without a confirmation step.
   let newTool=null,newRoot=null;
@@ -1029,16 +1034,16 @@
     list.forEach((folder,index)=>{folder.name=names[index]});
     return list;
   }
-  // Phones: the back button counts the other sessions with unread results.
+  // Phones: count other unread sessions within the picked tool, like the list.
   function renderBackLabel(){
-    const unread=Object.keys(completionUnread).filter(id=>id!==selectedThread?.id&&findThread(id)).length;
+    const unread=new Set(visibleThreadEntries().filter(({thread})=>thread.id!==selectedThread?.id&&completionUnread[thread.id]).map(({thread})=>thread.id)).size;
     $('back').textContent=unread?'‹ 会话 · '+unread:'‹ 会话';
     $('back').setAttribute('aria-label',unread?'返回会话列表，'+unread+' 个会话有新消息':'返回会话列表');
   }
   function renderSidebar(){
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
-    const entries=projects.flatMap(project=>project.threads.map(thread=>({project,thread})));
+    const entries=visibleThreadEntries();
     const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>completionUnread[thread.id]);
     $('runningLabel').textContent='运行中 '+running.length;
     $('runningSummary').setAttribute('aria-label','共 '+running.length+' 个任务正在运行，查看最近会话'+(done.length?'，'+done.length+' 个会话有新消息':''));
@@ -1317,7 +1322,7 @@
     finally{historyBusy--;scheduleSync()}
   }
   function renderActivityPopup(){
-    const entries=[...new Map(projects.flatMap(project=>project.threads.map(thread=>({project,thread}))).map(entry=>[entry.thread.id,entry])).values()];
+    const entries=[...new Map(visibleThreadEntries().map(entry=>[entry.thread.id,entry])).values()];
     const recent=entries.sort((a,b)=>activityTime(b.thread)-activityTime(a.thread)).slice(0,5);
     const items=[...new Map([...entries.filter(({thread})=>isRunning(thread)),...recent].map(entry=>[entry.thread.id,entry])).values()];
     $('activityTitle').textContent='运行与最近会话';
@@ -1338,7 +1343,19 @@
     if(save)try{localStorage.setItem('workanywhere-theme',setting)}catch{}
   }
   systemDark?.addEventListener?.('change',()=>{if(document.documentElement.dataset.themeSetting==='auto')applyTheme('auto',false)});
-  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;$('settingsDialog').showModal()};
+  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;$('settingsDialog').showModal();refreshLoginState()};
+  async function refreshLoginState(){
+    try{const session=await api('/api/auth/session');$('signOut').hidden=!session.remembered}catch{}
+  }
+  $('signOut').onclick=async()=>{
+    const button=$('signOut');button.disabled=true;$('settingsAuthStatus').textContent='';
+    try{
+      await api('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      eventStream?.close();authRedirecting=true;
+      try{for(const storage of [localStorage,sessionStorage])for(const key of Object.keys(storage))if(/^(workanywhere-|working996-)/.test(key)&&key!=='workanywhere-theme')storage.removeItem(key)}catch{}
+      location.replace('/login');
+    }catch(error){$('settingsAuthStatus').textContent='退出失败：'+error.message;button.disabled=false}
+  };
   $('settingsClose').onclick=()=>$('settingsDialog').close();
   $('settingsDialog').addEventListener('change',event=>{if(event.target.name==='theme'&&event.target.checked)applyTheme(event.target.value)});
   $('settingsDialog').addEventListener('click',event=>{if(event.target!==$('settingsDialog'))return;const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()});
@@ -1533,7 +1550,7 @@
     stream.addEventListener('ready',syncOnConnect);
     stream.addEventListener('changes',event=>{if(eventStream!==stream)return;const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}queueSync(changes)});
     stream.addEventListener('stream',event=>{if(eventStream!==stream)return;handleStreamEvent(JSON.parse(event.data))});
-    stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;$('threadProject').textContent='连接恢复后会自动更新'}};
+    stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;$('threadProject').textContent='连接恢复后会自动更新';refreshLoginState()}};
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden){eventStream?.close();eventStream=null;streamNeedCatchup=true}else startEvents()});
   window.addEventListener('pagehide',()=>{eventStream?.close();eventStream=null;streamNeedCatchup=true});

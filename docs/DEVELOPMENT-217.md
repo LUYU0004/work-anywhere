@@ -236,3 +236,15 @@ git -c core.whitespace=cr-at-eol diff --check
 验证：新增 `scripts/test_mobile_cli_send_failure.cjs`（手机尺寸：回到列表后失败有提示、点提示或从列表打开都能放回内容、放回只一次、重发正常、成功不提示、失败时开着别的会话），修改前在等待提示处失败。Python 测试 71 项、浏览器测试 20 个全部通过；`git -c core.whitespace=cr-at-eol diff --check` 无告警。三套主题下的手机截图已检查，提示与工具栏、搜索框左右对齐。
 
 已部署（2026-12-05）：只发布网页，桥接不重启。发布前线上 `index.html` 是 74a5ee5（另一会话已发布的工具栏改动），其余文件与 main 一致；在 main（af79872）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，发布后线上四个文件都与 af79872 一致。云端备份 `jonty-20261205T171733-cf5af7`。
+
+## 2026-12-05 完成提醒也跟随当前工具
+
+顶部恢复 Codex / Gemini / Claude 切换后，项目和搜索已经按工具筛选，但「正在运行」「已结束 · 未读」、最近会话弹窗与未读数量仍汇总所有工具，导致切到 Codex 仍会看到 Claude 或 Gemini 的完成任务。
+
+现在这些入口统一使用 `visibleThreadEntries()`，与项目列表的 `visibleProjects()` 采用相同范围。手机返回键只统计当前工具的其他未读会话；全局未读记录仍保留，切换工具后可继续查看其他工具的提醒。Windows Codex Desktop 工作区仍显示本工作区全部项目。
+
+改动仅涉及网页筛选逻辑和说明。`scripts/test_mobile_cli_list.cjs` 加入三个工具各自的完成任务、同目录下不同工具的运行任务，覆盖切换、刷新、未读数量、最近会话及跨工具未读保留；修改前确认会混入 Codex 的运行任务而失败。CLI 列表、工具切换、侧栏、最近会话弹窗、项目折叠五组浏览器检查通过，`git -c core.whitespace=cr-at-eol diff --check` 通过。
+
+部署只需发布 `apps/mobile/index.html`，不重启桥接。
+
+已部署（2026-12-05）：在 main（`8a5ccbd`）上通过 `scripts/publish_cloud.py --deploy --from-head` 发布；发布前确认只有 `apps/mobile/index.html` 与线上不同，发布后重新读取线上哈希，四个发布文件均与该提交一致。云端备份 `jonty-20261205T173650-05e859`，217 桥接进程未重启。

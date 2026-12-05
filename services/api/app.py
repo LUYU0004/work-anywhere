@@ -1,4 +1,4 @@
-"""Private mobile workbench API. Nginx must authenticate every request."""
+"""Private mobile workbench API. Nginx authenticates protected routes; API is loopback-only."""
 
 import gzip
 import json
@@ -14,6 +14,8 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from web_auth import LOGOUT_HTML, WebAuthMixin
+from web_sessions import SessionStore
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,15 +97,26 @@ def known_task(task_id: str) -> bool:
     )
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(WebAuthMixin, BaseHTTPRequestHandler):
+    session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
+    allowed_origin = ALLOWED_ORIGIN
+
+    @staticmethod
+    def lookup_workspace(user):
+        try:
+            entries = json.loads(WORKSPACES.read_text(encoding="utf-8"))
+            entry = entries.get(user)
+            return entry if isinstance(entry, dict) else None
+        except (OSError, ValueError):
+            return None
+
     def workspace(self):
-        # Nginx overwrites this header after Basic Auth. The API stays loopback-only.
+        # Nginx overwrites this header after authentication. The API stays loopback-only.
         raw = self.headers.get("X-WorkAnywhere-User", "")
         try:
             user = raw.encode("latin-1").decode("utf-8")
-            entries = json.loads(WORKSPACES.read_text(encoding="utf-8"))
-            entry = entries.get(user)
-            if not isinstance(entry, dict):
+            entry = self.lookup_workspace(user)
+            if entry is None:
                 return None
             return user, entry
         except (OSError, ValueError, UnicodeError):
@@ -181,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         path = url.path
+        if self.auth_get(path):
+            return
         if not self.allow_request(path):
             return
         if path == '/api/codex/events':
@@ -248,7 +263,8 @@ class Handler(BaseHTTPRequestHandler):
                     '<title>Work Anywhere</title><body style="font-family:system-ui;padding:32px">'
                     '<h1>Work Anywhere</h1><h2>' + name + ' 的工作区</h2>'
                     '<p>账号已开通，等待绑定你的电脑。</p>'
-                    '<p>绑定后，这里会显示你自己的项目和会话。</p></body></html>').encode('utf-8')
+                    '<p>绑定后，这里会显示你自己的项目和会话。</p>'
+                    + (LOGOUT_HTML if self.session_user() else '') + '</body></html>').encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))
@@ -333,6 +349,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, status)
 
     def do_POST(self) -> None:
+        if self.auth_post(urlsplit(self.path).path):
+            return
         if not self.allow_request(urlsplit(self.path).path):
             return
         path = urlsplit(self.path).path

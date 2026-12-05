@@ -1,7 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// The CLI workspace keeps the 正在运行 / 已结束 · 未读 sections across every tool; the tool bar on top picks
-// whose sessions are listed below, one group per folder, and folding counts that tool's folders.
+// The tool bar scopes projects, running/unread sections and activity counts to the picked tool.
+// Switching tools preserves the other tools' unread results.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -14,8 +14,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // Ten projects: mat_llm (Claude + Codex), work-anywhere, two different MiniTrading folders
  // (one shared by Codex and Claude), notes (Claude + Gemini), blog and old.
  const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
-  project('claude-mat','mat_llm','claude','/home/u/mat_llm',[thread(1,'Claude idle','claude',300),thread(2,'Claude running','claude',500,{status:{type:'active'},runtime_phase:'running',queued_count:1})]),
-  project('codex-mat','mat_llm','codex','/home/u/mat_llm',[thread(3,'Codex mat','codex',350)]),
+  project('claude-mat','mat_llm','claude','/home/u/mat_llm',[thread(1,'Claude idle','claude',300),thread(2,'Claude running','claude',500,{status:{type:'active'},runtime_phase:'running',queued_count:1}),thread(24,'Claude done','claude',450,{desktop_unread:true})]),
+  project('codex-mat','mat_llm','codex','/home/u/mat_llm',[thread(3,'Codex mat','codex',350),thread(25,'Codex running','codex',600,{status:{type:'active'},runtime_phase:'running'}),thread(26,'Codex done','codex',550,{desktop_unread:true})]),
   project('gemini-wa','work-anywhere','gemini','/home/u/work-anywhere',[thread(4,'Gemini done','gemini',400,{desktop_unread:true}),thread(5,'Gemini older','gemini',90)]),
   project('codex-trading','MiniTrading','codex','/home/u/trading/MiniTrading',[thread(6,'Trading codex','codex',70)]),
   project('claude-trading','MiniTrading','claude','/home/u/trading/MiniTrading',[thread(7,'Trading claude','claude',60)]),
@@ -50,12 +50,14 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.locator('#threadProject').textContent(),'从左侧打开一条会话');
  assert.equal(await page.title(),'Work Anywhere');
 
- // Running and unread sessions of every tool stay on top, with their project and tool.
+ // Running and unread sessions match the picked tool, even for a shared project folder.
  assert.deepEqual(await page.locator('#runningTasks .thread-title').allTextContents(),['Claude running']);
  assert.equal(await page.locator('#runningTasks .thread-project-name').innerText(),'mat_llm');
  assert.equal(await page.locator('#runningTasks .thread-provider').getAttribute('data-provider'),'claude');
- assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Gemini done']);
- assert.equal(await page.locator('#completedTasks .thread-provider').getAttribute('data-provider'),'gemini');
+ assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Claude done']);
+ assert.equal(await page.locator('#completedTasks .thread-provider').getAttribute('data-provider'),'claude');
+ assert.equal(await page.locator('#notificationCount').textContent(),'1');
+ assert.equal(await page.locator('#runningLabel').textContent(),'运行中 1');
 
  // Below them, only Claude's folders: one group per folder, most recent first.
  assert.deepEqual(await topNames(),['mat_llm','MiniTrading','notes']);
@@ -69,9 +71,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // The open state survives a list update that adds a session to the folder.
  listing.projects[0].threads.push(thread(23,'Claude new','claude',320));
  await page.evaluate(()=>loadProjects(false));
- await page.waitForFunction(()=>projects[0].threads.length===3);
+ await page.waitForFunction(()=>projects[0].threads.length===4);
  assert.equal(await group('mat_llm').evaluate(e=>e.open),true);
  assert.deepEqual(await titlesIn('mat_llm'),['Claude new','Claude idle']);
+ assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Claude done'],'refresh keeps the tool scope');
 
  // Search covers the picked tool.
  await page.fill('#sessionSearch','trading');
@@ -88,22 +91,33 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.inputValue('#newProject'),'claude-trading','the open session\'s folder, not Claude\'s most recent project');
  await page.click('#newCancel');
 
- // On a phone the back button counts unread sessions other than the open one.
+ // On a phone the back button counts only this tool's other unread sessions.
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.locator('#back').innerText(),'‹ 会话 · 1');
  await page.click('#back');
  await page.locator('#completedTasks .thread').click();
- await page.waitForFunction(()=>selectedThread?.title==='Gemini done');
+ await page.waitForFunction(()=>selectedThread?.title==='Claude done');
  assert.equal(await page.locator('#back').innerText(),'‹ 会话','the open session is not counted');
+ assert.equal(await page.evaluate(id=>Boolean(completionUnread[id]),id(4)),true,'reading Claude preserves Gemini unread');
  await page.click('#back');
  await page.setViewportSize({width:1280,height:900});
 
  // Picking another tool lists its folders instead; same-named folders show their parent.
  await pickTool('codex');
+ assert.deepEqual(await page.locator('#runningTasks .thread-title').allTextContents(),['Codex running']);
+ assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Codex done']);
+ assert.equal(await page.locator('#notificationCount').textContent(),'1');
+ await page.evaluate(()=>renderActivityPopup());
+ assert((await page.locator('#activityItems .thread-provider').evaluateAll(nodes=>nodes.map(n=>n.dataset.provider))).every(provider=>provider==='codex'),'recent popup is scoped too');
  assert.deepEqual(await topNames(),['mat_llm','trading/MiniTrading','others/MiniTrading','old']);
  await openGroup('trading/MiniTrading');
  assert.deepEqual(await titlesIn('trading/MiniTrading'),['Trading codex']);
  await pickTool('gemini');
+ assert.deepEqual(await page.locator('#runningTasks .thread-title').allTextContents(),[]);
+ assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Gemini done']);
+ assert.equal(await page.locator('#runningLabel').textContent(),'运行中 0');
+ assert.equal(await page.locator('#notificationCount').textContent(),'1');
+ assert.equal(await page.locator('#back').textContent(),'‹ 会话 · 1');
  assert.deepEqual(await topNames(),['work-anywhere','notes','blog']);
  assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-provider')),'gemini','the picked tool is remembered');
 
@@ -116,6 +130,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert(listHits>before);
 
  assert.deepEqual(errors,[]);
- console.log('PASS: CLI list keeps the sections and the tool bar, lists the picked tool\'s folders, keeps open state, searches the picked tool, starts new tasks in the open folder, counts unread on back, switches tools, retries offline');
+ console.log('PASS: tool-scoped projects, running/unread sections, recent popup and counts; unread preserved across tools; open state, search, task folder, offline retry');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
