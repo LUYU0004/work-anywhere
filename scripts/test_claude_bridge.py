@@ -568,6 +568,153 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
         self.assertTrue(any(m.get('id') == 99 and m.get('error', {}).get('code') == -32601 for m in sent_messages))
 
+    def _blocking_process(self, signals, ends_on=(15,)):
+        """A CLI process that prints nothing until one of the signals in ends_on reaches it."""
+        import queue as queue_module
+        out = queue_module.Queue()
+        class Process:
+            pid = 4242
+            stdin = io.StringIO()
+            stderr = io.StringIO('')
+            returncode = None
+            def __init__(self): self.stdout = iter(out.get, None)
+            def wait(self, timeout=None): return self.returncode or 0
+            def poll(self): return self.returncode
+        process = Process()
+        def killpg(pid, sig):
+            signals.append(sig)
+            if sig in ends_on and process.returncode is None:
+                process.returncode = -sig
+                out.put(None)
+        return process, killpg
+
+    def _run_in_thread(self, job):
+        worker = threading.Thread(target=self.bridge.execute, args=(job,), daemon=True)
+        worker.start()
+        for _ in range(200):
+            if job['id'] in self.bridge.RUNNING:
+                break
+            time.sleep(0.01)
+        self.assertIn(job['id'], self.bridge.RUNNING)
+        return worker
+
+    def test_stop_ends_the_running_task_and_hands_back_queued_messages(self):
+        b = self.bridge
+        first = self.submit(text='first')
+        tid = first['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        self.submit(tid, text='second', mode='queue')
+        self.submit(tid, text='third', mode='queue')
+        signals = []
+        process, killpg = self._blocking_process(signals)
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg):
+            worker = self._run_in_thread(job)
+            self.assertEqual(b.stop_thread(tid), {'stopped': first['job_id'], 'cancelled': ['second', 'third']})
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(signals[0], b.signal.SIGTERM)
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertEqual([j['status'] for j in b.STATE['jobs'].values() if j['thread_id'] == tid], ['cancelled'] * 3)
+        with b.LOCK:
+            self.assertIsNone(b.claim_job(), 'cancelled messages never run')
+        last = b.STATE['threads'][tid]['messages'][-1]
+        self.assertEqual((last['role'], last['phase'], last['text']), ('system', 'turn_interrupted', '已停止'))
+        self.assertNotIn(job['id'], b.RUNNING)
+        # Nothing left to stop: the call succeeds and stops nothing.
+        self.assertEqual(b.stop_thread(tid), {'stopped': None, 'cancelled': []})
+        self.assertIsNone(b.stop_thread('00000000-0000-4000-8000-000000000999'))
+
+    def test_stop_kills_a_task_that_ignores_the_first_signal(self):
+        b = self.bridge
+        new = self.submit()
+        with b.LOCK:
+            job = b.claim_job()
+        signals = []
+        process, killpg = self._blocking_process(signals, ends_on=(b.signal.SIGKILL,))
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg), \
+             patch.object(b, 'STOP_GRACE', 0.05):
+            worker = self._run_in_thread(job)
+            b.stop_thread(new['thread_id'])
+            worker.join(5)
+        self.assertEqual(signals[:2], [b.signal.SIGTERM, b.signal.SIGKILL])
+        self.assertEqual(job['status'], 'cancelled')
+
+    def test_stop_interrupts_a_codex_turn_like_the_official_client(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'long job', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            job = b.claim_job()
+        import queue as queue_module
+        out, sent = queue_module.Queue(), []
+        class FakeCodex:
+            pid = 4343
+            stderr = io.StringIO('')
+            def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
+            def write(self, data):
+                for raw in data.splitlines():
+                    msg = json.loads(raw); sent.append(msg)
+                    method = msg.get('method')
+                    if method == 'initialize': out.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method == 'thread/start': out.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-t'}}}))
+                    elif method == 'turn/start': out.put(json.dumps({'id': 3, 'result': {'turn': {'id': 'turn-9'}}}))
+                    elif method == 'turn/interrupt':
+                        out.put(json.dumps({'id': msg['id'], 'result': {}}))
+                        out.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 'turn-9', 'status': 'interrupted'}}}))
+                        out.put(None)
+            def flush(self): pass
+            def close(self): self.done = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.done else None
+        signals = []
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=FakeCodex()), \
+             patch.object(b.os, 'killpg', side_effect=lambda pid, sig: signals.append(sig)):
+            worker = self._run_in_thread(job)
+            for _ in range(200):
+                if b.RUNNING.get(job['id'], {}).get('interrupt'):
+                    break
+                time.sleep(0.01)
+            b.stop_thread(new['thread_id'])
+            worker.join(5)
+        interrupts = [m for m in sent if m.get('method') == 'turn/interrupt']
+        self.assertEqual([m['params'] for m in interrupts], [{'threadId': 'codex-t', 'turnId': 'turn-9'}])
+        self.assertNotIn(b.signal.SIGTERM, signals[:1], 'a Codex turn is interrupted, not killed')
+        self.assertEqual(job['status'], 'cancelled')
+
+    def test_stop_route_and_stopped_note_on_a_native_history(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        path = Path(self.tmp.name) / 'native.jsonl'
+        path.write_text(json.dumps({'uuid': 'u1', 'type': 'user', 'message': {'content': 'hello'}}) + '\n')
+        b.STATE['threads'][tid].update(native_path=str(path), provider='claude')
+        signals = []
+        process, killpg = self._blocking_process(signals)
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        def call(path_, data=None):
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}{path_}', data=data,
+                                         headers={'X-Voiceide-Bridge-Token': 'test-token', 'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return json.loads(response.read())
+        try:
+            with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg):
+                worker = self._run_in_thread(job)
+                self.assertEqual(call(f'/threads/{tid}/stop', b'{}'), {'stopped': job['id'], 'cancelled': []})
+                worker.join(5)
+            messages = call(f'/threads/{tid}')['messages']
+            self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages][-1], ('system', 'turn_interrupted', '已停止'))
+            self.assertEqual(messages[0]['text'], 'hello')
+            # The note belongs to the latest web turn only: a new message moves past it.
+            self.submit(tid, text='next')
+            self.assertNotIn('已停止', [m['text'] for m in call(f'/threads/{tid}')['messages']])
+        finally:
+            server.shutdown(); server.server_close()
+
     def test_a_job_has_no_time_limit(self):
         # Tasks can run for hours or days; the bridge never stops one on a timer.
         b = self.bridge

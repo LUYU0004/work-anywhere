@@ -36,6 +36,8 @@ ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT), state_file=STATE_FILE.with_
 GEMINI_ACCOUNT = GeminiAccount(CONFIG['gemini'], str(ROOT)) if GEMINI and CONFIG.get('gemini') else None
 CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
+STOP_GRACE = 10  # seconds a stopped task gets to exit before it is killed
+RUNNING = {}  # job id -> {'process': Popen, 'interrupt': callable or None}, for stopping a task
 MAX_FINISHED_JOBS = 200
 ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 STREAM_LOCK = threading.Lock()
@@ -183,7 +185,7 @@ def live_stream_snapshot(thread_id):
 
 
 def prune_jobs():
-    finished = [j for j in STATE['jobs'].values() if j.get('status') in ('completed', 'failed')]
+    finished = [j for j in STATE['jobs'].values() if j.get('status') in ('completed', 'failed', 'cancelled')]
     if len(finished) <= MAX_FINISHED_JOBS:
         return
     finished.sort(key=lambda j: j.get('created_at', 0))
@@ -541,6 +543,12 @@ def execute(job):
                 command += ['--model', job['model']]
         process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8', bufsize=1, start_new_session=True)
+        handle = {'process': process, 'interrupt': None}
+        with LOCK:
+            RUNNING[job['id']] = handle
+            stop_now = job.get('cancel_requested')
+        if stop_now:
+            interrupt_job(handle)
         stderr_tail = deque(maxlen=20)
         stderr_thread = None
         if getattr(process, 'stderr', None) is not None:
@@ -555,9 +563,12 @@ def execute(job):
             stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
             stderr_thread.start()
         if provider == 'codex':
+            rpc_lock = threading.Lock()
             def send_rpc(message):
-                process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
-                process.stdin.flush()
+                # The stop request writes from another thread.
+                with rpc_lock:
+                    process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
+                    process.stdin.flush()
             send_rpc({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {
                 'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}})
             send_rpc({'method': 'initialized'})
@@ -611,6 +622,14 @@ def execute(job):
                     if 'error' in event:
                         result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
+                    turn_id = (event.get('result') or {}).get('turn', {}).get('id')
+                    if turn_id:
+                        interrupt = {'id': 4, 'method': 'turn/interrupt', 'params': {'threadId': codex_thread_id, 'turnId': turn_id}}
+                        with LOCK:
+                            handle['interrupt'] = lambda: send_rpc(interrupt)
+                            stop_now = job.get('cancel_requested')
+                        if stop_now:
+                            handle['interrupt']()
                     continue
                 method = event.get('method')
                 params = event.get('params') or {}
@@ -880,9 +899,11 @@ def execute(job):
             item['resumable'] = True
     except Exception as exc:
         with LOCK:
-            job['status'] = 'failed'
+            job['status'] = 'cancelled' if job.get('cancel_requested') else 'failed'
             job['error'] = str(exc)[:250] if isinstance(exc, RuntimeError) else 'AI 进程启动失败，请检查桥接服务'
     finally:
+        with LOCK:
+            RUNNING.pop(job['id'], None)
         if process is not None and hasattr(process, 'poll') and process.poll() is None:
             try:
                 if getattr(process, 'stdin', None):
@@ -899,11 +920,55 @@ def execute(job):
         clear_thread_streams(thread_id)
         with LOCK:
             item['updated_at'] = item['bridge_finished_at'] = time.time()
-            item['messages'].append({'id': job['id'] + ':end', 'role': 'system',
-                                     'phase': 'turn_completed' if job['status'] == 'completed' else 'turn_failed',
-                                     'text': '本轮已完成' if job['status'] == 'completed' else job.get('error', '执行失败'),
+            phase, text = {'completed': ('turn_completed', '本轮已完成'), 'cancelled': ('turn_interrupted', '已停止')}.get(
+                job['status'], ('turn_failed', job.get('error', '执行失败')))
+            item['messages'].append({'id': job['id'] + ':end', 'role': 'system', 'phase': phase, 'text': text,
                                      'completed_at': time.time()})
             save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+
+
+def interrupt_job(handle):
+    # Ask the task to stop (Codex: the same turn/interrupt its own clients send; others: SIGTERM to the
+    # process group), then kill it if it is still running after STOP_GRACE seconds.
+    process = handle['process']
+    try:
+        if handle.get('interrupt'):
+            handle['interrupt']()
+        else:
+            os.killpg(process.pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    def force():
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+    timer = threading.Timer(STOP_GRACE, force)
+    timer.daemon = True
+    timer.start()
+
+
+def stop_thread(thread_id):
+    """Stop a thread's running web task and drop its queued ones; None for an unknown thread."""
+    with LOCK:
+        if thread_id not in STATE['threads']:
+            return None
+        jobs = sorted((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id), key=lambda j: j.get('created_at', 0))
+        cancelled = []
+        for job in jobs:
+            if job['status'] == 'waiting':
+                job['status'], job['dropped'] = 'cancelled', True
+                cancelled.append(job['input_text'])
+        running = next((j for j in jobs if j['status'] == 'running'), None)
+        handle = None
+        if running:
+            running['cancel_requested'] = True
+            handle = RUNNING.get(running['id'])
+        save({'projects': True, 'jobs': True, 'history': True}, thread_ids={thread_id})
+    if handle:
+        interrupt_job(handle)
+    return {'stopped': running['id'] if running else None, 'cancelled': cancelled}
 
 
 def claim_job():
@@ -993,6 +1058,9 @@ class Handler(BaseHTTPRequestHandler):
                 source = STATE['threads'].get(match[1])
                 item = {**source, 'messages': [dict(m) for m in source['messages']]} if source else None
                 waiting_jobs = [dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'waiting']
+                # Queued messages dropped by a stop never ran, so the turn that ran last is the one to report on.
+                latest_job = max((dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and not j.get('dropped')),
+                                 key=lambda j: j.get('created_at', 0), default=None)
             if item is None:
                 return self.send_json(404, {'error': 'Not found'})
             try:
@@ -1028,6 +1096,10 @@ class Handler(BaseHTTPRequestHandler):
             for job in waiting_jobs:
                 messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']},
                              {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
+            # A session file has no record of a web stop, so its latest stopped turn ends with the note here.
+            if (latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
+                    and not any(m.get('id') == latest_job['id'] + ':end' or m.get('phase') == 'turn_interrupted' for m in messages[-3:])):
+                messages.append({'id': latest_job['id'] + ':end', 'role': 'system', 'phase': 'turn_interrupted', 'text': '已停止'})
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
             return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
@@ -1055,6 +1127,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(403, {'error': 'Forbidden'})
+        stop = re.fullmatch(r'/threads/([0-9a-f-]{36})/stop', self.path)
+        if stop:
+            stopped = stop_thread(stop[1])
+            return self.send_json(404, {'error': 'Not found'}) if stopped is None else self.send_json(200, stopped)
         new_match = re.fullmatch(r'/projects/([0-9a-f-]{36})/threads', self.path)
         with LOCK:
             project = catalog().get(new_match[1]) if new_match else None
