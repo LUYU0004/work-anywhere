@@ -503,7 +503,7 @@ CLI 工作区的工具切换（Codex / Gemini / Claude Code）每个按钮右上
 验证：
 - 测试：`test_native_sessions.py`、`test_claude_bridge.py` 新增 15 项；Python 154 项、浏览器 30 个、`test_web_login.py` 通过。
 - 真实数据：两台机器 17 个会话新旧对比，只有上面预期的变化，没有重复 id，内部 `prompt` 字段不外泄，最大会话 81ms。
-- 已知问题：`test_mobile_scroll_position.cjs` 在 main 上也时过时不过（约一半，差 26px，就是模型提示条那一行），与本次无关，待查。
+- `test_mobile_scroll_position.cjs` 时过时不过（约一半，差 26px，就是模型提示条那一行）：查明是测试的问题，不是页面的。无头 Chromium 只在需要时出帧，ResizeObserver 回调随帧执行；整个测试约 600ms，`settle()` 只隔 50ms 读两次距离，读数可能早于回调。失败时 `stickToBottom` 仍为 true、页面没有重新加载，手动触发一次尺寸变化，回调立即执行并滚到底。现在 `settle()` 每次读数前先等两帧：连续 10 次通过；去掉页面里的 `bottomPin.observe` 后，仍然 3 次都失败。真实浏览器持续出帧，没有这个问题。
 
 第二批（体验）未做：登录过期和额度的提示、额度刷新频率、后台通知显示成一行提示、工具行补充参数、页面上的小问题、模型列表从 `agy models` 读取。
 
