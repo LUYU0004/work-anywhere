@@ -83,12 +83,13 @@
 
 | 数据 | 存储 | 现在的键名 |
 |---|---|---|
-| 列表快照（加入 `machines` 和 `machine`） | localStorage | `workanywhere-swr-projects` |
+| 列表快照 | localStorage | `workanywhere-swr-projects` |
 | 会话快照 | localStorage | `workanywhere-swr-thread` |
 | 已看、未读、运行状态 | localStorage | `working996-seen`、`working996-unread`、`working996-runtime` |
 | 当前打开的会话 | sessionStorage | `working996-thread` |
 
 - 第一台沿用原键名，所以 217 的缓存和未读记录在升级后不会丢。管理员只有一台机器，存储不变。
+- 机器列表另存在 `localStorage['workanywhere-machines']`，不按机器分开：要先知道哪台是第一台，才能确定其他键名。打开页面时也用它立即画出切换按钮。
 - 现在清理未读时，会删掉「不在当前列表里」的会话记录。改为每台机器各自清理，看 217 时不会清掉 218 的未读。
 - 任务跟踪（sessionStorage `workanywhere-tracked-jobs`）仍是一份，每条加上 `machine`，查询发到那台机器。否则切到 217 后去 217 查 218 的任务会得到 404，被误报为「任务跟踪记录已失效」。旧记录没有 `machine` 时按第一台处理。
 - 不分机器的数据：模型草稿（`workanywhere-model-drafts`）、主题、工具偏好（`workanywhere-provider`）、已回答的问题（`workanywhere-answered-questions`）。
