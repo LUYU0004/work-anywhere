@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
@@ -433,6 +434,15 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
             native.history({'provider': 'claude', 'native_id': 'o', 'native_path': str(other)})
         self.assertEqual(self.open_descriptors(self.path), [], 'an evicted session closes its file')
 
+    def test_forget_closes_a_session_file_and_drops_its_cache(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        native.history(self.item)
+        native.forget(self.path)
+        self.assertEqual(self.open_descriptors(self.path), [])
+        self.assertNotIn(str(self.path), {key[2] for key in native.HISTORY_CACHE})
+        self.append(jsonl(claude_row('a1', 'u1', text='Answer')))
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u1', 'a1'])
+
     def test_truncated_replaced_or_rewritten_file_is_read_from_the_start(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('a1', 'u1', text='Answer')))
         self.assertMatchesFullRead()
@@ -446,6 +456,63 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         with self.path.open('r+b') as handle:
             handle.write(jsonl(claude_row('w1', None, 'user', 'Rewritten ' * 40), claude_row('w2', 'w1', text='In place')))
         self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['w1', 'w2'])
+
+    def test_first_read_of_a_large_file_is_parsed_in_chunks(self):
+        # Most of a real session's bytes are tool input and output that the node table does not keep.
+        tool = [{'type': 'tool_use', 'id': 't', 'name': 'Bash', 'input': {'command': 'y' * 2000}}]
+        rows = [{'uuid': f'n{i}', 'parentUuid': f'n{i - 1}' if i else None, 'type': 'assistant', 'message': {'content': tool}}
+                for i in range(4000)]
+        self.path.write_bytes(jsonl(*rows) + jsonl(claude_row('end', 'n3999', text='Done')))
+        size = self.path.stat().st_size
+        with patch.object(native, 'READ_CHUNK', 256 * 1024):
+            tracemalloc.start()
+            try:
+                result = native.history(self.item)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(result, native._read_history(self.item))
+        self.assertLess(peak, size // 2, f'peak {peak} bytes for a {size}-byte file')
+
+    def test_chunk_boundaries_do_not_change_the_result(self):
+        data = (jsonl(claude_row('u1', None, 'user', 'Question ' * 30)).replace(b'\n', b'\r\n')
+                + jsonl(claude_row('a1', 'u1', text='中文回答' * 40, stop='end_turn'))
+                + b'{"broken": \n' + jsonl(claude_row('u2', 'a1', 'user', 'Next'))[:-1])
+        self.path.write_bytes(data)
+        expected = native._read_history(self.item)
+        for chunk in (1, 2, 3, 7, 64, 1000):
+            native.HISTORY_CACHE.clear()
+            with patch.object(native, 'READ_CHUNK', chunk):
+                self.assertEqual(native.history(self.item), expected, f'chunk of {chunk} bytes')
+                self.append(b'\n' + jsonl(claude_row('a2', 'u2', text='Reply')))
+                self.assertMatchesFullRead()
+            self.path.write_bytes(data)
+
+    def test_rewrite_that_keeps_the_bytes_before_the_offset_is_still_noticed(self):
+        second = claude_row('a1', 'u1', text='Answer ' * 20)
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), second))
+        self.assertMatchesFullRead()
+        # Same length first row, other uuid: the 64 bytes before the old end are unchanged.
+        with self.path.open('r+b') as handle:
+            handle.write(jsonl(claude_row('u2', None, 'user', 'Question'), second, claude_row('a2', 'u2', text='More')))
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u2', 'a2'])
+
+    def test_random_in_place_rewrites_match_a_full_read(self):
+        rng = random.Random(278)
+        for _ in range(40):
+            native.HISTORY_CACHE.clear()
+            rows = [claude_row(f'r{i}', f'r{i - 1}' if i else None, rng.choice(['user', 'assistant']),
+                               'x' * rng.randint(1, 120)) for i in range(rng.randint(2, 12))]
+            self.path.write_bytes(jsonl(*rows))
+            self.assertMatchesFullRead()
+            lines = jsonl(*rows).splitlines(keepends=True)
+            first = lines[0]
+            rng.shuffle(lines)
+            if lines[0] == first:
+                lines.reverse()
+            with self.path.open('r+b') as handle:
+                handle.write(b''.join(lines) + jsonl(claude_row('new', rng.choice(rows)['uuid'], 'user', 'Rewritten')))
+            self.assertMatchesFullRead()
 
     def test_random_appends_match_a_full_read(self):
         rng = random.Random(20261205)
