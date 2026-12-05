@@ -219,6 +219,78 @@ class BridgeTests(unittest.TestCase):
             b.refresh_native()
         self.assertTrue(b.STATE['threads']['desk-1']['desktop_only'])
 
+    def _imported_thread(self, thread_id, provider, cwd, native_path):
+        self.bridge.STATE['threads'][thread_id] = {
+            'id': thread_id, 'native_id': thread_id, 'provider': provider, 'cwd': str(cwd), 'title': thread_id,
+            'updated_at': 1.0, 'model': 'default', 'resumable': True, 'imported': True, 'messages': [],
+            'native_path': str(native_path), 'archived': False, 'external_active': False}
+
+    def _finished_bridge_thread(self):
+        b = self.bridge
+        tid = self.submit()['thread_id']
+        with b.LOCK:
+            for job in b.STATE['jobs'].values():
+                job['status'] = 'completed'
+        return tid
+
+    def _project_roots(self):
+        with self.bridge.LOCK:
+            return {(p['provider'], p['root']) for p in self.bridge.snapshot()['projects']}
+
+    def test_refresh_drops_threads_whose_project_folder_was_deleted(self):
+        b = self.bridge
+        b.MULTI = True
+        deleted = Path(self.tmp.name) / 'deleted_project'
+        rollout = Path(self.tmp.name) / 'rollout.jsonl'
+        rollout.write_text('')  # the Codex session file itself is still there
+        self._imported_thread('codex-old', 'codex', deleted, rollout)
+        bridge_tid = self._finished_bridge_thread()
+        b.STATE['threads'][bridge_tid]['cwd'] = str(deleted)
+        with patch.object(b.native_sessions, 'discover', return_value=[]):
+            b.refresh_native()
+        self.assertNotIn('codex-old', b.STATE['threads'])
+        self.assertNotIn(bridge_tid, b.STATE['threads'])
+        self.assertFalse({('codex', str(deleted)), ('claude', str(deleted))} & self._project_roots())
+
+    def test_refresh_drops_imported_threads_whose_session_file_was_deleted(self):
+        b = self.bridge
+        b.MULTI = True
+        self._imported_thread('claude-old', 'claude', b.ROOT, Path(self.tmp.name) / 'deleted.jsonl')
+        with patch.object(b.native_sessions, 'discover', return_value=[]):
+            b.refresh_native()
+        self.assertNotIn('claude-old', b.STATE['threads'])
+
+    def test_refresh_keeps_threads_that_discovery_missed_while_their_files_remain(self):
+        # A discovery pass can come back short (a locked SQLite store, a read error);
+        # only positive evidence that the session or its folder is gone may drop a thread.
+        b = self.bridge
+        b.MULTI = True
+        session = Path(self.tmp.name) / 'kept.jsonl'
+        session.write_text('')
+        self._imported_thread('claude-kept', 'claude', b.ROOT, session)
+        with patch.object(b.native_sessions, 'discover', return_value=[]):
+            b.refresh_native()
+        self.assertIn('claude-kept', b.STATE['threads'])
+
+    def test_refresh_keeps_bridge_created_thread_whose_session_file_is_gone(self):
+        # The bridge stores the messages of chats it started, so they stay readable.
+        b = self.bridge
+        b.MULTI = True
+        tid = self._finished_bridge_thread()
+        b.STATE['threads'][tid]['native_path'] = str(Path(self.tmp.name) / 'deleted.jsonl')
+        with patch.object(b.native_sessions, 'discover', return_value=[]):
+            b.refresh_native()
+        self.assertIn(tid, b.STATE['threads'])
+
+    def test_refresh_keeps_thread_with_a_waiting_job_even_if_its_folder_was_deleted(self):
+        b = self.bridge
+        b.MULTI = True
+        tid = self.submit()['thread_id']
+        b.STATE['threads'][tid]['cwd'] = str(Path(self.tmp.name) / 'deleted_project')
+        with patch.object(b.native_sessions, 'discover', return_value=[]):
+            b.refresh_native()
+        self.assertIn(tid, b.STATE['threads'])
+
     def _start_sse_reader(self, port, thread_id):
         events = []
         ready = threading.Event()
