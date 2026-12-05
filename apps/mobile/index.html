@@ -749,6 +749,30 @@
   function scheduleFoldCommands(){if(foldQueued)return;foldQueued=true;queueMicrotask(foldCommands)}
   const foldObserver=new MutationObserver(()=>{foldCommands();foldObserver.takeRecords()});
   foldObserver.observe($('messages'),{childList:true});
+  function toggleCommandGroup(head){
+    const run=commandRuns($('messages')).find(run=>run[0].previousElementSibling===head);if(!run)return;
+    const expand=head.getAttribute('aria-expanded')!=='true';
+    for(const node of run){const id=node.dataset.messageId;if(!id)continue;if(expand)expandedCommandGroups.add(id);else{expandedCommandGroups.delete(id);openCommands.delete(id)}}
+    foldCommands();
+  }
+  function toggleCommand(node){
+    const id=node.dataset.messageId;if(!id)return;
+    if(openCommands.has(id))openCommands.delete(id);else openCommands.add(id);
+    foldCommands();
+  }
+  const foldableCommand='.bubble.command[data-fold="line"],.bubble.command[data-fold="open"]';
+  $('messages').addEventListener('click',event=>{
+    const head=event.target.closest('.command-group');
+    if(head){toggleCommandGroup(head);return}
+    const node=event.target.closest(foldableCommand);
+    // A click that ends a text selection inside the output must not close it.
+    if(node&&!String(getSelection?.()||''))toggleCommand(node);
+  });
+  $('messages').addEventListener('keydown',event=>{
+    if(event.key!=='Enter'&&event.key!==' ')return;
+    if(!event.target.matches?.(foldableCommand))return;
+    event.preventDefault();toggleCommand(event.target);
+  });
   function clearLiveStatus(){for(const node of [...$('live').children])if(node.dataset.liveStatus==='1')node.remove()}
   const dirtyStreamNodes=new Set();let streamRafId=null;
   function advanceStreamLength(current,target,text,role='assistant'){

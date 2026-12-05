@@ -69,6 +69,48 @@ async function checkSummaries(page,label){
   commandSummary([{_rawText:'▶ view_file · a.py'},{_rawText:'▶ Read · a.py'},{_rawText:'▶ Read · b.py'}])]);
  assert.deepEqual(summaries,['运行了 2 条命令 · 改了 2 个文件 · 其他 1 项','读了 2 个文件'],label+': categories and de-duplication');
 }
+async function checkExpand(page){
+ await open(page,T1);
+ const head=page.locator('#messages > .command-group').first(),c1=page.locator('[data-message-id="c1"]'),c3=page.locator('[data-message-id="c3"]');
+ await head.click();
+ assert.equal(await head.getAttribute('aria-expanded'),'true');
+ for(const id of ['c1','c2','c3'])assert.equal(await fold(page,id),'line',id+' shows as one line');
+ for(const id of ['c4','c5','c6'])assert.equal(await fold(page,id),'hidden','the other run stays folded');
+ assert((await c1.boundingBox()).height<40,'a line item is one line tall');
+ assert.equal(await c1.getAttribute('aria-expanded'),'false');
+ await c3.click();
+ assert.equal(await fold(page,'c3'),'open');
+ assert.equal(await c3.getAttribute('aria-expanded'),'true');
+ assert((await c3.boundingBox()).height>40,'an open item shows the whole output');
+ // A click that ends a text selection inside the output keeps it open, so the output can be copied.
+ await page.evaluate(()=>{
+  const body=document.querySelector('[data-message-id="c3"] .message-body'),range=document.createRange();
+  range.selectNodeContents(body);getSelection().removeAllRanges();getSelection().addRange(range);
+  body.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+ });
+ assert.equal(await fold(page,'c3'),'open','selecting text does not close the item');
+ await page.evaluate(()=>getSelection().removeAllRanges());
+ await c3.click();
+ assert.equal(await fold(page,'c3'),'line');
+ // Keyboard: Enter and Space toggle a line item.
+ await c1.focus();await page.keyboard.press('Enter');
+ assert.equal(await fold(page,'c1'),'open');
+ await page.keyboard.press(' ');
+ assert.equal(await fold(page,'c1'),'line');
+ // State survives a full re-render of the history (the nodes are replaced).
+ await c3.click();
+ await page.evaluate(()=>{document.querySelector('[data-message-id="c3"]')._oldNode=true;return loadHistory(false)});
+ await page.waitForFunction(()=>!document.querySelector('[data-message-id="c3"]')._oldNode);
+ assert.equal(await fold(page,'c3'),'open','an open item stays open after re-rendering');
+ assert.equal(await fold(page,'c1'),'line','an expanded run stays expanded after re-rendering');
+ // Switching conversations folds everything again.
+ await open(page,T2);await open(page,T1);
+ for(const id of ['c1','c3'])assert.equal(await fold(page,id),'hidden','switching conversations folds again');
+ // The summary row toggles back.
+ await head.click();await head.click();
+ assert.equal(await fold(page,'c1'),'hidden');
+ assert.equal(await head.getAttribute('aria-expanded'),'false');
+}
 
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
@@ -78,6 +120,7 @@ async function checkSummaries(page,label){
    const {page,errors}=await newPage(browser,'multi',phone);
    await checkSummaries(page,'multi phone');
    assert((await page.locator('#messages > .command-group').first().boundingBox()).height>=44,'phone summary rows are at least 44px tall');
+   await checkExpand(page);
    // Later tasks add their checks here.
    assert.deepEqual(errors,[]);await page.close();
   }
