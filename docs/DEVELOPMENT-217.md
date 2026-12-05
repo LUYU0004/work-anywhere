@@ -158,3 +158,23 @@ git -c core.whitespace=cr-at-eol diff --check
 验证：在干净副本（已提交版本 + 本次改动）中运行 `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'`，51 项通过，新增 3 项（重启后立即显示上次额度且保持一分钟节奏、重启后继续限流暂停并接着翻倍、记录损坏时忽略）。前两项先确认在修改前失败；只在成功时保存记录、重启时只恢复数字不恢复时间，均会使测试失败。runner 测试 1 项通过，`git diff --check` 无告警。
 
 部署要求：发布 `services/bridge/claude_account.py` 和 `services/bridge/claude_bridge.py`（取已提交版本），在无运行或排队任务时重启 `workanywhere-claude.service`。首次重启时尚无记录，会照常查询一次；之后的重启即可沿用记录。云端无改动。
+
+## 2026-12-05 删掉的项目和会话不再留在列表里
+
+217 上的 `~/academic_points` 删除后，手机上仍能看到这个项目。原因有两个：桥接把发现过的本机会话记在 `~/.config/workanywhere/state.json` 里，原始会话文件或项目目录删掉后，这条记录从不清理；Codex 自己的会话库里也还有一条指向该目录的会话，每次刷新都会被重新导入。
+
+现在的规则：
+
+- 发现本机会话时（`native_sessions.discover()` 与 `gemini_discover()`），跳过项目目录已不存在的 Claude、Codex、Gemini 会话。Codex 和 Gemini 的原始记录不动，目录重新出现后会再次列出。
+- `refresh_native()` 每轮从状态里去掉两类会话：项目目录已不存在的会话；从本机导入、且原始会话文件已删除的会话（例如 Claude Code 按期清理的旧记录），这类会话已无内容可看、无法续聊。
+- 只凭“确实不在了”删除：某一轮发现结果缺了某条会话（数据库被锁、读取出错）不算。网页新建的会话自己保存了消息，原始文件没了也保留。有运行中或排队任务的会话等任务结束后再处理。
+
+部署时按当时的状态预演，会去掉 7 条会话：`academic_points` 下 Claude、Codex 各 1 条，以及目录早已删除的 `~/.openclaw`（2 条）、`~/trading`（1 条）、`~/others/MiniTrading`（2 条）下的 Codex 会话。
+
+改动：`services/bridge/native_sessions.py`（新增 `project_root()`，发现时要求目录存在）；`services/bridge/claude_bridge.py`（新增 `thread_gone()`，`refresh_native()` 末尾清理）。两个文件保持 CRLF 换行。
+
+验证：`/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'` 68 项通过，新增 7 项。其中 4 项（Claude/Codex 与 Gemini 跳过已删目录、清理目录已删的会话、清理原始文件已删的导入会话）先确认在修改前失败。另外 3 项保护用例（发现结果缺失但文件仍在、网页新建会话的文件没了、有排队任务）在修改前本就通过，改用变异检验：把规则改成“发现结果里没有就删”、“原始文件没了就删（不分来源）”、“不看任务状态”，分别会使对应用例失败。runner 测试 1 项通过；`git -c core.whitespace=cr-at-eol diff --check` 无告警。
+
+部署要求：发布 `services/bridge/claude_bridge.py` 和 `services/bridge/native_sessions.py` 到 `~/.local/share/workanywhere/`，在无运行或排队任务时重启 `workanywhere-claude.service`。云端无改动。
+
+已部署（2026-12-05）：217 与 218 都已发布并重启，部署前两台机器运行的都是 main 上的版本。217 去掉了上述 7 条会话；218 去掉了 1 条（Codex，`~/Part2_Simulation`，目录已不存在）。两台机器的备份都在 `~/.local/share/workanywhere/backup-*-drop-gone-sessions/`，含部署前的 `state.json`。
