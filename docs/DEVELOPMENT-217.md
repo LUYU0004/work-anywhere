@@ -299,3 +299,13 @@ main 上原本就有的两个滚动问题，与折叠无关，当时没有改（
 部署只需发布 `apps/mobile/index.html`，桥接不重启。
 
 已部署（2026-12-05 22:16）：在 main（`cf447b1`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布。发布前线上与发布基线一致，只有 `apps/mobile/index.html` 变化；返回的 8 个哈希都与该提交一致。云端备份 `jonty-20261205T221626-e18d22`。
+
+## 2026-12-05 后台任务通知和上下文压缩摘要显示为一行提示
+
+Jonty 反映发消息时会冒出一大段「终端消息」。原因是 Claude Code 把两类内容以 user 行写进会话文件：后台代理结束时的 `<task-notification>`（行上有 `origin.kind = "task-notification"`，700–3300 字）和自动压缩上下文的摘要（`isCompactSummary`，1.1–2.8 万字）。`native_sessions` 把它们当成用户消息返回，网页显示成用户气泡；通知在上一轮结束后才写入，所以常在下一条消息发出、网页刷新时出现。
+
+`native_sessions.claude_notice()` 统一识别：通知显示为「后台任务已完成：<代理描述>」「后台任务已停止 · N 个」等，压缩摘要显示为「对话较长，已自动压缩上下文」，都是 `role: 'system'`（网页的灰色小字）；`<command-name>`、`<local-command…>`、`<system-reminder>` 开头的行在完整读取中也隐藏（实时追踪原本就隐藏）。完整读取、增量读取、实时追踪和会话标题都用这一规则。
+
+验证：`scripts/test_native_sessions.py` 新增一项（修改前失败），Python 测试 105 项通过，浏览器测试通过；本机 73 个 Claude 会话完整读取与增量读取 0 处不一致，共识别 159 条提示，没有残留的超长注入消息。
+
+已部署（2026-12-05）：main（`0fbd3f8`）。只改了 `native_sessions.py`，网页不变。218 已替换并重启（备份 `backup-20261205T222553-injected-rows`）；217 由 `deploy-bridge-when-idle.sh 0fbd3f8 injected-rows` 在空闲时替换并重启。Codex 会话里也有类似的注入内容（`# AGENTS.md instructions`、`<environment_context>`、IDE 上下文），这次没有处理。
