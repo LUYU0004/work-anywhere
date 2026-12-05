@@ -152,6 +152,57 @@ async function localCache(browser){
  }finally{await context.close()}
 }
 
+async function backgroundPrefetch(browser){
+ // Running 1 and 2, unread 3 and 4, and ten idle sessions where 20 is the most recent.
+ const threads=[thread(1,{status:{type:'active'}}),thread(2,{status:{type:'active'}}),thread(3,{desktop_unread:true}),thread(4,{desktop_unread:true}),
+  ...Array.from({length:10},(_,i)=>thread(11+i))];
+ const {context,page,server,errors}=await start(browser,threads);
+ const fetched=from=>server.log.slice(from).filter(e=>e.path?.startsWith('/api/codex/threads/')&&e.query==='?limit=5').map(e=>Number(e.path.slice(-12)));
+ const settled=()=>page.waitForFunction(()=>!projectBusy&&!historyBusy&&!prefetchActive&&!prefetchQueue.length);
+ const listed=n=>server.listing.projects[0].threads.find(t=>t.id===tid(n));
+ try{
+  server.delay=150;
+  await page.goto('http://workanywhere.test/');
+  await until(()=>fetched(0).length===8,'eight prefetches');await settled();await sleep(300);
+  const first=fetched(0);
+  assert.equal(first.length,8,'eight sessions per round');
+  assert.deepEqual([0,2,4,6].map(i=>first.slice(i,i+2).sort((a,b)=>a-b)),[[1,2],[3,4],[19,20],[17,18]],'running, then unread, then recent: '+first);
+  assert.equal(server.peak,2,'two requests at a time');
+
+  // Fresh copies are not fetched again; the ninth candidate comes next.
+  let from=server.log.length;
+  await page.evaluate(()=>queueSync({projects:true}));await until(()=>server.log.slice(from).some(e=>e.path==='/api/codex/projects'),'a list refresh');await settled();await sleep(300);
+  assert.deepEqual(fetched(from),[16]);
+
+  // A session with newer activity is fetched again, keeping the reply the computer has not confirmed yet.
+  await page.evaluate(id=>rememberSent(id,'queued reply','job7',false),tid(17));
+  listed(17).updated_at=5000;server.reply=id=>({messages:[{id:'m-'+id,role:'assistant',text:'Newer reply of '+id}],next_cursor:null});
+  from=server.log.length;
+  await page.evaluate(()=>queueSync({projects:true}));await until(()=>fetched(from).length===1,'the changed session');await settled();await sleep(300);
+  assert.deepEqual(fetched(from),[17]);
+  assert.deepEqual(await page.evaluate(id=>threadCache.get(id).messages.map(m=>m.text),tid(17)),['Newer reply of '+tid(17),'queued reply']);
+
+  // The open session has its own sync and is never prefetched.
+  await openSession(page,tid(18));await settled();
+  listed(18).updated_at=6000;from=server.log.length;
+  await page.evaluate(()=>queueSync({projects:true}));await until(()=>server.log.slice(from).some(e=>e.path==='/api/codex/projects'),'a list refresh');await settled();await sleep(300);
+  assert.deepEqual(fetched(from),[]);
+
+  // Once the page is hidden no new prefetch starts; the rest follow when it is shown again.
+  for(const n of [1,2,3,4])listed(n).updated_at=7000+n;
+  server.delay=400;from=server.log.length;
+  await page.evaluate(()=>queueSync({projects:true}));
+  await until(()=>server.active===2,'two prefetches in flight');
+  await setHidden(page,true);
+  await until(()=>server.active===0,'the started prefetches to finish');await sleep(500);
+  assert.equal(fetched(from).length,2,'nothing new while hidden');
+  await setHidden(page,false);
+  await until(()=>fetched(from).length===4,'the other two after the page is shown');
+  assert.deepEqual(fetched(from).sort((a,b)=>a-b),[1,2,3,4]);
+  assert.deepEqual(errors,[]);
+ }finally{await context.close()}
+}
+
 async function withoutIndexedDb(browser){
  const {context,page,errors}=await start(browser,[thread(1)]);
  try{
@@ -172,6 +223,7 @@ async function withoutIndexedDb(browser){
   await reopening(browser);
   await localCache(browser);
   await withoutIndexedDb(browser);
-  console.log('PASS: switching back syncs before the stream reconnects and again after; a reload requests the open session with the list, once; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out');
+  await backgroundPrefetch(browser);
+  console.log('PASS: switching back syncs before the stream reconnects and again after; a reload requests the open session with the list, once; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out; running, unread and recent sessions are prefetched 8 per round, 2 at a time, only while visible');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

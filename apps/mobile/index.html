@@ -415,14 +415,35 @@
     }catch{}
   }
   function cacheThread(id,entry){threadCache.delete(id);threadCache.set(id,entry);if(threadCache.size>maxCachedThreads)threadCache.delete(threadCache.keys().next().value);persistLastThread(id,entry)}
-  function prefetchThread(id){
-    if(!id||threadCache.has(id)||prefetchCache.has(id)||document.hidden)return;
+  // refresh replaces an out-of-date copy too, keeping replies the computer has not confirmed; the open session is left to its own sync.
+  function prefetchThread(id,refresh=false){
+    if(!id||prefetchCache.has(id)||document.hidden||(refresh?id===selectedThread?.id||cacheFresh(id):threadCache.has(id)))return null;
     const listed=listedTime(id);
     const req=api('/api/codex/threads/'+id+'?limit='+initialHistoryLimit)
-      .then(data=>{if(data&&Array.isArray(data.messages)&&!threadCache.has(id)){cacheThread(id,{messages:data.messages,nextCursor:data.next_cursor,updatedAt:listed});storeThread(id)}return data})
+      .then(data=>{
+        if(data&&Array.isArray(data.messages)&&(refresh?selectedThread?.id!==id:!threadCache.has(id))){
+          reconcilePending(id,data.messages);const localPending=(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
+          cacheThread(id,{messages:[...data.messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed});storeThread(id);
+        }
+        return data})
       .catch(()=>null)
       .finally(()=>prefetchCache.delete(id));
-    prefetchCache.set(id,req);
+    prefetchCache.set(id,req);return req;
+  }
+  function cacheFresh(id){return threadCache.get(id)?.updatedAt>=listedTime(id)}
+  // After each list refresh: running, then unread, then the five most recent sessions, two requests at a time and none while hidden.
+  let prefetchQueue=[],prefetchActive=0;
+  async function prefetchRecent(){
+    await threadDbLoaded;
+    const threads=[...new Map(visibleThreadEntries().map(({thread})=>[thread.id,thread])).values()].sort(byRecent);
+    const picked=new Set([...threads.filter(isRunning),...threads.filter(thread=>completionUnread[thread.id]),...threads.slice(0,5)].map(thread=>thread.id));
+    prefetchQueue=[...picked].filter(id=>id!==selectedThread?.id&&!cacheFresh(id)).slice(0,8);pumpPrefetch();
+  }
+  function pumpPrefetch(){
+    while(prefetchActive<2&&prefetchQueue.length&&!document.hidden){
+      const request=prefetchThread(prefetchQueue.shift(),true);if(!request)continue;
+      prefetchActive++;request.finally(()=>{prefetchActive--;pumpPrefetch()});
+    }
   }
   // Sessions are also kept in IndexedDB, so they open without a placeholder after a reload; without IndexedDB this is skipped.
   // updatedAt is the list's activity time when the content was read, so a later list shows whether the copy is out of date.
@@ -1165,6 +1186,7 @@
       if(changed||!background)renderSidebar();
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();const early=bootHistory;bootHistory=null;await (early||loadHistory(false,true))}else await showThread(false)}
       if(changed||!background)refreshNewProjects();
+      void prefetchRecent();
     }catch(error){setConnection('电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
     finally{projectBusy=false;scheduleSync()}
   }
