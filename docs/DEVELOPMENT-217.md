@@ -234,3 +234,5 @@ git -c core.whitespace=cr-at-eol diff --check
 改动：`apps/mobile/index.html`（`#sendFailure` 及 `.compose-error.send-failure` 样式；`failedSends`、`showListFailure()`；`submitDirect()` 失败分支；`showThread()` 打开时放回内容）。保持 CRLF 换行。
 
 验证：新增 `scripts/test_mobile_cli_send_failure.cjs`（手机尺寸：回到列表后失败有提示、点提示或从列表打开都能放回内容、放回只一次、重发正常、成功不提示、失败时开着别的会话），修改前在等待提示处失败。Python 测试 71 项、浏览器测试 20 个全部通过；`git -c core.whitespace=cr-at-eol diff --check` 无告警。三套主题下的手机截图已检查，提示与工具栏、搜索框左右对齐。
+
+已部署（2026-12-05）：只发布网页，桥接不重启。发布前线上 `index.html` 是 74a5ee5（另一会话已发布的工具栏改动），其余文件与 main 一致；在 main（af79872）上用 `scripts/publish_cloud.py --deploy --from-head` 发布，发布后线上四个文件都与 af79872 一致。云端备份 `jonty-20261205T171733-cf5af7`。
