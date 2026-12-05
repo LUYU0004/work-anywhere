@@ -173,6 +173,35 @@ def claude_notice(row, text):
     return None
 
 
+CODEX_CONTEXT_TAGS = ('environment_context', 'recommended_plugins', 'external_codex_apps_open_page', 'user_instructions')
+
+
+def codex_user_text(content):
+    """What the user typed in a Codex user message, without the context Codex and its IDE plugins add to it."""
+    parts = [content] if isinstance(content, str) else [
+        p.get('text', '') for p in content if isinstance(p, dict) and p.get('type') in ('text', 'input_text', 'output_text')
+    ] if isinstance(content, list) else []
+    kept = []
+    for part in parts:
+        text = part.strip()
+        tag = re.match(r'<([a-z_]+)>', text)
+        name = tag.group(1) if tag and text.endswith(f'</{tag.group(1)}>') else None
+        if name in CODEX_CONTEXT_TAGS or text.startswith('# AGENTS.md instructions'):
+            continue
+        if name == 'send_user_message_question_reply':
+            try:
+                answers = json.loads(text[len(tag.group(0)):-len(f'</{name}>')])
+                part = '\n'.join('、'.join(map(str, a)) if isinstance(a, list) else str(a)
+                                 for a in (item.get('answer') for item in answers) if a not in (None, '', []))
+            except (ValueError, TypeError, AttributeError):
+                part = ''
+            part = part or '已回答问题'
+        elif text.startswith('# Context from my IDE setup:') and '## My request:' in text:
+            part = text.split('## My request:', 1)[1].strip()
+        kept.append(part)
+    return '\n'.join(kept)
+
+
 def claude_metadata(path):
     stat = path.stat()
     signature = (stat.st_mtime_ns, stat.st_size)
@@ -239,7 +268,7 @@ def discover():
                         except OSError:
                             pass
                     found.append({'id': row['id'], 'native_id': row['id'], 'provider': 'codex', 'cwd': cwd,
-                                  'title': row['title'] or 'Codex 会话', 'updated_at': updated,
+                                  'title': codex_user_text(row['title'] or '').strip() or 'Codex 会话', 'updated_at': updated,
                                   'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
                                   'native_path': rollout_path, 'external_active': False})
         except (OSError, sqlite3.Error):
@@ -532,7 +561,7 @@ def _read_history(item):
             typ = row.get('type')
             if typ not in ('userMessage', 'agentMessage'):
                 continue
-            text = text_parts(row.get('content')) if typ == 'userMessage' else row.get('text', '')
+            text = codex_user_text(row.get('content')) if typ == 'userMessage' else row.get('text', '')
             if text:
                 items.setdefault(turn, []).append({'id': turn + ':' + row['id'], 'role': 'user' if typ == 'userMessage' else 'assistant',
                                                   'text': text[:30000], 'phase': row.get('phase')})
@@ -560,13 +589,14 @@ def codex_rollout(path, session_id):
             message_id = session_id + ':line:' + str(index)
             if row.get('type') == 'response_item' and typ in ('message', 'agent_message'):
                 role = payload.get('role', 'assistant' if typ == 'agent_message' else '')
-                text = text_parts(payload.get('content'))
+                text = codex_user_text(payload.get('content')) if role == 'user' else text_parts(payload.get('content'))
                 if role in ('user', 'assistant') and text:
                     records.append({'id': message_id, 'role': role, 'text': text[:30000], '_source': 'response', 'phase': payload.get('phase')})
             elif row.get('type') == 'event_msg' and typ == 'user_message':
                 user_events = True
-                if payload.get('message'):
-                    records.append({'id': message_id, 'role': 'user', 'text': payload['message'][:30000], '_source': 'event'})
+                text = codex_user_text(payload.get('message') or '')
+                if text:
+                    records.append({'id': message_id, 'role': 'user', 'text': text[:30000], '_source': 'event'})
             elif row.get('type') == 'event_msg' and typ == 'agent_message':
                 phases[payload.get('message', '')[:30000]] = payload.get('phase')
             elif row.get('type') == 'event_msg' and typ == 'task_complete':
@@ -830,13 +860,13 @@ def _parse_codex_tail_lines(lines, session_id):
         msg_id = f'{session_id}:line:{line_idx}'
         rtype = row.get('type')
         if rtype == 'event_msg' and typ == 'user_message':
-            text = (payload.get('message') or '')[:30000]
+            text = codex_user_text(payload.get('message') or '')[:30000]
             if text:
                 seen_user_texts.add(text)
                 messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
         elif rtype == 'response_item' and typ in ('message', 'agent_message'):
             role = payload.get('role', 'assistant' if typ == 'agent_message' else '')
-            text = text_parts(payload.get('content'))[:30000]
+            text = (codex_user_text if role == 'user' else text_parts)(payload.get('content'))[:30000]
             if role == 'user' and text and text not in seen_user_texts:
                 seen_user_texts.add(text)
                 messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
@@ -913,7 +943,7 @@ def tail_native(item, state):
                     row = json.loads(raw)
                     typ = row.get('type')
                     if typ == 'userMessage':
-                        text = text_parts(row.get('content'))
+                        text = codex_user_text(row.get('content'))
                         if text:
                             new_msgs.append({'id': turn + ':' + row['id'], 'role': 'user', 'text': text[:30000], 'phase': None})
                     elif typ == 'agentMessage':

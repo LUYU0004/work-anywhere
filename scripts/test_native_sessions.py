@@ -66,6 +66,54 @@ class NativeTests(unittest.TestCase):
             self.assertEqual([m['text'] for m in messages], ['Question', 'Answer', '本轮已完成'])
             self.assertEqual(messages[-1]['phase'], 'turn_completed')
 
+    def test_codex_context_rows_are_hidden_and_ide_requests_unwrapped(self):
+        # Codex and its IDE plugin store their own context as user messages; only what the user typed is shown.
+        agents = '# AGENTS.md instructions\n\n<INSTRUCTIONS>\nBe a trader.\n</INSTRUCTIONS>'
+        env = '<environment_context>\n  <cwd>/home/u/p</cwd>\n</environment_context>'
+        plugins = '<recommended_plugins>\nHere is a list of plugins.\n- Box\n</recommended_plugins>'
+        ide = '# Context from my IDE setup:\n\n## Open tabs:\n- .env: .env\n\n## My request:\n检查网页的 bug\n'
+        reply = ('<send_user_message_question_reply>\n[{"questionItemId":"q1","question":"上限是多少？","answer":"改成75吧"},'
+                 '{"questionItemId":"q2","question":"要同步吗？","answer":["要","五种语言"]}]\n</send_user_message_question_reply>')
+        user = lambda *texts: {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                                                                   'content': [{'type': 'input_text', 'text': t} for t in texts]}}
+        answer = lambda text: {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
+                                                                   'content': [{'type': 'output_text', 'text': text}]}}
+        rows = [user(agents, env, plugins), user(ide), answer('好的'), user('<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>'),
+                user(reply), answer('已改'), user('普通问题 <b>保留</b>')]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rollout.jsonl'
+            path.write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows[:2]), encoding='utf-8')
+            item = {'id': 'c', 'provider': 'codex', 'native_path': str(path), 'native_id': 'c'}
+            state = {}
+            native.tail_native(item, state)
+            with path.open('a', encoding='utf-8') as handle:
+                handle.write(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows[2:]))
+            messages = native.history(item)
+            self.assertEqual([(m['role'], m['text']) for m in messages], [
+                ('user', '检查网页的 bug'), ('assistant', '好的'), ('user', '改成75吧\n要、五种语言'), ('assistant', '已改'),
+                ('user', '普通问题 <b>保留</b>')])
+            tail, reset = native.tail_native(item, state)
+            self.assertFalse(reset)
+            self.assertEqual([(m['role'], m['text']) for m in tail if m['role'] != 'command'], [
+                ('assistant', '好的'), ('user', '改成75吧\n要、五种语言'), ('assistant', '已改'), ('user', '普通问题 <b>保留</b>')])
+        # The same rule covers the user_message events, the item store and the thread titles.
+        self.assertEqual(native.codex_user_text(ide), '检查网页的 bug')
+        self.assertEqual(native.codex_user_text([{'type': 'text', 'text': env}, {'type': 'text', 'text': ide}]), '检查网页的 bug')
+        self.assertEqual(native.codex_user_text('<send_user_message_question_reply>not json</send_user_message_question_reply>'), '已回答问题')
+        self.assertEqual(native.codex_user_text('  plain\n'), '  plain\n')
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            (Path(directory) / 'proj').mkdir()
+            (Path(directory) / '.codex').mkdir()
+            with closing(sqlite3.connect(Path(directory) / '.codex/state_5.sqlite')) as db, db:
+                db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT)')
+                db.executemany('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)', [
+                    ('t1', str(Path(directory) / 'proj'), ide, 1, 'gpt', 0, 'vscode', None),
+                    ('t2', str(Path(directory) / 'proj'), env, 1, 'gpt', 0, 'vscode', None)])
+            titles = {item['id']: item['title'] for item in native.discover() if item['provider'] == 'codex'}
+            self.assertEqual(titles, {'t1': '检查网页的 bug', 't2': 'Codex 会话'})
+
     def test_home_scope(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
             self.assertIsNone(native.allowed_root('/tmp/unrelated'))
