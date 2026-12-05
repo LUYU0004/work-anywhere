@@ -421,10 +421,11 @@
     wrap.innerHTML='<div class="skeleton-row right"><div class="skeleton-bar tall" style="width:62%"></div></div><div class="skeleton-row"><div class="skeleton-bar" style="width:24%"></div><div class="skeleton-bar" style="width:88%"></div><div class="skeleton-bar" style="width:74%"></div></div><div class="skeleton-row"><div class="skeleton-bar" style="width:92%"></div><div class="skeleton-bar" style="width:55%"></div></div>';
     return wrap;
   }
-  function rememberSent(threadId,text,job){
+  // show=false only caches the message, for a session that is no longer the one on screen.
+  function rememberSent(threadId,text,job,show=true){
     const cached=threadCache.get(threadId)||{messages:[],nextCursor:null};
     cached.messages.push({id:'local:'+job,role:'user',text,pending:true});cacheThread(threadId,cached);
-    bubble('user',text,$('messages'),'local:'+job);
+    if(show)bubble('user',text,$('messages'),'local:'+job);
   }
   function reconcilePending(threadId,incoming){
     const cached=threadCache.get(threadId);if(!cached)return;
@@ -1273,17 +1274,29 @@
   $('confirmDialog').addEventListener('cancel',event=>{if($('confirmSend').disabled)event.preventDefault()});
   $('confirmBack').onclick=()=>$('confirmDialog').close();
   $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value)});$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false}}
-  function submitPath(){return pending.kind==='new'?'/api/codex/projects/'+pending.projectId+'/threads':'/api/codex/threads/'+pending.threadId+'/turns'}
-  function submitBody(mode){return JSON.stringify({text:pending.text,confirmed:true,...(pending.model?{model:pending.model}:{}),...(pending.continueFrom?{continue_from:pending.continueFrom}:{}),mode})}
+  function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
+  function submitBody(mode,request=pending){return JSON.stringify({text:request.text,confirmed:true,...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
-  async function afterSubmit(data){jobId=data.job_id;jobCursor=0;jobIsNew=pending.kind==='new';jobThreadId=data.thread_id||pending.threadId||null;jobProjectId=pending.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(pending.continueFrom){$('reply').value='';resizeReply()}if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=pending.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';resizeReply();$('send').disabled=true}const live=$('live');live.replaceChildren();stickToBottom=true;if(jobIsNew)bubble('user',pending.text,live,null,null,false,true);else rememberSent(jobThreadId,pending.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);statusNode.dataset.liveStatus='1';scrollToBottom(false);if(!cliMode())$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}
+  async function afterSubmit(data,request=pending){jobId=data.job_id;jobCursor=0;jobIsNew=request.kind==='new';jobThreadId=data.thread_id||request.threadId||null;jobProjectId=request.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(request.continueFrom){$('reply').value='';resizeReply()}if(jobIsNew){selectedThread=null;sessionStorage.removeItem('working996-thread');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=request.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';resizeReply();$('send').disabled=true}const live=$('live');live.replaceChildren();stickToBottom=true;if(jobIsNew)bubble('user',request.text,live,null,null,false,true);else rememberSent(jobThreadId,request.text,jobId);const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);statusNode.dataset.liveStatus='1';scrollToBottom(false);if(!cliMode())$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}
   // CLI workspaces submit straight away: the box the user typed in is the review step, and errors show inline.
+  // The request is taken out of pending before the POST, so a later submission cannot change or reuse it.
+  // A reply belongs to the session it was written in; the new-task dialog is modal and belongs to none.
   let directBusy=false;
   async function submitDirect(button,showError,mode,onAccepted=()=>{}){
-    if(directBusy||!pending)return;directBusy=true;showError('');button.disabled=true;
-    try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode)});onAccepted();await afterSubmit(data)}
-    catch(error){pending=null;showError('发送失败：'+error.message)}
+    const request=pending;pending=null;
+    if(directBusy||!request)return;directBusy=true;showError('');button.disabled=true;
+    const source=request.threadId||request.continueFrom||null,movedAway=()=>!!source&&selectedThread?.id!==source;
+    try{const data=await api(submitPath(request),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode,request)});if(movedAway())followInBackground(data,request);else{onAccepted();await afterSubmit(data,request)}}
+    catch(error){showError('发送失败：'+error.message+(movedAway()?'（会话「'+request.title+'」）':''))}
     finally{directBusy=false;button.disabled=false}
+  }
+  // The user opened another session while the send was on its way: follow the job without touching the open view.
+  // Only a session that is already cached keeps the message; a cache holding it alone would hide the older history.
+  function followInBackground(data,request){
+    const threadId=data.thread_id||request.threadId||null;
+    trackJob(data.job_id,{threadId,isNew:request.kind==='new',projectId:request.projectId||findThread(threadId)?.project.id});
+    if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
+    queueSync({jobs:true,projects:true});
   }
   function composeError(text){$('composeError').textContent=text;$('composeError').classList.toggle('hidden',!text)}
   // Submission tracking must never lock navigation for the duration of a Codex turn.
@@ -1291,15 +1304,16 @@
   async function pollJob(){
     if(!jobId)return;
     const id=jobId;
-    trackedJobs[id]={threadId:jobThreadId,isNew:jobIsNew,projectId:jobProjectId};
+    trackJob(id,{threadId:jobThreadId,isNew:jobIsNew,projectId:jobProjectId});
     if(jobIsNew){pendingNewJobId=id;pendingNewThreadId=jobThreadId||null}
-    saveTrackedJobs();jobId=null;setBusy(false);
+    jobId=null;setBusy(false);
     for(const key of ['working996-job','working996-job-new','working996-job-thread','working996-job-project'])sessionStorage.removeItem(key);
     startEvents();queueSync({jobs:true,projects:true});
   }
   const answeredQuestions=readActivity('workanywhere-answered-questions'),postingForms=new Set();
   let trackedJobs={};try{trackedJobs=JSON.parse(sessionStorage.getItem('workanywhere-tracked-jobs')||'{}')}catch{}
   function saveTrackedJobs(){sessionStorage.setItem('workanywhere-tracked-jobs',JSON.stringify(trackedJobs))}
+  function trackJob(id,info){trackedJobs[id]=info;saveTrackedJobs()}
   async function pollTrackedJobs(){
     for(const [id,info] of Object.entries(trackedJobs)){
       let data;

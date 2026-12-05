@@ -6,7 +6,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
  const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);
- const errors=[],dialogs=[],posts=[];let failNext=null;
+ const errors=[],dialogs=[],posts=[];let failNext=null,hold=null;
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>{dialogs.push(d.message());void d.dismiss()});
  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
@@ -24,6 +24,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   if(path==='/api/codex/models')return route.fulfill({json:models});
   if(request.method()==='POST'){
    posts.push({path,body:JSON.parse(request.postData())});
+   if(hold){const wait=hold;hold=null;await wait}
    if(failNext){const error=failNext;failNext=null;return route.fulfill({status:409,json:{error}})}
    return route.fulfill({status:202,json:{job_id:String(posts.length).repeat(32),thread_id:path.endsWith('/turns')?path.split('/')[4]:'new-thread',status:'waiting'}});
   }
@@ -33,6 +34,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  });
  const open=id=>page.evaluate(id=>{const found=findThread(id);return openThread(found.project,found.thread)},id);
  const confirmOpen=()=>page.evaluate(()=>document.querySelector('#confirmDialog').open);
+ // The next POST is answered only when the returned function is called, as on a slow connection.
+ const holdNextPost=()=>{let release;hold=new Promise(resolve=>release=resolve);return release};
+ const posted=async count=>{for(let i=0;posts.length<count;i++){assert(i<250,'the POST never arrived');await page.waitForTimeout(20)}};
+ const shownTexts=()=>page.locator('#messages .bubble, #live .bubble').allTextContents();
 
  await page.goto('http://workanywhere.test/');
  await page.waitForFunction(()=>projects.length>0);
@@ -64,6 +69,47 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(dialogs,[],'no browser dialogs');
  await page.locator('#reply').press('End');await page.keyboard.type('！');
  assert.equal(await page.locator('#composeError').isVisible(),false,'typing clears the error');
+
+ // Opening another session while a reply is still being sent: the reply goes to the session it was written in,
+ // and the session now open keeps its draft and shows nothing of it.
+ await open(idle);
+ let release=holdNextPost(),sent=posts.length;
+ await page.fill('#reply','只发给空闲会话');await page.click('#send');
+ await posted(sent+1);
+ await open(busy);await page.fill('#reply','忙碌会话的草稿');
+ release();
+ await page.waitForFunction(job=>job in trackedJobs,String(sent+1).repeat(32));
+ assert.equal(posts.at(-1).path,'/api/codex/threads/'+idle+'/turns');
+ assert.equal(await page.locator('#threadTitle').innerText(),'Busy chat');
+ assert.equal(await page.inputValue('#reply'),'忙碌会话的草稿','the open session keeps its draft');
+ assert(!(await shownTexts()).some(text=>text.includes('只发给空闲会话')),'the other session\'s message is not shown here');
+ assert(!(await shownTexts()).some(text=>text.includes('任务已收到')),'nor its job status');
+ await open(idle);
+ assert((await page.locator('#messages .bubble.user').allTextContents()).some(text=>text.includes('只发给空闲会话')),'going back shows the message');
+
+ // If that send fails, the error still shows, naming the session it was meant for.
+ release=holdNextPost();sent=posts.length;failNext='这条会话正在本机工具中运行，请等待完成后再续聊';
+ await page.fill('#reply','又一条给空闲会话');await page.click('#send');
+ await posted(sent+1);
+ await open(busy);await page.fill('#reply','忙碌会话的草稿');
+ release();
+ await page.waitForSelector('#composeError:not(.hidden)');
+ assert.equal(await page.locator('#composeError').innerText(),'发送失败：这条会话正在本机工具中运行，请等待完成后再续聊（会话「Idle chat」）');
+ assert.equal(await page.inputValue('#reply'),'忙碌会话的草稿');
+
+ // A new task submitted while a reply is still being sent is not taken for that reply.
+ release=holdNextPost();sent=posts.length;
+ await page.fill('#reply','回复还在路上');await page.click('#send');
+ await posted(sent+1);
+ await page.click('#newButton');await page.fill('#newTask','另起一个任务');await page.click('#newReview');
+ assert.equal(await page.evaluate(()=>pending),null,'a submission that was not sent leaves nothing pending');
+ release();
+ await page.waitForFunction(job=>job in trackedJobs,String(sent+1).repeat(32));
+ assert.equal(posts.length,sent+1);
+ assert.equal(await page.locator('#threadTitle').innerText(),'Busy chat','the reply shows as a reply, not as a new task');
+ assert((await page.locator('#messages .bubble.user').allTextContents()).some(text=>text.includes('回复还在路上')));
+ await page.click('#newCancel');
+ assert.deepEqual(dialogs,[],'no browser dialogs');
 
  // New task: pick tool, project and model in one dialog, then start without a confirmation step.
  // The default project is the open session's folder for the chosen tool, else that tool's most recent project.
