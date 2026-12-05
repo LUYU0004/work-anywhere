@@ -389,3 +389,5 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 - **历史里的命令多一层引号**：`transcript.jsonl` 把每个工具参数存成 JSON 编码的字符串（`"\"echo hi\""`），长参数还会被截断（`truncated_fields` 含 `tool_calls`）。现在先解码；被截断的整行工具调用改取 `transcript_full.jsonl` 同一行，那里的参数是原样、完整的。修正后两台机器上没有再以 `$ "` 开头的命令（之前 217 上 99 条、218 上 114 条）；剩下以引号结尾的都是本来如此的命令。
 
 `GEMINI_HISTORY_REV` 提到 3，页面会重新读取保存的 Gemini 会话。测试：`test_claude_bridge.py` 用 agy 真实事件格式模拟一轮，`test_native_sessions.py` 新增参数解码、截断工具调用、旧假命令行三项。Python 122 项通过。部署只更新两台机器的 bridge。
+
+已部署（2026-12-06 02:45）：main（`9bd2fbc`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T024513-gemini-commands`）；217 由 `deploy-bridge-when-idle.sh 9bd2fbc gemini-commands` 在空闲时替换并重启。网页不变。
