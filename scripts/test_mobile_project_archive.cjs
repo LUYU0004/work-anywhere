@@ -23,9 +23,10 @@ const backends={
  console.log('PASS: archived groups fold at the bottom for codex and multi, no automatic folding, cloud list and cache drive the first paint, fold state is the user\'s; right-click menu and left swipe archive and unarchive, failures roll back, pending changes survive refreshes');
 })().catch(error=>{console.error(error);process.exit(1)});
 
-// A mocked cloud: the project list carries the archive, and POST /api/codex/archive changes it unless told to fail or wait.
+// A mocked cloud: the project list carries the archive, and POST /api/codex/archive changes it unless told to fail.
+// While hold is set, each archive request waits until the test releases it with mock.held.shift()().
 function backend(browser,kind){
- const mock={listing:backends[kind].listing(),cloud:[],offline:false,listHits:0,holdList:null,posts:[],failPost:false,holdPost:null};
+ const mock={listing:backends[kind].listing(),cloud:[],offline:false,listHits:0,holdList:null,posts:[],failPost:false,hold:false,held:[]};
  const errors=[];
  const openPage=async options=>{
   const page=await browser.newPage(options);page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
@@ -40,7 +41,7 @@ function backend(browser,kind){
      :route.fulfill({json:{...mock.listing,archived_projects:[...mock.cloud]}});
    }
    if(path==='/api/codex/archive'){
-    const body=route.request().postDataJSON();mock.posts.push(body);if(mock.holdPost)await mock.holdPost;
+    const body=route.request().postDataJSON();mock.posts.push(body);if(mock.hold)await new Promise(resolve=>mock.held.push(resolve));
     if(mock.failPost)return route.fulfill({status:500,json:{error:'写入失败'}});
     mock.cloud=[...mock.cloud.filter(k=>k!==body.project),...(body.archived?[body.project]:[])];
     return route.fulfill({json:{archived_projects:[...mock.cloud]}});
@@ -215,10 +216,10 @@ async function actions(browser,kind){
  await settled();
  assert.deepEqual(await archivedNames(),['P8'],label+'a failed unarchive leaves P8 archived');
  assert.equal(await failure.innerText(),'取消归档失败，请重试');
- let release;mock.holdPost=new Promise(resolve=>{release=resolve});
+ mock.hold=true;
  await row('P3').click({button:'right'});await item.click();
  assert.deepEqual(await archivedNames(),['P3','P8'],label+'archived at once');
- mock.holdPost=null;release();await settled();
+ mock.hold=false;mock.held.shift()();await settled();
  assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5','P6','P7'],label+'a failed archive puts P3 back');
  assert.equal(await failure.innerText(),'归档失败，请重试');
  const shown=Date.now();await failure.waitFor({state:'hidden',timeout:7000});
@@ -226,16 +227,31 @@ async function actions(browser,kind){
  assert.deepEqual(mock.cloud,[key(8)]);
  mock.failPost=false;
 
- // While a request is on its way, a refresh with the old list does not undo the change.
- mock.holdPost=new Promise(resolve=>{release=resolve});
+ // While a request is on its way, a refresh with the old list does not undo the change, either way.
+ mock.hold=true;
  await row('P4').click({button:'right'});await item.click();
  await page.waitForFunction(()=>pendingArchive.size===1);
  await sync();
  assert.deepEqual(await archivedNames(),['P4','P8'],label+'a refresh with the old list keeps P4 archived');
- mock.holdPost=null;release();
- await settled();await page.waitForTimeout(100);
+ mock.held.shift()();await settled();await page.waitForTimeout(100);
  assert.deepEqual(await archivedNames(),['P4','P8']);
  assert.deepEqual(mock.cloud,[key(8),key(4)]);
+ await row('P4').click({button:'right'});await item.click();
+ await page.waitForFunction(()=>pendingArchive.size===1);
+ await sync();
+ assert.deepEqual(await archivedNames(),['P8'],label+'a refresh with the old list keeps P4 unarchived');
+ mock.held.shift()();await settled();
+ assert.deepEqual(mock.cloud,[key(8)]);
+ // Two quick changes to one group: the answer to the first does not undo the second.
+ await row('P5').click({button:'right'});await item.click();
+ await row('P5').click({button:'right'});await item.click();
+ for(let k=0;k<200&&mock.held.length<2;k++)await page.waitForTimeout(10);
+ assert.equal(mock.held.length,2,label+'both requests are on their way');
+ mock.held.shift()();await page.waitForTimeout(200);
+ assert.deepEqual(await archivedNames(),['P8'],label+'the first answer leaves P5 as the user last set it');
+ mock.hold=false;mock.held.shift()();await settled();
+ assert.deepEqual(await archivedNames(),['P8']);
+ assert.deepEqual(mock.cloud,[key(8)]);
 
  if(kind==='multi'){
   // A folder archived under Claude is archived under Codex too.
@@ -275,7 +291,7 @@ async function actions(browser,kind){
  assert.equal(await group('P2').evaluate(e=>e.open),false,label+'a slide does not open the project');
  await tap(button('P2'));
  await settled();
- assert.deepEqual(await archivedNames(),['P2','P4','P8'],label+'the button archives');
+ assert.deepEqual(await archivedNames(),['P2','P8'],label+'the button archives');
  assert.deepEqual(mock.posts.at(-1),{project:key(2),archived:true});
 
  await drag('P3',-20,60);
@@ -283,6 +299,8 @@ async function actions(browser,kind){
  await drag('P3',60);
  assert.equal(await button('P3').count(),0,label+'sliding right does nothing');
  assert.equal(await group('P3').evaluate(e=>e.open),false);
+ await drag('P3',-12);
+ assert.equal(await group('P3').evaluate(e=>e.open),false,label+'a short slide is not a tap either');
  await drag('P3',-30);
  assert.equal(await shift('P3'),0,label+'less than half the button springs back');
 
@@ -307,7 +325,7 @@ async function actions(browser,kind){
  assert.equal(await button('P2').innerText(),'取消归档',label+'an archived row offers to unarchive');
  await tap(button('P2'));
  await settled();
- assert.deepEqual(await archivedNames(),['P4','P8'],label+'the button unarchives');
+ assert.deepEqual(await archivedNames(),['P8'],label+'the button unarchives');
  assert.deepEqual(mock.posts.at(-1),{project:key(2),archived:false});
  await page.close();
 
