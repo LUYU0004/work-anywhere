@@ -395,6 +395,44 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
             self.assertEqual(native.history(self.item), first)
         self.assertEqual((update.call_count, loads.call_count), (0, 0))
 
+    def open_descriptors(self, path):
+        found = []
+        for fd in os.listdir('/proc/self/fd'):
+            try:
+                if os.readlink(f'/proc/self/fd/{fd}').startswith(str(path)):
+                    found.append(fd)
+            except OSError:
+                continue
+        return found
+
+    def test_appended_lines_are_read_through_the_file_already_open(self):
+        # On 217 an on-access virus scanner makes the first open of a large file after
+        # each change slow, so the session file stays open between reads.
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        native.history(self.item)
+        self.path.chmod(0o200)  # appending still works; opening it again for reading does not
+        try:
+            self.append(jsonl(claude_row('a1', 'u1', text='Answer')))
+            self.assertEqual([m['id'] for m in native.history(self.item)], ['u1', 'a1'])
+        finally:
+            self.path.chmod(0o600)
+
+    def test_session_file_is_closed_when_deleted_or_evicted(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        native.history(self.item)
+        self.assertEqual(len(self.open_descriptors(self.path)), 1)
+        self.path.unlink()
+        with self.assertRaises(OSError):
+            native.history(self.item)
+        self.assertEqual(self.open_descriptors(self.path), [], 'a deleted session does not keep its disk space')
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        native.history(self.item)
+        with patch.object(native, 'HISTORY_CACHE_LIMIT', 1):
+            other = Path(self.tmp.name) / 'other.jsonl'
+            other.write_bytes(jsonl(claude_row('o1', None, 'user', 'Other')))
+            native.history({'provider': 'claude', 'native_id': 'o', 'native_path': str(other)})
+        self.assertEqual(self.open_descriptors(self.path), [], 'an evicted session closes its file')
+
     def test_truncated_replaced_or_rewritten_file_is_read_from_the_start(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('a1', 'u1', text='Answer')))
         self.assertMatchesFullRead()

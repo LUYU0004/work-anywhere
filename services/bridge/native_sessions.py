@@ -2,6 +2,7 @@
 import json
 from collections import ChainMap, OrderedDict
 from contextlib import closing
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -246,12 +247,16 @@ def history(item):
     # SQLite-backed histories (including Gemini's live bridge messages) must be
     # read afresh. File histories can reuse parsed messages while unchanged.
     path = Path(item.get('native_path', ''))
+    key = (item['provider'], item.get('native_id'), str(path))
     if item['provider'] not in ('claude', 'codex') or not path.is_file():
+        if item['provider'] == 'claude':
+            # Let go of a deleted session's open file so its disk space is freed.
+            with HISTORY_CACHE_LOCK:
+                HISTORY_CACHE.pop(key, None)
         return _read_history(item)
     def signature():
         stat = path.stat()
         return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-    key = (item['provider'], item.get('native_id'), str(path))
     if item['provider'] == 'claude':
         return _claude_history(key, path)
     stamp = signature()
@@ -279,16 +284,36 @@ def _cache_history(key, entry, weight):
 
 
 class _ClaudeHistory:
-    """What has been parsed so far of one Claude session file."""
-    __slots__ = ('lock', 'ident', 'offset', 'tail', 'nodes', 'last', 'stamp', 'messages', 'weight', '__weakref__')
+    """What has been parsed so far of one Claude session file.
+
+    The file stays open between reads: on 217 an on-access virus scanner makes the
+    first open of a large file after each change take about half a second.
+    """
+    __slots__ = ('lock', 'ident', 'offset', 'tail', 'nodes', 'last', 'stamp', 'messages', 'weight',
+                 'handle', 'closer', '__weakref__')
 
     def __init__(self):
         self.lock = threading.Lock()
+        self.handle = self.closer = None
         self.reset(None)
 
     def reset(self, ident):
+        if self.closer:
+            self.closer()
+        self.handle = self.closer = None
         self.ident, self.offset, self.tail, self.nodes, self.last = ident, 0, b'', {}, None
         self.stamp, self.messages, self.weight = None, [], 0
+
+    def read(self, path):
+        """The bytes from just before what was parsed (the tail) to the end of the file."""
+        if self.handle is None:
+            # Reset states start at offset 0, so a file replaced since the stat is read whole.
+            self.handle = path.open('rb')
+            self.closer = weakref.finalize(self, self.handle.close)
+            stat = os.fstat(self.handle.fileno())
+            self.ident = (stat.st_dev, stat.st_ino)
+        self.handle.seek(self.offset - len(self.tail))
+        return self.handle.read()
 
 
 def _claude_history(key, path):
@@ -355,14 +380,11 @@ def _claude_update(state, path, stat):
     ident = (stat.st_dev, stat.st_ino)
     if ident != state.ident or stat.st_size < state.offset:
         state.reset(ident)
-    with path.open('rb') as handle:
-        handle.seek(state.offset - len(state.tail))
-        data = handle.read()
+    data = state.read(path)
     if not data.startswith(state.tail):
         # Rewritten in place: what was read before is no longer there.
         state.reset(ident)
-        with path.open('rb') as handle:
-            data = handle.read()
+        data = state.read(path)
     else:
         data = data[len(state.tail):]
     cut = data.rfind(b'\n') + 1
