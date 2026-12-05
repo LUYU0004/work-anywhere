@@ -19,8 +19,8 @@ const backends={
 
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
- try{for(const kind of Object.keys(backends)){await sidebar(browser,kind);await actions(browser,kind)}}finally{await browser.close()}
- console.log('PASS: archived groups fold at the bottom for codex and multi, no automatic folding, cloud list and cache drive the first paint, fold state is the user\'s; right-click menu and left swipe archive and unarchive, failures roll back, pending changes survive refreshes');
+ try{for(const kind of Object.keys(backends)){await sidebar(browser,kind);await actions(browser,kind)}await twoMachines(browser)}finally{await browser.close()}
+ console.log('PASS: archived groups fold at the bottom for codex and multi, no automatic folding, cloud list and cache drive the first paint, fold state is the user\'s; right-click menu and left swipe archive and unarchive, failures roll back, pending changes survive refreshes; each machine keeps its own archived groups');
 })().catch(error=>{console.error(error);process.exit(1)});
 
 // A mocked cloud: the project list carries the archive, and POST /api/codex/archive changes it unless told to fail.
@@ -333,5 +333,76 @@ async function actions(browser,kind){
  assert.deepEqual(mock.posts.at(-1),{project:key(2),archived:false});
  await page.close();
 
+ assert.deepEqual(errors,[]);
+}
+
+// One login, two machines: the archive list is shared. The first machine keys a group by its id, any other machine
+// adds its own id in front ('218:folder:/home/u/x'), and each machine's sidebar only reads its own keys.
+async function twoMachines(browser){
+ const both=[{id:'217',label:'217'},{id:'218',label:'218'}];
+ const folder=(name,n)=>({id:'claude-'+name,name,provider:'claude',root:'/home/u/'+name,threads:[{id:id(n),title:'Task '+name+n,provider:'claude',status:{type:'idle'},updated_at:now-n*3600}]});
+ const lists={'217':[folder('x',1),folder('y',2)],'218':[folder('x',3),folder('y',4),folder('z',5)]};
+ const mock={cloud:[],posts:[],hold:false,held:[],listHits:0},errors=[];
+ const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
+ await page.route('**/*',async route=>{
+  const url=new URL(route.request().url()),path=url.pathname,machine=url.searchParams.get('machine');
+  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+  if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
+  if(path==='/api/codex/projects'){mock.listHits++;return route.fulfill({json:{provider:'multi',providers:[{id:'claude',name:'Claude Code',ready:true}],machines:both,machine:machine||'217',projects:lists[machine||'217'],archived_projects:[...mock.cloud]}}).catch(()=>{})}
+  if(path==='/api/codex/archive'){
+   const body=route.request().postDataJSON();mock.posts.push({...body,machine});if(mock.hold)await new Promise(resolve=>mock.held.push(resolve));
+   mock.cloud=[...mock.cloud.filter(k=>k!==body.project),...(body.archived?[body.project]:[])];
+   return route.fulfill({json:{archived_projects:[...mock.cloud]}}).catch(()=>{});
+  }
+  if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
+  if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});
+  return route.fulfill({json:{}});
+ });
+ const {row,topNames,archivedNames}=helpers(page,mock),item=page.locator('#projectMenu [role="menuitem"]');
+ const settled=()=>page.waitForFunction(()=>!pendingArchive.size);
+ const switchTo=async name=>{await page.locator('#machineSwitch button[data-machine="'+name+'"]').click();await page.waitForFunction(name=>document.querySelector('#connection').textContent===name+' 已连接',name);await page.waitForTimeout(150)};
+ const archive=async name=>{await row(name).click({button:'right'});await item.click();await settled()};
+ await page.goto('http://workanywhere.test/');
+ await page.waitForFunction(()=>document.querySelector('#connection').textContent==='217 已连接');
+ assert.deepEqual(await topNames(),['x','y']);
+
+ await switchTo('218');
+ assert.deepEqual(await topNames(),['x','y','z']);
+ await archive('x');
+ assert.deepEqual(mock.posts.at(-1),{project:'218:folder:/home/u/x',archived:true,machine:'218'},'another machine puts its id in front of the group id');
+ assert.deepEqual([await topNames(),await archivedNames()],[['y','z'],['x']]);
+
+ await switchTo('217');
+ assert.deepEqual(await topNames(),['x','y'],'the first machine does not read 218\'s keys');
+ assert.equal(await page.locator('#archivedProjects').count(),0);
+ await archive('y');
+ assert.deepEqual(mock.posts.at(-1),{project:'folder:/home/u/y',archived:true,machine:'217'},'the first machine keeps the group id');
+ assert.deepEqual([await topNames(),await archivedNames()],[['x'],['y']]);
+
+ await switchTo('218');
+ assert.deepEqual([await topNames(),await archivedNames()],[['y','z'],['x']],'217\'s key leaves 218\'s folder of the same name alone');
+
+ // An archive answered after the page left its machine still lands in the shared list.
+ mock.hold=true;
+ await row('z').click({button:'right'});await item.click();
+ for(let k=0;k<200&&!mock.held.length;k++)await page.waitForTimeout(10);
+ await switchTo('217');
+ assert.deepEqual([await topNames(),await archivedNames()],[['x'],['y']]);
+ mock.hold=false;mock.held.shift()();await settled();await page.waitForTimeout(150);
+ assert.deepEqual(mock.posts.at(-1),{project:'218:folder:/home/u/z',archived:true,machine:'218'});
+ assert.deepEqual([await topNames(),await archivedNames()],[['x'],['y']],'the late answer does not change 217');
+ await switchTo('218');
+ assert.deepEqual([await topNames(),await archivedNames()],[['y'],['x','z']],'and 218 shows it');
+
+ // Unarchive on 218 and reload: each machine's first paint comes from its own cache.
+ await page.locator('#archivedProjects > summary').click();
+ await archive('x');
+ assert.deepEqual(mock.posts.at(-1),{project:'218:folder:/home/u/x',archived:false,machine:'218'});
+ await page.reload();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='218 已连接');
+ assert.deepEqual([await topNames(),await archivedNames()],[['x','y'],['z']]);
+ await switchTo('217');
+ assert.deepEqual([await topNames(),await archivedNames()],[['x'],['y']]);
+ await page.close();
  assert.deepEqual(errors,[]);
 }

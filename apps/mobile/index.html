@@ -812,6 +812,8 @@
   if(!multiMachine())currentMachine='';else if(!machines.some(m=>m.id===currentMachine))currentMachine=machines[0].id;
   function multiMachine(){return machines.length>1}
   function machineKey(base,id=currentMachine){return !id||id===machines[0]?.id?base:base+':'+id}
+  // The archive is one list per login: the first machine keeps a group's id, another machine puts its own id in front.
+  function archiveKey(group,id=currentMachine){return !id||id===machines[0]?.id?group:id+':'+group}
   function machineUrl(path,id=currentMachine){return id&&path.startsWith('/api/codex/')?path+(path.includes('?')?'&':'?')+'machine='+encodeURIComponent(id):path}
   function machineLabel(id=currentMachine){return machines.find(m=>m.id===id)?.label||id}
   function saveMachineChoice(){try{currentMachine?localStorage.setItem('workanywhere-machine',currentMachine):localStorage.removeItem('workanywhere-machine')}catch{}}
@@ -982,8 +984,9 @@
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
   const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
-  // Archived groups, keyed by group id, wait in one collapsed group at the bottom. The set already holds the user's
-  // changes still on their way to the cloud; pendingArchive keeps a refresh from undoing them meanwhile.
+  // Archived groups wait in one collapsed group at the bottom. The set is the login's whole list, every machine's
+  // archiveKey(); it already holds the user's changes on their way to the cloud, which pendingArchive keeps a refresh
+  // from undoing meanwhile.
   let archivedProjects=new Set(),archivedProjectsOpen=false;const pendingArchive=new Map();
   function applyArchived(list){
     if(!Array.isArray(list))return false;
@@ -1019,7 +1022,7 @@
   function hasProjectGroup(project){return !project.threads.length||project.threads.some(thread=>!listedAbove(thread))}
   function splitProjects(list){
     const groups=projectsByActivity(list).filter(hasProjectGroup);
-    return {listed:groups.filter(p=>!archivedProjects.has(p.id)),archived:groups.filter(p=>archivedProjects.has(p.id))};
+    return {listed:groups.filter(p=>!archivedProjects.has(archiveKey(p.id))),archived:groups.filter(p=>archivedProjects.has(archiveKey(p.id)))};
   }
   function projectGroup(project){
     if(!hasProjectGroup(project))return null;
@@ -1104,8 +1107,8 @@
   let projectMenu=null,menuKeyAt=0;
   const projectMenuOpen=()=>!$('projectMenu').classList.contains('hidden');
   function openProjectMenu(head,event){
-    const menu=$('projectMenu'),key=head.parentElement.dataset.projectId,keyboard=event.button!==2||Date.now()-menuKeyAt<1000;
-    projectMenu={key,archive:!archivedProjects.has(key)};$('projectMenuItem').textContent=projectMenu.archive?'归档项目':'取消归档';
+    const menu=$('projectMenu'),group=head.parentElement.dataset.projectId,key=archiveKey(group),keyboard=event.button!==2||Date.now()-menuKeyAt<1000;
+    projectMenu={group,key,archive:!archivedProjects.has(key)};$('projectMenuItem').textContent=projectMenu.archive?'归档项目':'取消归档';
     menu.classList.remove('hidden');
     const width=menu.offsetWidth,height=menu.offsetHeight,row=head.getBoundingClientRect();
     let x=keyboard?row.left+12:event.clientX,y=keyboard?row.bottom+4:event.clientY;
@@ -1115,14 +1118,14 @@
   }
   function closeProjectMenu(focusRow){
     if(!projectMenuOpen())return;
-    $('projectMenu').classList.add('hidden');if(focusRow)projectHead(projectMenu.key)?.focus({preventScroll:true});
+    $('projectMenu').classList.add('hidden');if(focusRow)projectHead(projectMenu.group)?.focus({preventScroll:true});
   }
   $('projects').addEventListener('contextmenu',event=>{const head=event.target.closest('details.project>summary');if(!head)return;event.preventDefault();closeSwipe();openProjectMenu(head,event)});
   $('projects').addEventListener('keydown',event=>{if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey)menuKeyAt=Date.now()});
   $('projectMenuItem').onclick=()=>{
-    const {key,archive}=projectMenu;closeProjectMenu(false);void setArchived(key,archive);
+    const {group,key,archive}=projectMenu;closeProjectMenu(false);void setArchived(key,archive);
     // Keep focus on the row, or on the archived group when the row went into it collapsed.
-    const head=projectHead(key);(head?.getClientRects().length?head:$('archivedProjects')?.querySelector('summary'))?.focus({preventScroll:true});
+    const head=projectHead(group);(head?.getClientRects().length?head:$('archivedProjects')?.querySelector('summary'))?.focus({preventScroll:true});
   };
   $('projectMenu').addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeProjectMenu(true)}else if(event.key==='Tab')closeProjectMenu(false)});
   window.addEventListener('blur',()=>closeProjectMenu(false));
@@ -1131,7 +1134,7 @@
   function swipeTo(head,offset,animate){
     const group=head.parentElement;
     if(!group.classList.contains('swiping')){
-      group.classList.add('swiping');const key=group.dataset.projectId,archive=!archivedProjects.has(key),button=document.createElement('button');
+      group.classList.add('swiping');const key=archiveKey(group.dataset.projectId),archive=!archivedProjects.has(key),button=document.createElement('button');
       button.type='button';button.className='project-swipe';button.tabIndex=-1;button.textContent=archive?'归档':'取消归档';
       button.onclick=event=>{event.preventDefault();closeSwipe();void setArchived(key,archive)};head.append(button);
     }
