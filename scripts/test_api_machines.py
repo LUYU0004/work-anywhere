@@ -144,6 +144,24 @@ class MachineRoutingTests(unittest.TestCase):
                          [('POST', f'/projects/{THREAD}/threads'), ('POST', f'/threads/{THREAD}/turns')])
         self.assertEqual(self.b217.seen, [])
 
+    def test_stop_goes_to_the_machine_that_runs_the_task(self):
+        status, data = self.call_json(f'/api/codex/threads/{THREAD}/stop?machine=218', {})
+        self.assertEqual((status, data['bridge']), (200, '218'))
+        self.assertEqual([seen[:2] for seen in self.b218.seen], [('POST', f'/threads/{THREAD}/stop')])
+        self.assertEqual(self.b217.seen, [])
+        # Same guards as sending a message: JSON only, and only from the page's own origin.
+        request = urllib.request.Request(f'http://127.0.0.1:{self.api.server_address[1]}/api/codex/threads/{THREAD}/stop',
+                                         data=b'{}', headers={'X-WorkAnywhere-User': 'jontyhuang', 'Content-Type': 'text/plain'})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(caught.exception.code, 415)
+        request.add_header('Content-Type', 'application/json')
+        request.add_header('Origin', 'https://evil.example')
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(caught.exception.code, 403)
+        self.assertEqual(len(self.b218.seen) + len(self.b217.seen), 1, 'refused stops never reach a bridge')
+
     def test_machine_parameter_routes_live_events(self):
         status, text = self.call(f'/api/codex/events?thread={THREAD}&machine=218')
         self.assertEqual(status, 200)

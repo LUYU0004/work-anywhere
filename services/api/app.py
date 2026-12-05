@@ -363,6 +363,15 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/codex/archive":
             return self.archive_project()
+        stop = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/stop", path)
+        if stop:
+            # Stopping a task changes the machine like sending one does, so it gets the same guards.
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            code, data = self.bridge_request("/threads/" + stop.group(1) + "/stop", {})
+            return self.send_json(code, data)
         new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", path)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", path)
         if match or new_match:
