@@ -198,8 +198,6 @@
     #confirmDialog{max-height:calc(100dvh - 32px);overflow:auto}
     #confirmText{font-size:16px;line-height:1.6;min-height:120px;max-height:35dvh;resize:vertical}
     #confirmText:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
-    .model-row{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:0 6px 8px 0;color:var(--muted);font-size:12px}
-    .model-row select{flex:none;width:auto;max-width:60%;min-width:0;border:0;background:transparent;padding:4px 0;border-radius:5px;font-family:inherit;font-size:12px;font-weight:400;line-height:20px;letter-spacing:normal;color:var(--ink-2);text-align:right;text-align-last:right;appearance:none;-webkit-appearance:none;cursor:pointer}
     .model-status{font-size:12px;color:var(--warn);margin:0 12px 8px;line-height:1.5}
     .handoff-note{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}
     .running-summary{flex:none;display:flex;align-items:center;gap:6px;white-space:nowrap;border:0;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-size:12px;font-weight:500;padding:7px 12px;min-height:34px}
@@ -313,6 +311,41 @@
     .theme-swatch[data-swatch="auto"]:before,.theme-swatch[data-swatch="auto"]:after{inset:auto auto 11px 9%;width:32%;height:14px;border-radius:999px;background:#0b57d0}
     .theme-swatch[data-swatch="auto"]:after{left:59%;background:#a8c7fa}
     .settings-note{margin:14px 2px 0;font-size:12px;color:var(--muted)}
+    .compose-spacer{flex:1}
+    .visually-hidden{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important;border:0!important}
+    .model-picker{position:relative;display:flex;flex:0 1 auto;min-width:0}
+    .model-button{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px;min-height:36px;padding:6px 10px 6px 12px;border:0;border-radius:999px;background:transparent;color:var(--ink-2);font-size:13px;font-weight:500}
+    .model-button:hover,.model-button[aria-expanded="true"]{background:var(--surface-hover);color:var(--ink)}
+    .model-button-icon{display:grid;place-items:center;flex:none}
+    .model-button-icon svg{width:15px;height:15px}
+    .model-button-icon[data-icon="gemini"]{color:var(--prov-gemini)}
+    .model-button-icon[data-icon="claude"]{color:var(--prov-claude)}
+    .model-button-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .model-caret{width:14px;height:14px;flex:none;opacity:.7;transition:transform .15s}
+    .model-button[aria-expanded="true"] .model-caret{transform:rotate(180deg)}
+    .model-button.quota-warning:after{content:"";order:-1;width:7px;height:7px;flex:none;border-radius:50%;background:var(--warn)}
+    .model-menu{position:absolute;left:0;bottom:calc(100% + 10px);z-index:30;width:320px;max-width:calc(100vw - 24px);max-height:min(440px,60dvh);overflow:auto;overscroll-behavior:contain;padding:8px;background:var(--card);color:var(--ink);border:1px solid var(--dialog-border);border-radius:22px;box-shadow:var(--shadow-lg);animation:menu-in .14s cubic-bezier(.2,.8,.2,1) both}
+    .model-backdrop{display:none}
+    .usage-box{padding:12px 14px;margin-bottom:6px;border-radius:16px;background:var(--surface)}
+    .usage-box:has(#usage:empty){display:none}
+    .usage-box .usage{font-size:12px;color:var(--ink-2)}
+    .usage-box .usage.warning{color:var(--warn);font-weight:500}
+    .usage-bar{height:6px;margin-top:9px;border-radius:999px;background:var(--surface-strong);overflow:hidden}
+    .usage-bar span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s}
+    .usage-box:has(.usage.warning) .usage-bar span{background:var(--warn)}
+    .model-menu-title{padding:8px 12px 6px;font-size:12px;font-weight:600;color:var(--muted)}
+    .model-options{display:flex;flex-direction:column;gap:2px}
+    .model-options [role="menuitemradio"]{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:14px;background:transparent;color:var(--ink);font-size:14px;text-align:left;overflow-wrap:anywhere}
+    .model-options [role="menuitemradio"]:hover{background:var(--surface-hover)}
+    .model-options [role="menuitemradio"]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+    .model-options [role="menuitemradio"][aria-checked="true"]{background:var(--accent-soft);color:var(--on-accent-soft);font-weight:500}
+    .model-options [role="menuitemradio"][aria-checked="true"]:after{content:"";flex:none;width:18px;height:18px;margin-left:auto;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/18px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/18px no-repeat}
+    .model-empty{padding:12px;color:var(--muted);font-size:13px}
+    @keyframes menu-in{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
+    @keyframes sheet-in{from{opacity:.6;transform:translateY(40px)}to{opacity:1;transform:none}}
+    @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
+    @keyframes fade-in{from{opacity:0}to{opacity:1}}
+    @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop{animation:none}}
   </style>
 </head>
 <body>
@@ -333,9 +366,10 @@
     <div id="history" class="history"><div id="empty" class="empty"><strong>继续你的 Codex 工作</strong>打开一条会话，继续你的下一步。</div><button id="older" class="secondary older hidden" type="button">加载更早的消息</button><div id="messages"></div><div id="live"></div></div>
     <button id="jumpBottom" class="jump-bottom hidden" type="button" aria-label="回到底部查看最新消息">↓ 回到最新</button>
     <div id="composerWrap" class="composer-wrap hidden">
-      <div class="model-row"><div id="usage" class="usage" role="status"></div><select id="modelSelect" aria-label="当前模型，点击切换"><option value="" disabled>读取模型…</option></select></div><div id="modelStatus" class="model-status hidden" role="status"></div>
+      <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note">这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。</div>
-      <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
+      <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div class="usage-box"><div id="usage" class="usage" role="status"></div><div class="usage-bar"><span id="usageBar"></span></div></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="send" class="primary" type="button">发送</button></div></div>
+      <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
   </main>
@@ -728,7 +762,7 @@
     }
     if(select.value!==(value||''))select.value=value||'';
   }
-  function refreshModelPicker(){fillModels($('modelSelect'),modelPreference(selectedThread?.id)||selectedThread?.model||'')}
+  function refreshModelPicker(){fillModels($('modelSelect'),modelPreference(selectedThread?.id)||selectedThread?.model||'');syncModelButton()}
   function modelStatus(text){$('modelStatus').textContent=text;$('modelStatus').classList.toggle('hidden',!text)}
   function loadModels(){
     if(modelList)return Promise.resolve();if(modelRequest)return modelRequest;
@@ -738,8 +772,58 @@
     }).catch(()=>modelStatus('可选模型暂时无法读取，点击模型名称重试。')).finally(()=>modelRequest=null);
     return modelRequest;
   }
-  $('modelSelect').onfocus=()=>loadModels();
-  $('modelSelect').onchange=()=>rememberModel(selectedThread?.id,$('modelSelect').value);
+  $('modelSelect').onchange=()=>{rememberModel(selectedThread?.id,$('modelSelect').value);syncModelButton()};
+  const modelMenuOpen=()=>!$('modelMenu').classList.contains('hidden');
+  function syncModelButton(){
+    const select=$('modelSelect'),value=select.value,name=value?(select.selectedOptions[0]?.textContent||value):(modelList?'默认模型':'读取模型…');
+    const provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider),icon=$('modelButtonIcon');
+    $('modelButtonLabel').textContent=name;$('modelButton').setAttribute('aria-label','当前模型 '+name+'，点击切换');
+    if(icon.dataset.icon!==provider){icon.dataset.icon=provider;icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+(providerIcons[provider]||providerIcons.codex)+'</svg>'}
+    if(modelMenuOpen())renderModelOptions();
+  }
+  function renderModelOptions(){
+    const select=$('modelSelect'),list=$('modelOptions'),focused=list.contains(document.activeElement)?document.activeElement.dataset.value:null;
+    list.replaceChildren();
+    for(const option of select.options){
+      if(option.disabled)continue;
+      const item=document.createElement('button');item.type='button';item.tabIndex=-1;item.setAttribute('role','menuitemradio');item.dataset.value=option.value;item.setAttribute('aria-checked',String(option.value===select.value));item.textContent=option.textContent;list.append(item);
+    }
+    if(!list.children.length){const empty=document.createElement('div');empty.className='model-empty';empty.setAttribute('role','presentation');empty.textContent=modelRequest?'正在读取模型…':'暂无可选模型';list.append(empty)}
+    if(focused!==null)(modelItems().find(item=>item.dataset.value===focused)||modelItems()[0])?.focus();
+  }
+  const modelItems=()=>[...$('modelOptions').querySelectorAll('[role="menuitemradio"]')];
+  function focusCheckedModel(){(modelItems().find(item=>item.getAttribute('aria-checked')==='true')||modelItems()[0]||$('modelMenu')).focus()}
+  function openModelMenu(){
+    renderModelOptions();
+    $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');
+    focusCheckedModel();
+    void loadModels().then(()=>{if(modelMenuOpen()&&!$('modelOptions').contains(document.activeElement))focusCheckedModel()});
+    void loadUsage();
+  }
+  function closeModelMenu(focusButton){
+    if(!modelMenuOpen())return;
+    $('modelMenu').classList.add('hidden');$('modelBackdrop').classList.add('hidden');$('modelButton').setAttribute('aria-expanded','false');
+    if(focusButton)$('modelButton').focus();
+  }
+  $('modelMenu').tabIndex=-1;
+  $('modelButton').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
+  $('modelBackdrop').onclick=()=>closeModelMenu(true);
+  $('modelOptions').addEventListener('click',event=>{
+    const item=event.target.closest('[role="menuitemradio"]');if(!item)return;
+    const select=$('modelSelect');if(select.value!==item.dataset.value){select.value=item.dataset.value;select.dispatchEvent(new Event('change'))}
+    closeModelMenu(true);
+  });
+  $('modelMenu').addEventListener('keydown',event=>{
+    const items=modelItems(),index=items.indexOf(document.activeElement);
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeModelMenu(true)}
+    else if(event.key==='Tab')closeModelMenu(false);
+    else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&items.length){
+      event.preventDefault();
+      const next=event.key==='Home'?0:event.key==='End'?items.length-1:(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;
+      items[index<0&&event.key==='ArrowUp'?items.length-1:next].focus();
+    }
+  });
+  document.addEventListener('pointerdown',event=>{if(modelMenuOpen()&&!event.target.closest('.model-picker'))closeModelMenu(false)});
   function isRunning(thread){return thread.status?.type==='active'}
   function updateActivity(next){
     const present=new Set();
@@ -869,7 +953,9 @@
     if(session?.resetsAt)lines.push('5 小时重置 '+new Date(session.resetsAt*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}));
     $('usage').textContent=lines.join(' · ');
     $('usage').title=data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'';
-    $('usage').classList.toggle('warning',typeof weekly?.usedPercent==='number'&&weekly.usedPercent>=80);
+    const warning=typeof weekly?.usedPercent==='number'&&weekly.usedPercent>=80;
+    $('usage').classList.toggle('warning',warning);$('modelButton').classList.toggle('quota-warning',warning);
+    $('usageBar').parentElement.classList.toggle('hidden',typeof weekly?.usedPercent!=='number');$('usageBar').style.width=Math.max(0,Math.min(100,Number(weekly?.usedPercent)||0))+'%';
   }
 
   let usageCheckedAt=0,usageBusy=false;

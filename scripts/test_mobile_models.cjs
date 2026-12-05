@@ -18,7 +18,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.goto('http://workanywhere.test/');await page.locator('.project summary').click();await page.getByRole('button',{name:'First',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('#modelSelect').options.length===2);
  assert.equal(await page.locator('#modelSelect').inputValue(),'model-a');
- await page.selectOption('#modelSelect','model-b');await page.fill('#reply','test queue');await page.click('#send');
+ await page.click('#modelButton');await page.click('#modelOptions [data-value="model-b"]');await page.fill('#reply','test queue');await page.click('#send');
  assert.equal(await page.locator('#confirmDialog select').count(),0);
  await page.check('input[value="queue"]');await page.click('#confirmSend');
  await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
