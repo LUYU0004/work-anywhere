@@ -19,6 +19,8 @@ HISTORY_CACHE = OrderedDict()
 HISTORY_CACHE_LOCK = threading.Lock()
 HISTORY_CACHE_LIMIT = 32
 HISTORY_CACHE_BYTES = 64 * 1024 * 1024
+# Large session files are parsed a piece at a time, so a first read does not hold the whole file twice.
+READ_CHUNK = 2 * 1024 * 1024
 # Claude parse states still in use, so a request and the pre-read thread share one
 # state (and its lock) even after the cache has evicted it.
 CLAUDE_STATES = weakref.WeakValueDictionary()
@@ -305,7 +307,7 @@ class _ClaudeHistory:
         self.stamp, self.messages, self.weight = None, [], 0
 
     def resume(self, path):
-        """The bytes after what was parsed, or None when the parsed part was rewritten in place.
+        """The first chunk of bytes after what was parsed, or None when the parsed part was rewritten in place.
 
         Only the first and the last 64 parsed bytes are compared, so a rewrite that keeps
         both is not noticed; Claude Code only appends, so this guards against accidents.
@@ -323,7 +325,7 @@ class _ClaudeHistory:
         handle.seek(self.offset - len(self.tail))
         if handle.read(len(self.tail)) != self.tail:
             return None
-        return handle.read()
+        return handle.read(READ_CHUNK)
 
 
 def _claude_history(key, path):
@@ -390,20 +392,20 @@ def _claude_update(state, path, stat):
     ident = (stat.st_dev, stat.st_ino)
     if ident != state.ident or stat.st_size < state.offset:
         state.reset(ident)
-    data = state.resume(path)
-    if data is None:
+    chunk = state.resume(path)
+    if chunk is None:
         # Rewritten in place: what was read before is no longer there.
         state.reset(ident)
-        data = state.resume(path)
-    cut = data.rfind(b'\n') + 1
-    complete, partial = data[:cut], data[cut:]
-    if complete:
-        weights = [state.weight]
-        state.last = _claude_ingest(complete.splitlines(), state.nodes, state.last, weights)
-        state.weight = weights[0]
-        state.offset += cut
-        state.head = (state.head + complete)[:64] if len(state.head) < 64 else state.head
-        state.tail = (state.tail + complete)[-64:]
+        chunk = state.resume(path)
+    pieces = []  # what follows the last newline read so far
+    while chunk:
+        cut = chunk.rfind(b'\n') + 1
+        if cut:
+            _claude_commit(state, b''.join(pieces) + chunk[:cut])
+            pieces = []
+        pieces.append(chunk[cut:])
+        chunk = state.handle.read(READ_CHUNK)
+    partial = b''.join(pieces)
     nodes, last = state.nodes, state.last
     if partial:
         # A full read also parses the unfinished last line; it may already be a whole row.
@@ -417,6 +419,17 @@ def _claude_update(state, path, stat):
             nodes = ChainMap(overlay, nodes)
     state.messages = _claude_messages(nodes, last)
     return state.offset + len(partial)
+
+
+def _claude_commit(state, complete):
+    """Parse whole lines into the node table and move the offset past them."""
+    weights = [state.weight]
+    state.last = _claude_ingest(complete.splitlines(), state.nodes, state.last, weights)
+    state.weight = weights[0]
+    state.offset += len(complete)
+    if len(state.head) < 64:
+        state.head = (state.head + complete)[:64]
+    state.tail = (state.tail + complete)[-64:]
 
 
 def _claude_messages(nodes, last):

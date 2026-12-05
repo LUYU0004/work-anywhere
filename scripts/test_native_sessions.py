@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
@@ -446,6 +447,37 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         with self.path.open('r+b') as handle:
             handle.write(jsonl(claude_row('w1', None, 'user', 'Rewritten ' * 40), claude_row('w2', 'w1', text='In place')))
         self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['w1', 'w2'])
+
+    def test_first_read_of_a_large_file_is_parsed_in_chunks(self):
+        # Most of a real session's bytes are tool input and output that the node table does not keep.
+        tool = [{'type': 'tool_use', 'id': 't', 'name': 'Bash', 'input': {'command': 'y' * 2000}}]
+        rows = [{'uuid': f'n{i}', 'parentUuid': f'n{i - 1}' if i else None, 'type': 'assistant', 'message': {'content': tool}}
+                for i in range(4000)]
+        self.path.write_bytes(jsonl(*rows) + jsonl(claude_row('end', 'n3999', text='Done')))
+        size = self.path.stat().st_size
+        with patch.object(native, 'READ_CHUNK', 256 * 1024):
+            tracemalloc.start()
+            try:
+                result = native.history(self.item)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(result, native._read_history(self.item))
+        self.assertLess(peak, size // 2, f'peak {peak} bytes for a {size}-byte file')
+
+    def test_chunk_boundaries_do_not_change_the_result(self):
+        data = (jsonl(claude_row('u1', None, 'user', 'Question ' * 30)).replace(b'\n', b'\r\n')
+                + jsonl(claude_row('a1', 'u1', text='中文回答' * 40, stop='end_turn'))
+                + b'{"broken": \n' + jsonl(claude_row('u2', 'a1', 'user', 'Next'))[:-1])
+        self.path.write_bytes(data)
+        expected = native._read_history(self.item)
+        for chunk in (1, 2, 3, 7, 64, 1000):
+            native.HISTORY_CACHE.clear()
+            with patch.object(native, 'READ_CHUNK', chunk):
+                self.assertEqual(native.history(self.item), expected, f'chunk of {chunk} bytes')
+                self.append(b'\n' + jsonl(claude_row('a2', 'u2', text='Reply')))
+                self.assertMatchesFullRead()
+            self.path.write_bytes(data)
 
     def test_rewrite_that_keeps_the_bytes_before_the_offset_is_still_noticed(self):
         second = claude_row('a1', 'u1', text='Answer ' * 20)
