@@ -155,6 +155,24 @@ def text_parts(content):
     return ''
 
 
+TASK_STATUS = {'completed': '后台任务已完成', 'stopped': '后台任务已停止', 'failed': '后台任务失败'}
+
+
+def claude_notice(row, text):
+    """A one-line note for a user row Claude Code wrote itself, '' to hide it, None for what the user typed."""
+    if row.get('isCompactSummary'):
+        return '对话较长，已自动压缩上下文'
+    if (row.get('origin') or {}).get('kind') == 'task-notification' or text.startswith('<task-notification>'):
+        status = re.search(r'<status>\s*(\w+)', text)
+        note = TASK_STATUS.get(status.group(1) if status else '', '后台任务有更新')
+        count = text.count('<task-id>')
+        name = re.search(r'<summary>[^<"]*"([^"<]{1,80})"', text)
+        return note + (f' · {count} 个' if count > 1 else '：' + name.group(1) if name else '')
+    if text.startswith(('<local-command', '<command-name', '<system-reminder')):
+        return ''
+    return None
+
+
 def claude_metadata(path):
     stat = path.stat()
     signature = (stat.st_mtime_ns, stat.st_size)
@@ -174,7 +192,7 @@ def claude_metadata(path):
             cwd = cwd or allowed_root(row.get('cwd'))
             if row.get('type') == 'user' and not row.get('isMeta'):
                 text = text_parts(row.get('message', {}).get('content'))
-                if text and not text.startswith(('<local-command', '<command-name', '<system-reminder')):
+                if text and claude_notice(row, text) is None:
                     title = title or text.strip().splitlines()[0][:100]
             if cwd and title:
                 break
@@ -360,15 +378,18 @@ def _claude_history(key, path):
 
 
 def _claude_node(row):
-    """uuid and (parentUuid, type, isMeta, text, stop_reason) of a row _read_history() keeps, else None."""
+    """uuid and (parentUuid, type, isMeta, text, stop_reason, shown role) of a row _read_history() keeps, else None."""
     if row.get('isSidechain') or not row.get('uuid'):
         return None
-    role, meta, text, stop = row.get('type'), bool(row.get('isMeta')), '', None
+    role, meta, text, stop, shown = row.get('type'), bool(row.get('isMeta')), '', None, row.get('type')
     if role in ('user', 'assistant') and not meta:
         message = row.get('message', {})
         if isinstance(message, dict):
             text, stop = text_parts(message.get('content'))[:30000], message.get('stop_reason')
-    return row['uuid'], (row.get('parentUuid'), role, meta, text, stop)
+            note = claude_notice(row, text) if role == 'user' else None
+            if note is not None:
+                text, shown = note, 'system'
+    return row['uuid'], (row.get('parentUuid'), role, meta, text, stop, shown)
 
 
 def _claude_ingest(lines, nodes, last, weights=None):
@@ -452,11 +473,11 @@ def _claude_messages(nodes, last):
         last = nodes[last][0]
     messages = []
     for uid in reversed(chain):
-        _, role, meta, text, stop = nodes[uid]
+        _, role, meta, text, stop, shown = nodes[uid]
         if role not in ('user', 'assistant') or meta or not text:
             continue
         phase = 'final_answer' if stop == 'end_turn' else 'commentary'
-        messages.append({'id': uid, 'role': role, 'text': text, 'phase': phase if role == 'assistant' else None})
+        messages.append({'id': uid, 'role': shown, 'text': text, 'phase': phase if shown == 'assistant' else None})
     return messages
 
 
@@ -491,11 +512,14 @@ def _read_history(item):
             role = row.get('type')
             if role not in ('user', 'assistant') or row.get('isMeta'):
                 continue
-            text = text_parts(row.get('message', {}).get('content'))
+            text = text_parts(row.get('message', {}).get('content'))[:30000]
+            note = claude_notice(row, text) if role == 'user' else None
+            if note is not None:
+                text, role = note, 'system'
             if not text:
                 continue
             phase = 'final_answer' if row.get('message', {}).get('stop_reason') == 'end_turn' else 'commentary'
-            messages.append({'id': row['uuid'], 'role': role, 'text': text[:30000], 'phase': phase if role == 'assistant' else None})
+            messages.append({'id': row['uuid'], 'role': role, 'text': text, 'phase': phase if role == 'assistant' else None})
         return messages
     rollout = Path(item.get('native_path', ''))
     if rollout.is_file():
@@ -779,10 +803,11 @@ def _parse_claude_tail_lines(lines):
         if role not in ('user', 'assistant'):
             continue
         content = (row.get('message') or {}).get('content')
-        text = text_parts(content)
-        if text and not (role == 'user' and text.startswith(('<local-command', '<command-name', '<system-reminder'))):
+        text = text_parts(content)[:30000]
+        note = claude_notice(row, text) if role == 'user' else None
+        if text and note != '':
             phase = ('final_answer' if (row.get('message') or {}).get('stop_reason') == 'end_turn' else 'commentary') if role == 'assistant' else None
-            messages.append({'id': row['uuid'], 'role': role, 'text': text[:30000], 'phase': phase})
+            messages.append({'id': row['uuid'], 'role': 'system' if note else role, 'text': note or text, 'phase': phase})
         if role == 'assistant' and isinstance(content, list):
             for idx, part in enumerate(content):
                 if isinstance(part, dict) and part.get('type') == 'tool_use':

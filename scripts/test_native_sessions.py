@@ -354,6 +354,47 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         self.assertEqual([m['id'] for m in result], ['u1', 'a1', 'a2', 'u2', 'a3'])
         self.assertEqual([m['phase'] for m in result], [None, 'commentary', 'final_answer', None, 'final_answer'])
 
+    def test_rows_claude_code_writes_itself_show_as_short_system_lines(self):
+        # Background task notices and context compaction summaries are stored as user rows,
+        # but the user never typed them: they become one-line system notes.
+        notice = ('<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n'
+                  '<summary>Agent "Fix the sidebar" finished</summary>\n<result>' + 'report ' * 400 + '</result>\n</task-notification>')
+        stopped = ('<task-notification>\n<task-id>a1</task-id>\n<task-id>a2</task-id>\n<status>stopped</status>\n'
+                   "<summary>2 background agents didn't finish</summary>\n</task-notification>")
+        rows = [claude_row('u1', None, 'user', 'Question'),
+                claude_row('a1', 'u1', text='Working', stop='end_turn'),
+                claude_row('n1', 'a1', 'user', notice, origin={'kind': 'task-notification'}),
+                claude_row('n2', 'n1', 'user', stopped),
+                claude_row('c1', 'n2', 'user', 'This session is being continued from a previous conversation. ' * 300,
+                           isCompactSummary=True, isVisibleInTranscriptOnly=True),
+                claude_row('x1', 'c1', 'user', '<command-name>/compact</command-name>'),
+                claude_row('u2', 'x1', 'user', 'Next question'),
+                claude_row('a2', 'u2', text='Answer', stop='end_turn')]
+        self.path.write_bytes(jsonl(*rows[:3]))
+        self.assertMatchesFullRead()
+        self.append(jsonl(*rows[3:]))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['role'], m['text'], m['phase']) for m in result], [
+            ('u1', 'user', 'Question', None), ('a1', 'assistant', 'Working', 'final_answer'),
+            ('n1', 'system', '后台任务已完成：Fix the sidebar', None),
+            ('n2', 'system', '后台任务已停止 · 2 个', None),
+            ('c1', 'system', '对话较长，已自动压缩上下文', None),
+            ('u2', 'user', 'Next question', None), ('a2', 'assistant', 'Answer', 'final_answer')])
+        # A live tail of the same rows shows the same notes.
+        state = {}
+        self.path.write_bytes(jsonl(rows[0]))
+        native.tail_native({**self.item, 'id': 's'}, state)
+        self.append(jsonl(*rows[1:]))
+        tail, reset = native.tail_native({**self.item, 'id': 's'}, state)
+        self.assertFalse(reset)
+        self.assertEqual([(m['id'], m['role'], m['text']) for m in tail],
+                         [(m['id'], m['role'], m['text']) for m in result[1:]])
+        # A session that starts with a notice takes its title from the first real question.
+        first = Path(self.tmp.name) / '00000000-0000-4000-8000-000000000001.jsonl'
+        first.write_bytes(jsonl(claude_row('n0', None, 'user', notice, origin={'kind': 'task-notification'}, cwd=str(Path.home())),
+                                claude_row('q0', 'n0', 'user', 'Real question', cwd=str(Path.home()))))
+        self.assertEqual(native.claude_metadata(first)['title'], 'Real question')
+
     def test_rewound_branch_and_repeated_uuid_match_a_full_read(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('old', 'u1', text='Old branch'),
                                     claude_row('u2', 'old', 'user', 'Follow up')))
