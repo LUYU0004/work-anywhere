@@ -252,6 +252,10 @@ async function actions(browser,kind){
  mock.hold=false;mock.held.shift()();await settled();
  assert.deepEqual(await archivedNames(),['P8']);
  assert.deepEqual(mock.cloud,[key(8)]);
+ // Another device undoes a change made here: the next refresh shows it.
+ await row('P6').click({button:'right'});await item.click();await settled();
+ mock.cloud=[key(8)];await sync();
+ assert.deepEqual(await archivedNames(),['P8'],label+'a change from another device shows on the next refresh');
 
  if(kind==='multi'){
   // A folder archived under Claude is archived under Codex too.

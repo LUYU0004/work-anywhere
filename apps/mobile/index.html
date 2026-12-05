@@ -971,6 +971,8 @@
     const next=new Set(list.filter(key=>!pendingArchive.has(key)));for(const [key,archived] of pendingArchive)if(archived)next.add(key);
     const changed=next.size!==archivedProjects.size||[...next].some(key=>!archivedProjects.has(key));archivedProjects=next;return changed;
   }
+  // A redraw outside loadProjects() leaves the list fingerprint behind, so the next list redraws as well.
+  function redrawArchive(){projectFingerprint='';renderSidebar()}
   function populateProjectGroup(group,project){
     if(group._populated)return;group._populated=true;
     // A folder group's cards open each session with its own project, and show the tool instead of the project name.
@@ -1067,14 +1069,14 @@
   function showArchiveFailure(text){clearTimeout(archiveFailureTimer);$('archiveFailure').classList.toggle('hidden',!text);$('archiveFailure').textContent=text;if(text)archiveFailureTimer=setTimeout(()=>showArchiveFailure(''),5000)}
   async function setArchived(key,archived){
     const previous=archivedProjects.has(key),turn=++archiveTurn;archiveTurns.set(key,turn);pendingArchive.set(key,archived);
-    archivedProjects[archived?'add':'delete'](key);renderSidebar();
+    archivedProjects[archived?'add':'delete'](key);redrawArchive();
     let list=null,undone=false;
     try{list=(await api('/api/codex/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:key,archived}),signal:AbortSignal.timeout?.(15000)})).archived_projects}catch{}
     if(archiveTurns.get(key)===turn){
       archiveTurns.delete(key);pendingArchive.delete(key);
       if(!list){undone=archivedProjects.has(key)!==previous;archivedProjects[previous?'add':'delete'](key);showArchiveFailure(archived?'归档失败，请重试':'取消归档失败，请重试')}
     }
-    if(applyArchived(list)||undone)renderSidebar();
+    if(applyArchived(list)||undone)redrawArchive();
     persistArchived();
   }
   const projectHead=key=>[...document.querySelectorAll('#projects details.project')].find(group=>group.dataset.projectId===key)?.querySelector('summary');
@@ -1221,7 +1223,7 @@
       if(changed||!background)refreshNewProjects();
     }catch(error){
       // The cloud answers with the archive even while the computer is offline.
-      if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();renderSidebar()}
+      if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();redrawArchive()}
       setConnection('电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
     finally{projectBusy=false;scheduleSync()}
   }
