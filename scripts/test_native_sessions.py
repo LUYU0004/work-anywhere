@@ -447,6 +447,32 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
             handle.write(jsonl(claude_row('w1', None, 'user', 'Rewritten ' * 40), claude_row('w2', 'w1', text='In place')))
         self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['w1', 'w2'])
 
+    def test_rewrite_that_keeps_the_bytes_before_the_offset_is_still_noticed(self):
+        second = claude_row('a1', 'u1', text='Answer ' * 20)
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), second))
+        self.assertMatchesFullRead()
+        # Same length first row, other uuid: the 64 bytes before the old end are unchanged.
+        with self.path.open('r+b') as handle:
+            handle.write(jsonl(claude_row('u2', None, 'user', 'Question'), second, claude_row('a2', 'u2', text='More')))
+        self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u2', 'a2'])
+
+    def test_random_in_place_rewrites_match_a_full_read(self):
+        rng = random.Random(278)
+        for _ in range(40):
+            native.HISTORY_CACHE.clear()
+            rows = [claude_row(f'r{i}', f'r{i - 1}' if i else None, rng.choice(['user', 'assistant']),
+                               'x' * rng.randint(1, 120)) for i in range(rng.randint(2, 12))]
+            self.path.write_bytes(jsonl(*rows))
+            self.assertMatchesFullRead()
+            lines = jsonl(*rows).splitlines(keepends=True)
+            first = lines[0]
+            rng.shuffle(lines)
+            if lines[0] == first:
+                lines.reverse()
+            with self.path.open('r+b') as handle:
+                handle.write(b''.join(lines) + jsonl(claude_row('new', rng.choice(rows)['uuid'], 'user', 'Rewritten')))
+            self.assertMatchesFullRead()
+
     def test_random_appends_match_a_full_read(self):
         rng = random.Random(20261205)
         for _ in range(6):
