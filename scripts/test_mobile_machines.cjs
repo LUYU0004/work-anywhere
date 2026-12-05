@@ -14,7 +14,7 @@ const lists={
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
- let machines=both;const offline=new Set(),held=new Map(),errors=[];let requests=[];
+ let machines=both;const offline=new Set(),held=new Map(),errors=[];let requests=[],postHold=null;
  const openPage=async(storage={})=>{
   const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -36,6 +36,8 @@ const lists={
    }
    if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
    if(path.startsWith('/api/codex/jobs/'))return route.fulfill({json:{status:'waiting',thread_id:id(2)}});
+   if(path.endsWith('/turns')&&route.request().method()==='POST'){if(postHold)await postHold;return route.fulfill({json:{job_id:'c'.repeat(32),thread_id:id(1)}}).catch(()=>{})}
+   if(path==='/api/codex/threads/'+id(1))return route.fulfill({json:{messages:[{id:'q1',role:'assistant',text:'Pick one',questions:[{title:'Which?',options:['A','B']}]}],next_cursor:null}});
    if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});
    return route.fulfill({json:{}});
   });
@@ -115,6 +117,41 @@ const lists={
  assert.equal(await pressed(page),'217');
  assert.deepEqual(await names(page),['work-anywhere']);
  assert.equal(await page.locator('#machineSwitch button').count(),2);
+ await page.close();
+
+ // The first machine offline on a first visit: its 503 still lists the machines, so the user can reach the other one.
+ machines=both;offline.add('217');requests=[];
+ page=await openPage();await page.goto('http://workanywhere.test/');
+ await page.waitForFunction(()=>document.querySelector('#connection').textContent==='217 未连接');
+ assert.equal(await page.locator('#machineSwitch').isVisible(),true,'switch drawn from the 503');
+ assert.equal(await page.locator('#machineSwitch button').count(),2);
+ await page.locator('#machineSwitch button[data-machine="218"]').click();
+ await page.waitForFunction(()=>document.querySelector('#connection').textContent==='218 已连接');
+ assert.deepEqual(await names(page),['jev-rivals']);
+ offline.delete('217');await page.close();
+
+ // The removed-machine fallback reopens the live events for the machine it lands on.
+ page=await openPage({'workanywhere-machines':JSON.stringify([...both,{id:'219',label:'219'}]),'workanywhere-machine':'219'});
+ await page.goto('http://workanywhere.test/');
+ await page.waitForFunction(()=>document.querySelector('#connection').textContent==='217 已连接');
+ assert.equal(await page.evaluate(()=>eventStream!==null),true,'event stream open after fallback');
+ assert.ok((await page.evaluate(()=>window.eventUrls.at(-1)||'')).includes('machine=217'));
+ await page.close();
+
+ // A question form posted on 217 is recorded on 217 even when the user switches to 218 during the POST.
+ page=await openPage();await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
+ await page.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.startsWith('workanywhere-answered'))localStorage.removeItem(key)});
+ await page.locator('.project summary').first().click();
+ await page.locator('.thread, [data-thread-id]').first().click();
+ await page.waitForSelector('.question-form');
+ await page.locator('.question-form input[type=radio]').first().check();
+ let releasePost;postHold=new Promise(resolve=>releasePost=resolve);
+ await page.locator('.question-form button[type=submit]').click();await page.waitForTimeout(200);
+ await page.locator('#machineSwitch button[data-machine="218"]').click();
+ await page.waitForFunction(()=>document.querySelector('#connection').textContent==='218 已连接');
+ releasePost();postHold=null;await page.waitForTimeout(300);
+ assert.equal(await page.evaluate(()=>trackedJobs['c'.repeat(32)]?.machine),'217');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-swr-thread:218')?.includes('Which')??false),false,'no sent text on 218 cache');
  await page.close();
 
  assert.deepEqual(errors,[]);

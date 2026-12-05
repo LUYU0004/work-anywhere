@@ -1111,7 +1111,7 @@
     if(JSON.stringify(next)!==JSON.stringify(machines)){machines=next;try{localStorage.setItem('workanywhere-machines',JSON.stringify(next))}catch{}}
     const wanted=!multiMachine()?'':machines.some(m=>m.id===currentMachine)?currentMachine:machines.some(m=>m.id===active)?active:machines[0].id;
     // A first answer without ?machine= comes from the first machine, so it is already the right data.
-    if(wanted!==currentMachine){if(wanted===active&&!currentMachine){currentMachine=wanted;saveMachineChoice()}else useMachine(wanted)}
+    if(wanted!==currentMachine){if(wanted===active&&!currentMachine){currentMachine=wanted;saveMachineChoice()}else enterMachine(wanted)}
     renderMachineSwitch();
   }
   function useMachine(id){
@@ -1124,10 +1124,14 @@
     projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
     usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';$('usageBar').parentElement.classList.add('hidden');
   }
-  async function switchMachine(id){
-    if(id===currentMachine||!machines.some(m=>m.id===id)||directBusy)return;
+  function enterMachine(id){
+    // Open a machine: its data, no open session, and live events for it.
     useMachine(id);sessionStorage.removeItem(machineKey('working996-thread'));
     resetChatPane();hydrateFromCache();
+  }
+  async function switchMachine(id){
+    if(id===currentMachine||!machines.some(m=>m.id===id)||directBusy)return;
+    enterMachine(id);
     if(!projects.length){renderSidebar();$('projects').textContent='正在读取 '+machineLabel()+' 的会话…'}
     renderMachineSwitch();setConnection('正在连接 '+machineLabel()+'…','pending');
     // Aborted reads of the old machine settle within a moment; wait so their busy flags do not skip this load.
@@ -1163,7 +1167,7 @@
       if(changed||!background)renderSidebar();
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();await loadHistory(false,true)}else await showThread(false)}
       if(changed||!background)refreshNewProjects();
-    }catch(error){if(error.stale)return;if(error.status===404&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,null);queueSync({projects:true});return}setConnection(multiMachine()?machineLabel()+' 未连接':'电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
+    }catch(error){if(error.stale)return;if(Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(error.status===404){queueSync({projects:true});return}}setConnection(multiMachine()?machineLabel()+' 未连接':'电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
@@ -1430,7 +1434,7 @@
         if(answers.some(answer=>!answer.answer)){feedback.textContent='请为每个问题选择或填写回答';return}
         const target=selectedThread.id,text='对表单的回答：\n'+answers.map(answer=>answer.question+'\n回答：'+answer.answer).join('\n\n');
         postingForms.add(item.id);for(const input of form.querySelectorAll('input,textarea,button'))input.disabled=true;feedback.textContent='正在提交…';
-        try{const result=await api('/api/codex/threads/'+target+'/turns',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,confirmed:true,mode:'immediate',...(modelPreference(target)?{model:modelPreference(target)}:{})})});trackedJobs[result.job_id]={threadId:target,formId:item.id,machine:currentMachine};saveTrackedJobs();rememberSent(target,text,result.job_id);queueSync({jobs:true})}
+        const machine=currentMachine;try{const result=await api('/api/codex/threads/'+target+'/turns',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,confirmed:true,mode:'immediate',...(modelPreference(target)?{model:modelPreference(target)}:{})})});trackedJobs[result.job_id]={threadId:target,formId:item.id,machine};saveTrackedJobs();if(machine===currentMachine)rememberSent(target,text,result.job_id);queueSync({jobs:true})}
         catch(error){postingForms.delete(item.id);for(const input of form.querySelectorAll('input,textarea,button'))input.disabled=false;feedback.textContent='提交失败：'+error.message}
       };
       node.append(form);
