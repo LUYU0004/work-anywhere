@@ -155,6 +155,41 @@ class NativeTests(unittest.TestCase):
             self.assertTrue(native.codex_thread_open('open'))
             self.assertFalse(native.codex_thread_open('closed'))
 
+    def test_codex_subagent_messages_citations_and_aborted_turns(self):
+        msg = lambda role, text, kind='message': {'type': 'response_item', 'payload': {'type': kind, **({'role': role} if role else {}),
+                                                  'content': [{'type': 'output_text' if role == 'assistant' else 'input_text', 'text': text}]}}
+        cited = 'Here is the plan.\n<oai-mem-citation>\n<citation_entries>\nMEMORY.md:1-2\n</citation_entries>\n</oai-mem-citation>'
+        rows = [msg('user', 'Review the cache'),
+                msg(None, 'Message Type: NEW_TASK Task name: /root/task3_cache_review Sender: /root Payload: ', 'agent_message'),
+                msg(None, 'Message Type: FINAL_ANSWER Task name: /root/task3_cache_review Sender: /root/task3 Payload: all good', 'agent_message'),
+                msg('assistant', cited),
+                {'type': 'event_msg', 'payload': {'type': 'task_complete', 'last_agent_message': 'Here is the plan.', 'completed_at': 1}},
+                msg('user', 'Go on'),
+                {'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': 't2', 'reason': 'interrupted'}},
+                msg('user', '<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>')]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rollout.jsonl'
+            path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            history = native.history({'provider': 'codex', 'native_path': str(path), 'native_id': 'x'})
+        self.assertEqual([(m['role'], m['text']) for m in history], [
+            ('user', 'Review the cache'), ('system', '派出子代理：task3_cache_review'), ('system', '子代理完成：task3_cache_review'),
+            ('assistant', 'Here is the plan.'), ('system', '本轮已完成'), ('user', 'Go on'), ('system', '本轮已中断')])
+        self.assertEqual(history[3]['phase'], 'final_answer')
+
+    def test_codex_titles_use_the_sidebar_name_and_one_line(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            (Path(directory) / 'proj').mkdir()
+            (Path(directory) / '.codex').mkdir()
+            with closing(sqlite3.connect(Path(directory) / '.codex/state_5.sqlite')) as db, db:
+                db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT, name TEXT)')
+                db.executemany('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?,?)', [
+                    ('named', str(Path(directory) / 'proj'), 'first prompt', 1, 'gpt', 0, 'vscode', None, '修复缓存'),
+                    ('long', str(Path(directory) / 'proj'), 'line one\nline two ' + 'x' * 300, 1, 'gpt', 0, 'vscode', None, None)])
+            titles = {i['id']: i['title'] for i in native.discover() if i['provider'] == 'codex'}
+        self.assertEqual(titles, {'named': '修复缓存', 'long': 'line one'})
+
     def test_home_scope(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
             self.assertIsNone(native.allowed_root('/tmp/unrelated'))

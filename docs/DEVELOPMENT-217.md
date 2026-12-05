@@ -465,6 +465,19 @@ CLI 工作区的工具切换（Codex / Gemini / Claude Code）每个按钮右上
 
 已部署（2026-12-06）：main（`f2fd6ea`）用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `3acb712` 一致，云端备份 `jonty-20261206T073907-1f620b`。只改网页，桥接不变。
 
+## 2026-12-06 Codex 第二批修复
+
+- 子代理消息：rollout 里 Codex 与子代理之间的 `agent_message`（无 role，内容以「Message Type: NEW_TASK / FINAL_ANSWER Task name: …」开头）以前显示为助手回复，现在显示为「派出子代理：<名字>」「子代理完成：<名字>」一行提示（217 上 707 条）；完整读取和实时追踪规则相同。
+- 旧版 Codex 在回复末尾附的 `<oai-mem-citation>` 块去掉（298 条）。审查中说的「显示两遍」在真实数据里没有出现，实际问题只是回复末尾多出这段标记。
+- 中断的轮次：`event_msg/turn_aborted` 显示「本轮已中断」（10 条）；`<turn_aborted>` 说明加入 `CODEX_CONTEXT_TAGS` 隐藏。
+- 标题：`threads` 表有 `name` 列（VS Code 侧栏名称）时优先用它，且只取第一行、100 字以内（33 个标题变化，多行标题清零）。
+- 续接：线程在 `turn/start` 成功后才标为可续接（Codex 此时才写 rollout）；`thread/resume` 报「no rollout found」时改为新开线程。
+- `refresh_native()` 记录扫描开始时间，扫描期间结束的网页任务不会被这次扫描标为「电脑上运行中」；之后的扫描仍按 Codex 报告的状态判断（另一个客户端在运行时照样显示）。
+
+验证：新增 2 项 native、2 项桥接测试，均先确认修改前失败；Python 测试 141 项通过；对 217 全部 Codex 会话比对新旧读取，无重复编号。
+
+已部署（2026-12-06）：main（`a77c30b`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T074646-codex-fixes-2`）；217 上 07:27 排队的 `7a00b98` 任务因 217 一直有任务在跑尚未执行，已停止，改为 `deploy-bridge-when-idle.sh a77c30b codex-fixes-2`（包含前一批）。网页不变。
+
 ## 2026-12-06 Gemini 系统检查后的第一批修复
 
 用 4 个子代理只读检查了 Gemini 接入（任务执行与实时输出、历史与会话发现、模型额度与登录、网页交互），找到的问题按「内容正确性」和「体验」分两批，这里是第一批。改完后又让一个新子代理独立审查，它发现的一个回退问题（下面第 1 条的「没有回复的轮次」）也一并修了。

@@ -1014,6 +1014,76 @@ class BridgeTests(unittest.TestCase):
             self.submit(new['thread_id'], mode='queue')
         self.assertEqual(b.codex_error('thread codex-busy already has an active writer'), b.CODEX_OPEN_ELSEWHERE)
 
+    def _codex_scripted(self, answers, sent):
+        """An app-server stand-in that answers each method from `answers` (a dict of method -> list of replies)."""
+        import queue as queue_module
+        out = queue_module.Queue()
+        class FakeCodex:
+            pid = 0
+            stderr = io.StringIO('')
+            def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
+            def write(self, data):
+                for raw in data.splitlines():
+                    msg = json.loads(raw); sent.append(msg)
+                    for reply in answers.get(msg.get('method'), [])[:1]:
+                        answers[msg['method']] = answers[msg['method']][1:]
+                        for event in reply:
+                            out.put(None if event is None else json.dumps({**event, 'id': msg['id']} if 'id' in event else event))
+            def flush(self): pass
+            def close(self): self.done = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.done else None
+        return FakeCodex
+
+    def test_a_codex_thread_resumes_only_once_its_first_turn_started(self):
+        # Codex writes a thread's rollout when its first turn starts; resuming before that finds nothing.
+        b = self.bridge
+        new = self._codex_thread()
+        sent = []
+        answers = {'initialize': [[{'id': 0, 'result': {}}]], 'thread/start': [[{'id': 0, 'result': {'thread': {'id': 'codex-new'}}}]],
+                   'turn/start': [[{'id': 0, 'error': {'message': 'model overloaded'}}, None]]}
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_scripted(answers, sent)()):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertFalse(b.STATE['threads'][new['thread_id']]['resumable'])
+        # A thread already marked resumable whose rollout is missing starts over instead of failing for good.
+        b.STATE['threads'][new['thread_id']].update(resumable=True, native_id='codex-new')
+        again = self.submit(new['thread_id'])
+        sent.clear()
+        answers = {'initialize': [[{'id': 0, 'result': {}}]],
+                   'thread/resume': [[{'id': 0, 'error': {'message': 'no rollout found for thread id codex-new'}}]],
+                   'thread/start': [[{'id': 0, 'result': {'thread': {'id': 'codex-fresh'}}}]],
+                   'turn/start': [[{'id': 0, 'result': {'turn': {'id': 'turn-1'}}},
+                                   {'method': 'turn/completed', 'params': {'threadId': 'codex-fresh', 'turn': {'id': 'turn-1', 'status': 'completed'}}}, None]]}
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_scripted(answers, sent)()):
+            b.execute(b.STATE['jobs'][again['job_id']])
+        self.assertEqual([m['method'] for m in sent if m.get('method') in ('thread/resume', 'thread/start')], ['thread/resume', 'thread/start'])
+        self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
+        self.assertEqual(b.STATE['threads'][new['thread_id']]['native_id'], 'codex-fresh')
+        self.assertTrue(b.STATE['threads'][new['thread_id']]['resumable'])
+
+    def test_a_scan_from_before_a_web_turn_ended_does_not_mark_it_busy(self):
+        # Discovery reads Codex's turn status while the web turn still runs; applied after the turn ended it is stale.
+        b = self.bridge
+        b.MULTI = True
+        new = self._codex_thread(native_id='codex-native')
+        item = b.STATE['threads'][new['thread_id']]
+        b.STATE['jobs'][new['job_id']]['status'] = 'completed'
+        source = {'id': 'codex-native', 'native_id': 'codex-native', 'provider': 'codex', 'cwd': str(b.ROOT), 'title': 'task',
+                  'updated_at': time.time(), 'model': 'default', 'resumable': True, 'archived': False, 'native_path': '',
+                  'external_active': True}
+        def scan_while_the_turn_ends():
+            item['bridge_finished_at'] = time.time() + 0.01
+            return [source]
+        with patch.object(b.native_sessions, 'discover', side_effect=scan_while_the_turn_ends):
+            b.refresh_native()
+        self.assertFalse(item.get('external_active'))
+        with patch.object(b.native_sessions, 'discover', return_value=[source]):
+            time.sleep(0.02)
+            b.refresh_native()
+        self.assertTrue(item.get('external_active'), 'a later scan still sees another client running it')
+
     def test_a_job_has_no_time_limit(self):
         # Tasks can run for hours or days; the bridge never stops one on a timer.
         b = self.bridge

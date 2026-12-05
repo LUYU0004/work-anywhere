@@ -279,6 +279,7 @@ def thread_gone(item):
 def refresh_native():
     if not MULTI:
         return
+    scanned_at = time.time()  # a web turn that ends after this was still running in what the scan saw
     found = native_sessions.discover()
     if GEMINI:
         found += native_sessions.gemini_discover()
@@ -301,7 +302,7 @@ def refresh_native():
                     # Claude activity is inferred from a recent session-file write, and the
                     # bridge's own turn writes that file. Only a write after the turn ended
                     # means another local process. Codex and Gemini report explicit status.
-                    if field == 'external_active' and value and (active or (
+                    if field == 'external_active' and value and (active or item.get('bridge_finished_at', 0) >= scanned_at or (
                             source['provider'] == 'claude'
                             and source['updated_at'] <= item.get('bridge_finished_at', 0) + 1)):
                         value = False
@@ -628,12 +629,17 @@ def execute(job):
                     continue
                 if event.get('id') == 2:
                     if 'error' in event:
-                        result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
+                        message = str(event['error'].get('message') or event['error'])
+                        if resume and 'no rollout found' in message.lower():
+                            # Its first turn never started, so there is nothing to resume: start the thread over.
+                            resume = False
+                            open_thread()
+                            continue
+                        result = {'is_error': True, 'error': message}
                         break
                     codex_thread_id = event.get('result', {}).get('thread', {}).get('id') or codex_thread_id
                     with LOCK:
                         item['native_id'] = codex_thread_id
-                        item['resumable'] = True
                         save({})
                     turn_params = {
                         'threadId': codex_thread_id,
@@ -651,6 +657,9 @@ def execute(job):
                         result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
                     turn_id = (event.get('result') or {}).get('turn', {}).get('id')
+                    with LOCK:
+                        item['resumable'] = True  # Codex writes the thread's rollout once its first turn starts
+                        save({})
                     if turn_id:
                         interrupt = {'id': 4, 'method': 'turn/interrupt', 'params': {'threadId': codex_thread_id, 'turnId': turn_id}}
                         with LOCK:

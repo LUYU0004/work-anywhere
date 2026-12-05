@@ -290,8 +290,26 @@ def claude_notice(row, text):
     return None
 
 
+SUBAGENT_MESSAGE = re.compile(r'Message Type:\s*(\w+)\s+Task name:\s*(\S+)')
+CITATION = re.compile(r'\s*<oai-mem-citation>.*?</oai-mem-citation>\s*', re.S)
+
+
+def codex_subagent_note(text):
+    """A one-line note for a message between Codex and one of its subagents, None for anything else."""
+    match = SUBAGENT_MESSAGE.search(text or '')
+    if not match:
+        return None
+    name = match.group(2).rstrip('/').rsplit('/', 1)[-1]
+    return {'NEW_TASK': '派出子代理：', 'FINAL_ANSWER': '子代理完成：'}.get(match.group(1), '子代理消息：') + name
+
+
+def codex_answer(text):
+    """An answer as shown: older Codex versions append a memory citation block to the stored copy."""
+    return CITATION.sub('\n', text).strip() if '<oai-mem-citation>' in text else text
+
+
 IDE_REQUEST = re.compile(r'^## My request[^\n]*:[ \t]*$', re.M)
-CODEX_CONTEXT_TAGS = ('environment_context', 'recommended_plugins', 'external_codex_apps_open_page', 'user_instructions')
+CODEX_CONTEXT_TAGS = ('environment_context', 'recommended_plugins', 'external_codex_apps_open_page', 'user_instructions', 'turn_aborted')
 
 
 def codex_user_text(content):
@@ -425,7 +443,9 @@ def discover():
         try:
             with closing(sqlite3.connect(state.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
                 db.row_factory = sqlite3.Row
-                for row in db.execute('SELECT id,cwd,title,updated_at,model,archived,source,rollout_path FROM threads'):
+                named = 'name' in {column[1] for column in db.execute('PRAGMA table_info(threads)')}
+                for row in db.execute('SELECT id,cwd,title,updated_at,model,archived,source,rollout_path'
+                                      + (',name' if named else '') + ' FROM threads'):
                     cwd = project_root(row['cwd'])
                     # Hide spawned helper threads; include all user conversations, including archived ones.
                     if not cwd or 'subagent' in (row['source'] or ''):
@@ -437,8 +457,10 @@ def discover():
                             updated = max(updated, Path(rollout_path).stat().st_mtime)
                         except OSError:
                             pass
+                    # The name the VS Code sidebar shows when there is one, else the first prompt; one line either way.
+                    title = codex_user_text((named and row['name']) or row['title'] or '').strip()
                     found.append({'id': row['id'], 'native_id': row['id'], 'provider': 'codex', 'cwd': cwd,
-                                  'title': codex_user_text(row['title'] or '').strip() or 'Codex 会话', 'updated_at': updated,
+                                  'title': title.splitlines()[0][:100] if title else 'Codex 会话', 'updated_at': updated,
                                   'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
                                   'native_path': rollout_path, 'external_active': False,
                                   'local_open': codex_thread_open(row['id'])})
@@ -774,9 +796,12 @@ def codex_rollout(path, session_id):
             typ = payload.get('type')
             message_id = session_id + ':line:' + str(index)
             if row.get('type') == 'response_item' and typ in ('message', 'agent_message'):
-                role = payload.get('role', 'assistant' if typ == 'agent_message' else '')
-                text = codex_user_text(payload.get('content')) if role == 'user' else text_parts(payload.get('content'))
-                if role in ('user', 'assistant') and text:
+                role = payload.get('role') or ('assistant' if typ == 'agent_message' else '')
+                text = codex_user_text(payload.get('content')) if role == 'user' else codex_answer(text_parts(payload.get('content')))
+                note = codex_subagent_note(text) if typ == 'agent_message' else None
+                if note:
+                    records.append({'id': message_id, 'role': 'system', 'text': note, 'phase': None})
+                elif role in ('user', 'assistant') and text:
                     records.append({'id': message_id, 'role': role, 'text': text[:30000], '_source': 'response', 'phase': payload.get('phase')})
             elif row.get('type') == 'event_msg' and typ == 'user_message':
                 user_events = True
@@ -784,7 +809,9 @@ def codex_rollout(path, session_id):
                 if text:
                     records.append({'id': message_id, 'role': 'user', 'text': text[:30000], '_source': 'event'})
             elif row.get('type') == 'event_msg' and typ == 'agent_message':
-                phases[payload.get('message', '')[:30000]] = payload.get('phase')
+                phases[codex_answer(payload.get('message', ''))[:30000]] = payload.get('phase')
+            elif row.get('type') == 'event_msg' and typ == 'turn_aborted':
+                records.append({'id': message_id + ':end', 'role': 'system', 'text': '本轮已中断', 'phase': 'turn_interrupted'})
             elif row.get('type') == 'event_msg' and typ == 'item_completed':
                 done = payload.get('item') or {}
                 text = codex_command(done)
@@ -793,6 +820,7 @@ def codex_rollout(path, session_id):
             elif row.get('type') == 'event_msg' and typ == 'task_complete':
                 final = payload.get('last_agent_message')
                 if isinstance(final, str) and final:
+                    final = codex_answer(final)
                     last = next((r for r in reversed(records) if r['role'] == 'assistant'), None)
                     if last and last['text'] == final[:30000]:
                         last['phase'] = 'final_answer'
@@ -1224,9 +1252,12 @@ def _parse_codex_tail_lines(lines, session_id):
                 seen_user_texts.add(text)
                 messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
         elif rtype == 'response_item' and typ in ('message', 'agent_message'):
-            role = payload.get('role', 'assistant' if typ == 'agent_message' else '')
-            text = (codex_user_text if role == 'user' else text_parts)(payload.get('content'))[:30000]
-            if role == 'user' and text and text not in seen_user_texts:
+            role = payload.get('role') or ('assistant' if typ == 'agent_message' else '')
+            text = (codex_user_text(payload.get('content')) if role == 'user' else codex_answer(text_parts(payload.get('content'))))[:30000]
+            note = codex_subagent_note(text) if typ == 'agent_message' else None
+            if note:
+                messages.append({'id': msg_id, 'role': 'system', 'text': note, 'phase': None})
+            elif role == 'user' and text and text not in seen_user_texts:
                 seen_user_texts.add(text)
                 messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
             elif role == 'assistant' and text:
