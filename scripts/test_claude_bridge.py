@@ -746,7 +746,7 @@ class BridgeTests(unittest.TestCase):
         b = self.bridge
         now = time.time()
         sessions = {}
-        for name, provider, age, running in [('recent', 'claude', 0, False), ('old_running', 'codex', 3600, True),
+        for name, provider, age, running in [('recent', 'claude', 0, False), ('old_running', 'claude', 3600, True),
                                              ('old_idle', 'claude', 3600, False), ('gemini', 'gemini', 0, False)]:
             path = Path(self.tmp.name) / (name + '.jsonl')
             path.write_text(json.dumps({'uuid': 'u', 'type': 'user', 'message': {'content': name}}) + '\n')
@@ -777,13 +777,32 @@ class BridgeTests(unittest.TestCase):
         b.queue_preread()  # a session already waiting is not added twice
         read = self._run_prereads()
         self.assertEqual(sorted(read), sorted([(sessions['recent'], False), (sessions['old_running'], False)]),
-                         'only running or recently written Claude/Codex sessions, read without the state lock')
+                         'only running or recently written sessions (not Gemini), read without the state lock')
         b.queue_preread()
         self.assertEqual(self._run_prereads(), [], 'files unchanged since their pre-read')
         with (Path(self.tmp.name) / 'recent.jsonl').open('a') as handle:
             handle.write('{}\n')
         b.queue_preread()
         self.assertEqual(self._run_prereads(), [(sessions['recent'], False)])
+
+    def test_preread_reads_a_codex_session_once_it_is_quiet(self):
+        # Codex histories are parsed whole, so a file being written is read once it stops changing.
+        b = self.bridge
+        path = Path(self.tmp.name) / 'rollout.jsonl'
+        path.write_text('{}\n')
+        tid = '0b8e7c1e-0000-4000-8000-00000000000c'
+        self._imported_thread(tid, 'codex', b.ROOT, path)
+        def round_reads():
+            b.queue_preread()
+            return self._run_prereads()
+        self.assertEqual(round_reads(), [], 'first seen in this round')
+        self.assertEqual(round_reads(), [(tid, False)], 'unchanged since the previous round')
+        self.assertEqual(round_reads(), [], 'already read')
+        for _ in range(2):
+            with path.open('a') as handle:
+                handle.write('{}\n')
+            self.assertEqual(round_reads(), [], 'still being written')
+        self.assertEqual(round_reads(), [(tid, False)], 'quiet again')
 
     def test_preread_failure_is_logged_in_one_line_and_does_not_stop_others(self):
         b = self.bridge

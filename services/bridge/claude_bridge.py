@@ -373,12 +373,14 @@ def native_monitor():
 
 # Sessions whose files changed are parsed ahead of the page's request, so opening
 # one finds its history already cached. Gemini histories are not cached, so only
-# Claude and Codex files are worth reading early.
+# Claude and Codex files are worth reading early. Codex files are parsed whole, so
+# one being written is read once it has not changed for a monitor round.
 PREREAD_WINDOW = 600
 PREREAD_WAKE = threading.Condition()
 PREREAD_QUEUE = deque()
 PREREAD_QUEUED = set()
 PREREAD_DONE = {}
+PREREAD_SEEN = {}
 
 
 def file_signature(path):
@@ -394,12 +396,16 @@ def queue_preread():
     now = time.time()
     for stale in set(PREREAD_DONE) - {item['id'] for item in items}:
         PREREAD_DONE.pop(stale, None)
+    previous = dict(PREREAD_SEEN)
+    PREREAD_SEEN.clear()
     for item in items:
         try:
-            signature = file_signature(item['native_path'])
+            signature = PREREAD_SEEN[item['id']] = file_signature(item['native_path'])
         except OSError:
             continue
-        if signature == PREREAD_DONE.get(item['id']) or (item['id'] not in running and now - signature[3] / 1e9 > PREREAD_WINDOW):
+        quiet = item['provider'] == 'claude' or signature == previous.get(item['id'])
+        if (signature == PREREAD_DONE.get(item['id']) or not quiet
+                or (item['id'] not in running and now - signature[3] / 1e9 > PREREAD_WINDOW)):
             continue
         with PREREAD_WAKE:
             if item['id'] not in PREREAD_QUEUED:
