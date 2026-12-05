@@ -90,6 +90,14 @@
     .project-count{flex:none;min-width:22px;padding:0 7px;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:11px;font-weight:600;line-height:20px;text-align:center}
     .project summary:hover,.project-fold>summary:hover{background:var(--surface-hover)}
     .project-fold{margin:8px 0 0;padding-top:6px;border-top:1px solid var(--line)}.project-fold>summary{color:var(--muted)}
+    .project>summary{touch-action:pan-y}
+    .project.swiping{overflow-x:clip}
+    .project.swiping>summary{position:relative;transition:transform .18s cubic-bezier(.2,.8,.2,1),background .15s}
+    .project-swipe{position:absolute;top:0;bottom:0;left:100%;width:88px;padding:0 6px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:600;white-space:nowrap}
+    .project-menu{position:fixed;z-index:30;min-width:168px;padding:6px;background:var(--card);color:var(--ink);border:1px solid var(--dialog-border);border-radius:18px;box-shadow:var(--shadow-lg);animation:menu-in .14s cubic-bezier(.2,.8,.2,1) both}
+    .project-menu button{display:flex;align-items:center;width:100%;min-height:40px;padding:8px 14px;border:0;border-radius:12px;background:transparent;color:var(--ink);font-size:14px;text-align:left}
+    .project-menu button:hover{background:var(--surface-hover)}
+    .project-menu button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     .thread{position:relative;display:flex;align-items:center;gap:8px;width:100%;min-height:40px;text-align:left;border:0;background:transparent;color:var(--ink);border-radius:20px;padding:9px 14px;line-height:1.4;font-size:14px;margin:1px 0;box-shadow:none;transition:background .15s,color .15s}
     .project .thread{width:calc(100% - 14px);margin:1px 0 1px 14px}
     @media(hover:hover){.thread:hover{background:var(--surface-hover)}}
@@ -349,7 +357,7 @@
     @keyframes sheet-in{from{opacity:.6;transform:translateY(40px)}to{opacity:1;transform:none}}
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
-    @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop{animation:none}}
+    @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop,.project-menu{animation:none}.project.swiping>summary{transition:none}}
     .compose-error.send-failure{display:block;width:calc(100% - 32px);margin:0 16px 10px;text-align:left}
     .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode #refresh,.cli-mode #runningSummary,.cli-mode .side-foot{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
   </style>
@@ -362,7 +370,7 @@
       <div class="status" id="connection">正在连接电脑…</div>
       <div class="side-actions"><button id="newButton" class="primary" type="button">＋ 新建会话</button><button id="refresh" class="icon" type="button" aria-label="刷新会话" title="刷新会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg></button><button id="settingsButton" class="icon" type="button" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     </div>
-    <div aria-live="assertive"><button id="sendFailure" class="compose-error send-failure hidden" type="button"></button></div>
+    <div aria-live="assertive"><button id="sendFailure" class="compose-error send-failure hidden" type="button"></button><div id="archiveFailure" class="compose-error send-failure hidden"></div></div>
     <div id="providerSwitch" class="provider-switch hidden" role="group" aria-label="AI 工具"></div>
     <div class="session-search"><input id="sessionSearch" type="search" placeholder="搜索会话或项目" aria-label="搜索会话或项目" autocomplete="off" enterkeyhint="search"></div>
     <nav id="projects" class="projects" aria-label="Codex 项目和会话"></nav>
@@ -382,6 +390,7 @@
     </div>
   </main>
 </div>
+<div id="projectMenu" class="project-menu hidden" role="menu" aria-label="项目操作"><button id="projectMenuItem" type="button" role="menuitem"></button></div>
 <dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅色</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深色</span></label><label class="theme-option"><input type="radio" name="theme" value="auto"><span class="theme-swatch" data-swatch="auto" aria-hidden="true"></span><span>跟随系统</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
 <dialog id="activityDialog" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
 <dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><label class="field" for="newProject">项目</label><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
@@ -1052,6 +1061,95 @@
     if($('activityDialog').open)renderActivityPopup();
   }
   $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').scrollTop=0});
+  // Archiving changes the page first and then tells the cloud; a failed request puts the group back.
+  // Only the user's last change to a group settles it: an earlier answer still brings the cloud's other groups.
+  let archiveTurn=0,archiveFailureTimer=null;const archiveTurns=new Map();
+  function showArchiveFailure(text){clearTimeout(archiveFailureTimer);$('archiveFailure').classList.toggle('hidden',!text);$('archiveFailure').textContent=text;if(text)archiveFailureTimer=setTimeout(()=>showArchiveFailure(''),5000)}
+  async function setArchived(key,archived){
+    const previous=archivedProjects.has(key),turn=++archiveTurn;archiveTurns.set(key,turn);pendingArchive.set(key,archived);
+    archivedProjects[archived?'add':'delete'](key);renderSidebar();
+    let list=null,undone=false;
+    try{list=(await api('/api/codex/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:key,archived}),signal:AbortSignal.timeout?.(15000)})).archived_projects}catch{}
+    if(archiveTurns.get(key)===turn){
+      archiveTurns.delete(key);pendingArchive.delete(key);
+      if(!list){undone=archivedProjects.has(key)!==previous;archivedProjects[previous?'add':'delete'](key);showArchiveFailure(archived?'归档失败，请重试':'取消归档失败，请重试')}
+    }
+    if(applyArchived(list)||undone)renderSidebar();
+    persistArchived();
+  }
+  const projectHead=key=>[...document.querySelectorAll('#projects details.project')].find(group=>group.dataset.projectId===key)?.querySelector('summary');
+  // Desktop: right-click a project row, or press the menu key or Shift+F10 on it. Chrome marks a keyboard menu with
+  // button -1; other browsers are caught by the key itself.
+  let projectMenu=null,menuKeyAt=0;
+  const projectMenuOpen=()=>!$('projectMenu').classList.contains('hidden');
+  function openProjectMenu(head,event){
+    const menu=$('projectMenu'),key=head.parentElement.dataset.projectId,keyboard=event.button!==2||Date.now()-menuKeyAt<1000;
+    projectMenu={key,archive:!archivedProjects.has(key)};$('projectMenuItem').textContent=projectMenu.archive?'归档项目':'取消归档';
+    menu.classList.remove('hidden');
+    const width=menu.offsetWidth,height=menu.offsetHeight,row=head.getBoundingClientRect();
+    let x=keyboard?row.left+12:event.clientX,y=keyboard?row.bottom+4:event.clientY;
+    if(x+width>innerWidth-8)x=Math.max(8,x-width);
+    if(y+height>innerHeight-8)y=Math.max(8,(keyboard?row.top-4:y)-height);
+    menu.style.left=x+'px';menu.style.top=y+'px';$('projectMenuItem').focus({preventScroll:true});
+  }
+  function closeProjectMenu(focusRow){
+    if(!projectMenuOpen())return;
+    $('projectMenu').classList.add('hidden');if(focusRow)projectHead(projectMenu.key)?.focus({preventScroll:true});
+  }
+  $('projects').addEventListener('contextmenu',event=>{const head=event.target.closest('details.project>summary');if(!head)return;event.preventDefault();closeSwipe();openProjectMenu(head,event)});
+  $('projects').addEventListener('keydown',event=>{if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey)menuKeyAt=Date.now()});
+  $('projectMenuItem').onclick=()=>{
+    const {key,archive}=projectMenu;closeProjectMenu(false);void setArchived(key,archive);
+    // Keep focus on the row, or on the archived group when the row went into it collapsed.
+    const head=projectHead(key);(head?.getClientRects().length?head:$('archivedProjects')?.querySelector('summary'))?.focus({preventScroll:true});
+  };
+  $('projectMenu').addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeProjectMenu(true)}else if(event.key==='Tab')closeProjectMenu(false)});
+  window.addEventListener('blur',()=>closeProjectMenu(false));
+  // Phones: slide a project row left to uncover one button. Only touch counts; vertical moves stay the browser's scroll.
+  const swipeWidth=88;let swipe=null,swipeOpen=null,swipeEndedAt=0;
+  function swipeTo(head,offset,animate){
+    const group=head.parentElement;
+    if(!group.classList.contains('swiping')){
+      group.classList.add('swiping');const key=group.dataset.projectId,archive=!archivedProjects.has(key),button=document.createElement('button');
+      button.type='button';button.className='project-swipe';button.tabIndex=-1;button.textContent=archive?'归档':'取消归档';
+      button.onclick=event=>{event.preventDefault();closeSwipe();void setArchived(key,archive)};head.append(button);
+    }
+    head.style.transition=animate?'':'none';head.style.transform=offset?'translateX(-'+offset+'px)':'';
+  }
+  function closeSwipe(head=swipeOpen){
+    if(!head)return;if(head===swipeOpen)swipeOpen=null;swipeTo(head,0,true);
+    setTimeout(()=>{if(head!==swipeOpen&&!head.style.transform&&swipe?.head!==head){head.parentElement.classList.remove('swiping');head.querySelector('.project-swipe')?.remove()}},200);
+  }
+  $('projects').addEventListener('pointerdown',event=>{
+    if(event.pointerType!=='touch'||event.target.closest('.project-swipe'))return;
+    const head=event.target.closest('details.project>summary');
+    swipe=head?{head,x:event.clientX,y:event.clientY,id:event.pointerId,base:head===swipeOpen?swipeWidth:0,offset:0,active:false}:null;
+  });
+  $('projects').addEventListener('pointermove',event=>{
+    if(!swipe||event.pointerId!==swipe.id)return;
+    const dx=event.clientX-swipe.x,dy=event.clientY-swipe.y;
+    if(!swipe.active){
+      if(Math.abs(dx)<=10||Math.abs(dx)<=Math.abs(dy)){if(Math.abs(dy)>10)swipe=null;return}
+      swipe.active=true;
+    }
+    swipe.offset=Math.min(swipeWidth,Math.max(0,swipe.base-dx));swipeTo(swipe.head,swipe.offset,false);
+  });
+  for(const type of ['pointerup','pointercancel'])$('projects').addEventListener(type,event=>{
+    if(!swipe||event.pointerId!==swipe.id)return;
+    const {head,active,offset}=swipe;swipe=null;if(!active)return;
+    swipeEndedAt=Date.now();
+    if(type==='pointerup'&&offset>swipeWidth/2){swipeTo(head,swipeWidth,true);swipeOpen=head}else closeSwipe(head);
+  });
+  // A slide is not a tap, and a tap on the open row only closes it.
+  $('projects').addEventListener('click',event=>{
+    const head=event.target.closest('details.project>summary');if(!head||event.target.closest('.project-swipe'))return;
+    if(head===swipeOpen){event.preventDefault();closeSwipe()}else if(Date.now()-swipeEndedAt<400)event.preventDefault();
+  });
+  $('projects').addEventListener('scroll',()=>{closeProjectMenu(false);closeSwipe()},{passive:true});
+  document.addEventListener('pointerdown',event=>{
+    if(projectMenuOpen()&&!event.target.closest('#projectMenu'))closeProjectMenu(false);
+    if(swipeOpen&&!event.target.closest('.project-swipe')&&event.target.closest('summary')!==swipeOpen)closeSwipe();
+  });
   $('sessionSearch').addEventListener('keydown',event=>{if(event.key==='Escape'&&$('sessionSearch').value){event.preventDefault();$('sessionSearch').value='';renderSidebar()}});
   function renderUsage(payload,provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)){
     const data=payload.usageByProvider?(payload.usageByProvider[provider]||{}):payload,limits=Object.values(data.rateLimitsByLimitId||{});

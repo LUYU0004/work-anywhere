@@ -1,7 +1,8 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // Archived project groups wait in a collapsed "已归档 · N" group at the bottom of the sidebar; every other
-// group is listed. The archive is kept by the cloud and comes back with the project list.
+// group is listed. The archive is kept by the cloud and comes back with the project list. A right-click menu
+// (desktop) or a left swipe (phone) archives a group at once, and a failed request puts it back.
 const now=Math.floor(Date.now()/1000);
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const range=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k);
@@ -18,13 +19,13 @@ const backends={
 
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
- try{for(const kind of Object.keys(backends))await run(browser,kind)}finally{await browser.close()}
- console.log('PASS: archived groups fold at the bottom for codex and multi, no automatic folding, cloud list and cache drive the first paint, fold state is the user\'s');
+ try{for(const kind of Object.keys(backends)){await sidebar(browser,kind);await actions(browser,kind)}}finally{await browser.close()}
+ console.log('PASS: archived groups fold at the bottom for codex and multi, no automatic folding, cloud list and cache drive the first paint, fold state is the user\'s; right-click menu and left swipe archive and unarchive, failures roll back, pending changes survive refreshes');
 })().catch(error=>{console.error(error);process.exit(1)});
 
-async function run(browser,kind){
- const {key,listing:fresh}=backends[kind];
- const mock={listing:fresh(),cloud:[],offline:false,listHits:0,holdList:null};
+// A mocked cloud: the project list carries the archive, and POST /api/codex/archive changes it unless told to fail or wait.
+function backend(browser,kind){
+ const mock={listing:backends[kind].listing(),cloud:[],offline:false,listHits:0,holdList:null,posts:[],failPost:false,holdPost:null};
  const errors=[];
  const openPage=async options=>{
   const page=await browser.newPage(options);page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
@@ -38,22 +39,38 @@ async function run(browser,kind){
     return mock.offline?route.fulfill({status:503,json:{error:'本机 Codex 未连接',online:false,archived_projects:[...mock.cloud]}})
      :route.fulfill({json:{...mock.listing,archived_projects:[...mock.cloud]}});
    }
+   if(path==='/api/codex/archive'){
+    const body=route.request().postDataJSON();mock.posts.push(body);if(mock.holdPost)await mock.holdPost;
+    if(mock.failPost)return route.fulfill({status:500,json:{error:'写入失败'}});
+    mock.cloud=[...mock.cloud.filter(k=>k!==body.project),...(body.archived?[body.project]:[])];
+    return route.fulfill({json:{archived_projects:[...mock.cloud]}});
+   }
    if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});
    return route.fulfill({json:{}});
   });
   return page;
  };
+ return {mock,errors,openPage};
+}
+function helpers(page,mock){
+ const named=scope=>name=>page.locator(scope+'details.project').filter({has:page.locator('.project-name',{hasText:new RegExp('^'+name+'$')})});
+ const group=named('');
+ return {
+  group,row:name=>group(name).locator('> summary'),groupIn:named('#archivedProjects '),
+  topNames:()=>page.locator('#projects > details.project > summary .project-name').allTextContents(),
+  archivedNames:()=>page.locator('#archivedProjects details.project > summary .project-name').allTextContents(),
+  fold:()=>page.locator('#archivedProjects'),
+  foldLabel:()=>page.locator('#archivedProjects > summary').innerText(),
+  foldOpen:()=>page.locator('#archivedProjects').evaluate(e=>e.open),
+  // Ask the page to reload the list, wait for the request, then let the redraw settle.
+  sync:async()=>{const before=mock.listHits;await page.evaluate(()=>queueSync({projects:true}));for(let k=0;k<200&&mock.listHits<=before;k++)await page.waitForTimeout(10);await page.waitForTimeout(200)},
+ };
+}
+
+async function sidebar(browser,kind){
+ const {key}=backends[kind],{mock,errors,openPage}=backend(browser,kind),label=kind+': ';
  let page=await openPage({viewport:{width:1280,height:900}});
- const names=selector=>page.locator(selector+' details.project > summary .project-name').allTextContents();
- const topNames=()=>page.locator('#projects > details.project > summary .project-name').allTextContents();
- const archivedNames=()=>names('#archivedProjects');
- const fold=()=>page.locator('#archivedProjects');
- const foldLabel=()=>page.locator('#archivedProjects > summary').innerText();
- const foldOpen=()=>fold().evaluate(e=>e.open);
- const groupIn=name=>page.locator('#archivedProjects details.project').filter({has:page.locator('.project-name',{hasText:new RegExp('^'+name+'$')})});
- // Ask the page to reload the list, wait for the request, then let the redraw settle.
- const sync=async()=>{const before=mock.listHits;await page.evaluate(()=>queueSync({projects:true}));for(let k=0;k<200&&mock.listHits<=before;k++)await page.waitForTimeout(10);await page.waitForTimeout(200)};
- const label=kind+': ';
+ const {topNames,archivedNames,fold,foldLabel,foldOpen,groupIn,sync}=helpers(page,mock);
 
  await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
  assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5','P6','P7','P8'],label+'with nothing archived every group is listed');
@@ -122,6 +139,176 @@ async function run(browser,kind){
  page=await openPage({viewport:{width:390,height:844},isMobile:true});
  await page.goto('http://workanywhere.test/');await page.waitForSelector('#archivedProjects > summary');
  assert((await page.locator('#archivedProjects > summary').boundingBox()).height>=44,label+'the archived group is at least 44px tall on phones');
+ await page.close();
+
+ assert.deepEqual(errors,[]);
+}
+
+async function actions(browser,kind){
+ const {key}=backends[kind],{mock,errors,openPage}=backend(browser,kind),label=kind+': ';
+ mock.cloud=[key(8)];
+ let page=await openPage({viewport:{width:1280,height:900}});
+ let {group,row,topNames,archivedNames,foldOpen,sync}=helpers(page,mock);
+ const menu=page.locator('#projectMenu'),item=page.locator('#projectMenu [role="menuitem"]'),failure=page.locator('#archiveFailure');
+ const focusedKey=()=>page.evaluate(()=>document.activeElement?.tagName==='SUMMARY'?document.activeElement.parentElement.dataset.projectId:null);
+ const settled=()=>page.waitForFunction(()=>!pendingArchive.size);
+ await page.goto('http://workanywhere.test/');await page.waitForSelector('#archivedProjects');
+
+ // Desktop: right-click a project row.
+ await row('P2').click({button:'right'});
+ assert(await menu.isVisible(),label+'right-click opens the project menu');
+ assert.equal(await item.innerText(),'归档项目');
+ assert(await item.evaluate(e=>e.offsetHeight)>=40,label+'menu item at least 40px tall');
+ await item.click();
+ assert.equal(await menu.isVisible(),false,label+'the menu closes after the action');
+ assert.deepEqual(await topNames(),['P1','P3','P4','P5','P6','P7'],label+'P2 leaves the list at once');
+ assert.deepEqual(await archivedNames(),['P2','P8']);
+ assert.equal(await foldOpen(),false,label+'archiving does not open the archived group');
+ await settled();
+ assert.deepEqual(mock.posts,[{project:key(2),archived:true}],label+'the request names the group');
+ assert.deepEqual(mock.cloud,[key(8),key(2)]);
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('workanywhere-swr-projects')).archived_projects.sort().join()),[key(2),key(8)].sort().join(),label+'the cache follows');
+
+ await page.locator('#archivedProjects > summary').click();
+ await row('P2').click({button:'right'});
+ assert.equal(await item.innerText(),'取消归档',label+'an archived row offers to unarchive');
+ await page.keyboard.press('Escape');
+ assert.equal(await menu.isVisible(),false,label+'Esc closes the menu');
+ assert.equal(await focusedKey(),key(2),label+'and gives focus back to the row');
+ await row('P2').click({button:'right'});
+ await page.mouse.click(900,450);
+ assert.equal(await menu.isVisible(),false,label+'a click elsewhere closes the menu');
+ await row('P2').click({button:'right'});
+ await page.evaluate(()=>$('projects').dispatchEvent(new Event('scroll')));
+ assert.equal(await menu.isVisible(),false,label+'scrolling the list closes the menu');
+ await row('P2').click({button:'right'});
+ await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+ assert.equal(await menu.isVisible(),false,label+'leaving the window closes the menu');
+ assert.equal(mock.posts.length,1,label+'closing the menu sends nothing');
+
+ await row('P2').click({button:'right'});await item.click();
+ assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5','P6','P7'],label+'unarchived P2 is listed again');
+ await settled();
+ assert.deepEqual(mock.posts[1],{project:key(2),archived:false});
+
+ // Keyboard: Shift+F10 opens the menu under the focused row, with focus on its item.
+ await row('P1').focus();await page.keyboard.press('Shift+F10');
+ assert(await menu.isVisible(),label+'Shift+F10 opens the menu');
+ const rowBox=await row('P1').boundingBox(),menuBox=await menu.boundingBox();
+ assert(menuBox.y>=rowBox.y+rowBox.height-1,label+'below the row');
+ assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('role')),'menuitem');
+ await page.keyboard.press('Enter');
+ await settled();
+ assert.deepEqual(await archivedNames(),['P1','P8'],label+'Enter archives');
+ assert.equal(await focusedKey(),key(1),label+'focus follows the row into the open archived group');
+ await row('P1').click({button:'right'});await item.click();await settled();
+
+ // At the window's right and bottom edges the menu opens leftward and upward.
+ await page.evaluate(()=>{const head=document.querySelector('#projects details.project > summary');head.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:innerWidth-4,clientY:innerHeight-4}))});
+ const edge=await menu.boundingBox(),size=page.viewportSize();
+ assert(edge.x+edge.width<=size.width-3&&edge.y+edge.height<=size.height-3,label+'the menu opens up and to the left of the pointer, inside the window');
+ await page.keyboard.press('Escape');
+
+ // A failed request puts the group back and says so for five seconds.
+ mock.failPost=true;
+ await row('P8').click({button:'right'});await item.click();
+ await settled();
+ assert.deepEqual(await archivedNames(),['P8'],label+'a failed unarchive leaves P8 archived');
+ assert.equal(await failure.innerText(),'取消归档失败，请重试');
+ let release;mock.holdPost=new Promise(resolve=>{release=resolve});
+ await row('P3').click({button:'right'});await item.click();
+ assert.deepEqual(await archivedNames(),['P3','P8'],label+'archived at once');
+ mock.holdPost=null;release();await settled();
+ assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5','P6','P7'],label+'a failed archive puts P3 back');
+ assert.equal(await failure.innerText(),'归档失败，请重试');
+ const shown=Date.now();await failure.waitFor({state:'hidden',timeout:7000});
+ assert(Date.now()-shown>4000,label+'the notice stays about five seconds');
+ assert.deepEqual(mock.cloud,[key(8)]);
+ mock.failPost=false;
+
+ // While a request is on its way, a refresh with the old list does not undo the change.
+ mock.holdPost=new Promise(resolve=>{release=resolve});
+ await row('P4').click({button:'right'});await item.click();
+ await page.waitForFunction(()=>pendingArchive.size===1);
+ await sync();
+ assert.deepEqual(await archivedNames(),['P4','P8'],label+'a refresh with the old list keeps P4 archived');
+ mock.holdPost=null;release();
+ await settled();await page.waitForTimeout(100);
+ assert.deepEqual(await archivedNames(),['P4','P8']);
+ assert.deepEqual(mock.cloud,[key(8),key(4)]);
+
+ if(kind==='multi'){
+  // A folder archived under Claude is archived under Codex too.
+  await row('P2').click({button:'right'});await item.click();await settled();
+  assert.deepEqual(mock.posts.at(-1),{project:'folder:/home/u/p2',archived:true});
+  await page.locator('#providerSwitch [data-provider="codex"]').click();
+  assert.deepEqual(await topNames(),['P3'],label+'Codex lists only its unarchived folder');
+  assert.deepEqual(await archivedNames(),['P2'],label+'the folder archived under Claude stays archived under Codex');
+  await page.locator('#providerSwitch [data-provider="claude"]').click();
+  await row('P2').click({button:'right'});await item.click();await settled();
+ }
+
+ // Search results and session cards have no archive menu.
+ await page.fill('#sessionSearch','Task');
+ await page.locator('#searchResults .thread').first().click({button:'right'});
+ assert.equal(await menu.isVisible(),false,label+'no menu on search results');
+ await page.keyboard.press('Escape');await page.fill('#sessionSearch','');
+ await page.close();
+
+ // Phones: slide a row left to uncover its button.
+ page=await openPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ ({group,row,topNames,archivedNames,foldOpen,sync}=helpers(page,mock));
+ await page.goto('http://workanywhere.test/');await page.waitForSelector('#archivedProjects');
+ const cdp=await page.context().newCDPSession(page);
+ const touch=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+ const drag=async(name,dx,dy=0)=>{const box=await row(name).boundingBox(),x=box.x+box.width-40,y=box.y+box.height/2;await touch('touchStart',x,y);for(let k=1;k<=8;k++){await touch('touchMove',x+dx*k/8,y+dy*k/8);await page.waitForTimeout(16)}await touch('touchEnd');await page.waitForTimeout(260)};
+ const tap=async locator=>{const box=await locator.boundingBox();await touch('touchStart',box.x+box.width/2,box.y+box.height/2);await touch('touchEnd');await page.waitForTimeout(260)};
+ const button=name=>row(name).locator('.project-swipe');
+ const shift=name=>row(name).evaluate(e=>new DOMMatrix(getComputedStyle(e).transform).m41);
+
+ await drag('P2',-140);
+ assert.equal(await button('P2').innerText(),'归档',label+'sliding left uncovers 归档');
+ assert.equal(await shift('P2'),-88,label+'the row moves by the button width at most');
+ const buttonBox=await button('P2').boundingBox(),rowBox2=await row('P2').boundingBox();
+ assert(buttonBox.height>=44&&Math.abs(buttonBox.height-rowBox2.height)<1,label+'the button is as tall as the row');
+ assert(buttonBox.x+buttonBox.width<=390,label+'and inside the screen');
+ assert.equal(await group('P2').evaluate(e=>e.open),false,label+'a slide does not open the project');
+ await tap(button('P2'));
+ await settled();
+ assert.deepEqual(await archivedNames(),['P2','P4','P8'],label+'the button archives');
+ assert.deepEqual(mock.posts.at(-1),{project:key(2),archived:true});
+
+ await drag('P3',-20,60);
+ assert.equal(await button('P3').count(),0,label+'a mostly vertical move is not a slide');
+ await drag('P3',60);
+ assert.equal(await button('P3').count(),0,label+'sliding right does nothing');
+ assert.equal(await group('P3').evaluate(e=>e.open),false);
+ await drag('P3',-30);
+ assert.equal(await shift('P3'),0,label+'less than half the button springs back');
+
+ await drag('P3',-120);
+ assert.equal(await shift('P3'),-88);
+ await drag('P5',-120);
+ assert.equal(await shift('P3'),0,label+'sliding another row closes the open one');
+ assert.equal(await shift('P5'),-88);
+ await tap(row('P5').locator('.project-name'));
+ assert.equal(await shift('P5'),0,label+'tapping the open row closes it');
+ assert.equal(await group('P5').evaluate(e=>e.open),false,label+'without opening the project');
+ await drag('P5',-120);
+ await tap(page.locator('#sessionSearch'));
+ assert.equal(await shift('P5'),0,label+'tapping elsewhere closes the open row');
+ await drag('P5',-120);
+ await page.evaluate(()=>$('projects').dispatchEvent(new Event('scroll')));await page.waitForTimeout(260);
+ assert.equal(await shift('P5'),0,label+'scrolling the list closes the open row');
+
+ await tap(page.locator('#archivedProjects > summary'));
+ assert.equal(await foldOpen(),true);
+ await drag('P2',-120);
+ assert.equal(await button('P2').innerText(),'取消归档',label+'an archived row offers to unarchive');
+ await tap(button('P2'));
+ await settled();
+ assert.deepEqual(await archivedNames(),['P4','P8'],label+'the button unarchives');
+ assert.deepEqual(mock.posts.at(-1),{project:key(2),archived:false});
  await page.close();
 
  assert.deepEqual(errors,[]);
