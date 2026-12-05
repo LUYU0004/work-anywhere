@@ -6,6 +6,18 @@ import sqlite3
 from login_page import LOGIN_HTML
 from web_sessions import BROWSER_COOKIE, cookie_token, session_cookie
 
+LOGOUT_HTML = '''<button type="button" id="signOut" style="min-height:44px;padding:10px 20px">退出登录</button>
+<p id="logoutError" role="alert"></p><script>
+document.getElementById('signOut').onclick=async function(){
+  this.disabled=true;
+  try{
+    const response=await fetch('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(!response.ok)throw new Error();
+    try{for(const storage of [localStorage,sessionStorage])for(const key of Object.keys(storage))if(/^(workanywhere-|working996-)/.test(key)&&key!=='workanywhere-theme')storage.removeItem(key)}catch{}
+    location.replace('/login');
+  }catch{document.getElementById('logoutError').textContent='退出失败，请检查网络后重试。';this.disabled=false}
+};</script>'''
+
 
 class WebAuthMixin:
     def session_user(self):
@@ -17,12 +29,16 @@ class WebAuthMixin:
             return False
         try:
             if path == "/login":
-                # Always show the form, including immediately after logout. Never
-                # turn a browser's old Basic-auth cache into a new cookie here.
-                self._write_body(200, "text/html; charset=utf-8", LOGIN_HTML.encode("utf-8"),
-                                 extra_headers=[("X-Frame-Options", "DENY"),
-                                                ("Referrer-Policy", "no-referrer"),
-                                                ("Set-Cookie", BROWSER_COOKIE)])
+                # A Home Screen icon may point at /login. Resume an existing
+                # cookie session, but never promote cached Basic credentials.
+                if self.session_user():
+                    self._write_body(303, "text/plain", b"", extra_headers=[
+                        ("Location", "/"), ("Set-Cookie", BROWSER_COOKIE)])
+                else:
+                    self._write_body(200, "text/html; charset=utf-8", LOGIN_HTML.encode("utf-8"),
+                                     extra_headers=[("X-Frame-Options", "DENY"),
+                                                    ("Referrer-Policy", "no-referrer"),
+                                                    ("Set-Cookie", BROWSER_COOKIE)])
             elif path == "/api/auth/verify":
                 user = self.session_user()
                 headers = [("X-WorkAnywhere-User", user.encode("utf-8").decode("latin-1"))] if user else []

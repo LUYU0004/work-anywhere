@@ -90,6 +90,16 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(status, 400)
             self.assertNotIn("Set-Cookie", headers)
 
+    def test_home_screen_saved_at_login_resumes_only_a_valid_cookie(self):
+        _, headers, _ = self.login()
+        cookie = headers["Set-Cookie"].split(";")[0]
+        status, headers, _ = self.request("/login", Cookie=cookie)
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/")
+        status, _, body = self.request("/login", **{"X-WorkAnywhere-User": "alice"})
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="loginForm"', body)
+
 
 if __name__ == "__main__":
     unittest.main()

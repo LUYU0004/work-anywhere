@@ -14,7 +14,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from web_auth import WebAuthMixin
+from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -221,7 +221,8 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
                     '<title>Work Anywhere</title><body style="font-family:system-ui;padding:32px">'
                     '<h1>Work Anywhere</h1><h2>' + name + ' 的工作区</h2>'
                     '<p>账号已开通，等待绑定你的电脑。</p>'
-                    '<p>绑定后，这里会显示你自己的项目和会话。</p></body></html>').encode('utf-8')
+                    '<p>绑定后，这里会显示你自己的项目和会话。</p>'
+                    + (LOGOUT_HTML if self.session_user() else '') + '</body></html>').encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))

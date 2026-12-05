@@ -27,6 +27,8 @@ const origin=process.env.LOGIN_TEST_ORIGIN,password=process.env.LOGIN_TEST_PASSW
  // Close the whole browser; the persisted cookie must restore the workbench.
  await context.close();context=await launch();page=await context.newPage();page.setDefaultTimeout(8000);
  await page.goto(origin+'/');await page.waitForSelector('#settingsButton');assert.equal(page.url(),origin+'/');
+ // A shortcut saved while signing in may launch /login instead of /.
+ await page.goto(origin+'/login');await page.waitForURL(origin+'/');await page.waitForSelector('#settingsButton');
  await page.evaluate(()=>{localStorage.setItem('workanywhere-swr-test','private account cache');localStorage.setItem('workanywhere-theme','gemini-dark')});
  await page.click('#settingsButton');await page.waitForSelector('#signOut',{state:'visible'});
  await page.screenshot({animations:'disabled',path:'/tmp/workanywhere-login-settings.png'});
@@ -40,6 +42,9 @@ const origin=process.env.LOGIN_TEST_ORIGIN,password=process.env.LOGIN_TEST_PASSW
  // Server-side revoked tokens cannot be replayed by another context/device.
  const replay=await browserType.launch(browserOptions);
  try{const c=await replay.newContext({ignoreHTTPSErrors:true});await c.addCookies([session]);const p=await c.newPage();await p.goto(origin+'/');await p.waitForURL('**/login')}finally{await replay.close()}
+ // Accounts awaiting a computer binding can also sign out.
+ await page.fill('#username','bob');await page.fill('#password',password);await page.click('#submit');await page.waitForURL(origin+'/');
+ await page.click('#signOut');await page.waitForURL('**/login');
  // Private/session-only choice creates no persistent login cookie.
  await page.fill('#username','alice');await page.fill('#password',password);await page.uncheck('#remember');
  await page.click('#submit');await page.waitForURL(origin+'/');
