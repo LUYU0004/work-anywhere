@@ -506,3 +506,8 @@ CLI 工作区的工具切换（Codex / Gemini / Claude Code）每个按钮右上
 - 已知问题：`test_mobile_scroll_position.cjs` 在 main 上也时过时不过（约一半，差 26px，就是模型提示条那一行），与本次无关，待查。
 
 第二批（体验）未做：登录过期和额度的提示、额度刷新频率、后台通知显示成一行提示、工具行补充参数、页面上的小问题、模型列表从 `agy models` 读取。
+
+已部署（2026-12-06 07:50）：main（`a60e95d`，同时包含另一会话的 Codex 第二批修复 `a77c30b`）。
+- 网页：发布前线上与上一版 main（`0ff3df3`）一致，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希与该提交一致，云端备份 `jonty-20261206T074947-5dec33`。
+- 218：替换 `claude_bridge.py`、`native_sessions.py` 并重启，备份 `backup-20261206T074957-gemini-batch1`。
+- 217：另一会话排着的 `workanywhere-deploy-codex-fixes-2`（`a77c30b`）已停止，因为 `a60e95d` 包含它，并在它的 `deploy-20261206-074658.log` 里写明；改为 `deploy-bridge-when-idle.sh a60e95d gemini-batch1`，空闲时替换并重启。
