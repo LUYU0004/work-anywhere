@@ -9,8 +9,9 @@ async function until(check,what,ms=4000){const end=Date.now()+ms;while(!check())
 const thread=(n,extra={})=>({id:tid(n),title:'Session '+n,status:{type:'idle'},updated_at:1000+n,...extra});
 
 // A browser context with its own mocked backend and an empty IndexedDB.
-async function start(browser,threads){
- const server={listing:{projects:[{id:'p',name:'Project',threads}]},log:[],holds:[],active:0,peak:0,delay:0,
+// machines: {machines:[{id,label}], <id>: listing} for one login with several machines, routed by ?machine=.
+async function start(browser,threads,machines=null){
+ const server={listing:{projects:[{id:'p',name:'Project',threads}]},machines,log:[],holds:[],active:0,peak:0,delay:0,
   reply:id=>({messages:[{id:'m-'+id,role:'assistant',text:'Reply of '+id}],next_cursor:null}),
   hold(match){let release;const promise=new Promise(resolve=>release=resolve),entry={match,promise};server.holds.push(entry);return()=>{server.holds.splice(server.holds.indexOf(entry),1);release()}},
   threadRequests(id,from=0){return server.log.slice(from).filter(e=>e.path==='/api/codex/threads/'+id)},
@@ -25,12 +26,17 @@ async function start(browser,threads){
   if(path==='/')return route.fulfill({contentType:'text/html',body:html});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:markdownJs});
   if(path==='/login')return route.fulfill({contentType:'text/html',body:'<!doctype html><title>login</title>'});
-  const entry={path,query:url.search};server.log.push(entry);
+  const entry={path,query:url.search,machine:url.searchParams.get('machine')};server.log.push(entry);
   for(const h of [...server.holds])if(h.match(entry))await h.promise;
-  if(path==='/api/codex/projects')return route.fulfill({json:server.listing});
+  if(path==='/api/codex/projects'){
+   if(!server.machines)return route.fulfill({json:server.listing});
+   const name=entry.machine||server.machines.machines[0].id;
+   return route.fulfill({json:{...server.machines[name],machines:server.machines.machines,machine:name}}).catch(()=>{});
+  }
   if(path.startsWith('/api/codex/threads/')){
    server.active++;server.peak=Math.max(server.peak,server.active);
-   try{if(server.delay)await sleep(server.delay);return await route.fulfill({json:server.reply(path.split('/').pop())})}finally{server.active--}
+   // A read the page aborted (a machine switch) can no longer be answered.
+   try{if(server.delay)await sleep(server.delay);return await route.fulfill({json:server.reply(path.split('/').pop(),entry.machine)}).catch(()=>{})}finally{server.active--}
   }
   if(path==='/api/auth/session')return route.fulfill({json:{remembered:true}});
   return route.fulfill({json:{}});
@@ -211,6 +217,58 @@ async function backgroundPrefetch(browser){
  }finally{await context.close()}
 }
 
+async function twoMachines(browser){
+ const list=numbers=>({provider:'multi',device:'x',providers:[{id:'claude',name:'Claude Code',ready:true}],
+  projects:[{id:'c'+numbers[0],name:'project '+numbers[0],provider:'claude',root:'/home/u/p'+numbers[0],threads:numbers.map(n=>thread(n,{provider:'claude'}))}]});
+ const {context,page,server,errors}=await start(browser,null,{machines:[{id:'217',label:'217'},{id:'218',label:'218'}],'217':list([1,2,3]),'218':list([11,12,13])});
+ server.reply=(id,machine)=>({messages:[{id:'m-'+id,role:'assistant',text:'Reply of '+id+' on '+machine}],next_cursor:null});
+ const prefetches=from=>server.log.slice(from).filter(e=>e.path?.startsWith('/api/codex/threads/')&&e.query.startsWith('?limit=5'));
+ const idle=()=>page.waitForFunction(()=>!projectBusy&&!historyBusy&&!prefetchActive&&!prefetchQueue.length);
+ try{
+  // 217's session reads are held, so its first prefetch round is still running when the user switches to 218.
+  const release217=server.hold(e=>e.machine==='217'&&e.path.startsWith('/api/codex/threads/'));
+  await page.goto('http://workanywhere.test/');
+  await until(()=>prefetches(0).length===2,'two prefetches on 217');
+  assert.deepEqual(prefetches(0).map(e=>e.machine),['217','217'],'prefetches name the machine on screen');
+  const from=server.log.length;
+  await page.click('#machineSwitch [data-machine="218"]');
+  await until(()=>prefetches(from).length>=3,'the prefetch round of 218');
+  release217();await idle();await sleep(400);
+  const after=prefetches(from);
+  assert.deepEqual(after.map(e=>[e.machine,Number(e.path.slice(-12))]).sort((a,b)=>a[1]-b[1]),[['218',11],['218',12],['218',13]],
+   'the rest of the old round is not requested after the switch: '+JSON.stringify(after));
+  assert(await page.evaluate(ids=>ids.every(id=>!threadCache.has(id)),[tid(1),tid(2),tid(3)]),"the old machine's late answers are dropped");
+
+  // A reload asks the saved machine for the reopened session, alongside the list.
+  await openSession(page,tid(11));await page.waitForSelector(`[data-message-id="m-${tid(11)}"]`);
+  let mark=server.log.length;const releaseLists=server.hold(e=>e.path==='/api/codex/projects');
+  try{
+   await page.reload();
+   await until(()=>server.threadRequests(tid(11),mark).length>0,'the reopened session on 218');
+   assert.equal(server.threadRequests(tid(11),mark)[0].machine,'218');
+  }finally{releaseLists()}
+  await idle();
+
+  // Switching machine before that request returns: its answer never shows on the other machine.
+  server.reply=(id,machine)=>({messages:[{id:'m-'+id,role:'assistant',text:'Late reply on '+machine}],next_cursor:null});
+  mark=server.log.length;const releaseSession=server.hold(e=>e.path==='/api/codex/threads/'+tid(11));
+  await page.reload();
+  await until(()=>server.threadRequests(tid(11),mark).length>0,'the early request after a reload');
+  await page.evaluate(()=>switchMachine('217'));
+  releaseSession();
+  await page.waitForFunction(id=>projects[0]?.threads[0]?.id===id,tid(1));await idle();await sleep(300);
+  assert.equal(await page.locator(`[data-message-id="m-${tid(11)}"]`).count(),0);
+  assert.equal(await page.getByText('Late reply on 218').count(),0);
+  assert(prefetches(mark).filter(e=>e.machine==='217').length>0,'the new machine gets its own prefetch round');
+
+  // Coming back to the page syncs the machine on screen right away.
+  await setHidden(page,true);mark=server.log.length;await setHidden(page,false);
+  await until(()=>server.log.slice(mark).some(e=>e.path==='/api/codex/projects'&&e.machine==='217'),'the immediate sync of 217');
+  assert(server.log.slice(mark).every(e=>!e.path?.startsWith('/api/codex/threads/')||e.machine==='217'),'no session read goes to 218 (only its list is polled for the switch)');
+  assert.deepEqual(errors,[]);
+ }finally{await context.close()}
+}
+
 async function withoutIndexedDb(browser){
  const {context,page,errors}=await start(browser,[thread(1)]);
  try{
@@ -232,6 +290,7 @@ async function withoutIndexedDb(browser){
   await localCache(browser);
   await withoutIndexedDb(browser);
   await backgroundPrefetch(browser);
-  console.log('PASS: switching back syncs before the stream reconnects and again after; a reload requests the open session with the list, once; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out; running, unread and recent sessions are prefetched 8 per round, 2 at a time, only while visible');
+  await twoMachines(browser);
+  console.log('PASS: switching back syncs before the stream reconnects and again after; a reload requests the open session with the list, once; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out; running, unread and recent sessions are prefetched 8 per round, 2 at a time, only while visible; with two machines prefetches follow the machine on screen and stop at a switch');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
