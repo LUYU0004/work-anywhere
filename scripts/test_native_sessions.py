@@ -175,7 +175,8 @@ class NativeTests(unittest.TestCase):
 
     def _gemini_store(self, directory, conv, indexed, rows, full=None):
         """A fake Antigravity store: search index rows (step, role, text), the live transcript, and
-        transcript_full.jsonl with the same rows line for line, where full {line: content} is not cut."""
+        transcript_full.jsonl with the same rows line for line. full {line: value} gives what is not cut
+        there: a string is the whole content, a dict replaces fields (such as raw tool_calls)."""
         import sqlite3
         base = Path(directory)
         (base / 'conversations').mkdir(exist_ok=True)
@@ -194,7 +195,8 @@ class NativeTests(unittest.TestCase):
         log_dir.mkdir(parents=True)
         (log_dir / 'transcript.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8')
         if full:
-            whole = [{**{k: v for k, v in r.items() if k != 'truncated_fields'}, **({'content': full[i]} if i in full else {})} for i, r in enumerate(rows)]
+            whole = [{**{k: v for k, v in r.items() if k != 'truncated_fields'},
+                      **((full[i] if isinstance(full[i], dict) else {'content': full[i]}) if i in full else {})} for i, r in enumerate(rows)]
             (log_dir / 'transcript_full.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in whole), encoding='utf-8')
         return {'id': conv, 'native_id': conv, 'provider': 'gemini', 'native_path': str(native_path), 'messages': []}
 
@@ -270,6 +272,43 @@ class NativeTests(unittest.TestCase):
             item['messages'] = [{'id': 'j:user', 'role': 'user', 'text': prompt},
                                 {'id': 'j:reply', 'role': 'assistant', 'text': '好的', 'phase': 'final_answer'}]
             self.assertEqual([m['id'] for m in native.gemini_history(item)], ['j:user', 'j:reply'])
+
+    def test_gemini_history_unquotes_tool_arguments(self):
+        # transcript.jsonl stores each tool argument as a JSON-encoded string.
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n看一下\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                    {'name': 'read_file', 'args': {'Path': '"/etc/hostname"'}},
+                    {'name': 'run_command', 'args': {'CommandLine': '"echo \\"hi\\""', 'WaitMsBeforeAsync': '5000'}},
+                    {'name': 'run_command', 'args': {'CommandLine': 'plain text'}}]}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-args', [], rows)
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'],
+                         ['▶ read_file · hostname', '$ echo "hi"', '$ plain text'])
+
+    def test_gemini_history_takes_cut_tool_arguments_whole_from_the_full_transcript(self):
+        # A long argument (a file being written) is cut in transcript.jsonl; transcript_full.jsonl
+        # keeps the tool call whole, with its arguments as they are rather than JSON-encoded.
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n写个脚本\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'truncated_fields': ['tool_calls'], 'tool_calls': [
+                    {'name': 'run_command', 'args': {'CommandLine': '"\\"/venv/bin/python\\" audit.py\n<truncated 900 bytes>'}}]}]
+        whole_calls = [{'name': 'run_command', 'args': {'CommandLine': '"/venv/bin/python" audit.py --all'}}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-cut-args', [], rows, {1: {'tool_calls': whole_calls}})
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'], ['$ "/venv/bin/python" audit.py --all'])
+
+    def test_gemini_history_drops_prompt_and_note_steps_the_bridge_once_saved_as_commands(self):
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n跑一下\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '好了'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-old', [], rows)
+            item['messages'] = [{'id': 'j:user', 'role': 'user', 'text': '跑一下'},
+                                {'id': 'j:cmd:0', 'role': 'command', 'phase': 'command', 'text': '▶ user_input'},
+                                {'id': 'j:cmd:1', 'role': 'command', 'phase': 'command', 'text': '▶ system_message'},
+                                {'id': 'j:cmd:2', 'role': 'command', 'phase': 'command', 'text': '▶ read_file'},
+                                {'id': 'j:step:3', 'role': 'assistant', 'phase': 'final_answer', 'text': '好了'}]
+            self.assertEqual([m['id'] for m in native.gemini_history(item)], ['j:user', 'j:cmd:2', 'j:step:3'])
 
     def test_gemini_history_takes_steps_before_the_transcript_from_the_index(self):
         rows = [{'step_index': 4, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n第二轮\n</USER_REQUEST>'},

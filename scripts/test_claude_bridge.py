@@ -166,6 +166,44 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-2]['text'], 'ok')
 
+    def test_gemini_turn_keeps_real_tool_calls_with_their_commands(self):
+        # Events as agy 2026-12 sends them: the command and its output sit in tool_info, and the
+        # user_input / system_message steps are the prompt and notes, not actions.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        def step(index, step_type, state='DONE', **extra):
+            return {'event': 'step_update', 'step_update': {'conversation_id': 'g', 'step_index': index, 'step_type': step_type, 'state': state, **extra}}
+        events = [
+            {'event': 'init', 'conversation_id': 'g'},
+            step(0, 'user_input'),
+            step(1, 'system_message'),
+            step(2, 'agent_response', 'ACTIVE', text_delta='先看一下'),
+            step(2, 'agent_response'),
+            step(3, 'tool', 'ACTIVE', tool_name='run_command', tool_info={'name': 'run_command', 'parameters': {'CommandLine': 'echo raw-test'}}),
+            step(3, 'tool', tool_name='run_command', tool_info={'name': 'run_command', 'parameters': {'CommandLine': 'echo raw-test'},
+                                                                'output': 'Command exited with code 0.\n\nCommand output:\nraw-test\r\n'}),
+            step(4, 'tool', 'ACTIVE', tool_name='read_file', tool_info={'name': 'read_file', 'parameters': {'Path': '/etc/hostname'}}),
+            step(4, 'tool', tool_name='read_file', tool_info={'name': 'read_file', 'parameters': {'Path': '/etc/hostname'}, 'output': '1 lines, 13 bytes'}),
+            step(5, 'agent_response', 'ACTIVE', text_delta='done'),
+            step(5, 'agent_response'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'done'}},
+        ]
+        def process(*args, **kwargs):
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e, ensure_ascii=False) for e in events))
+                def wait(self): return 0
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=process):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        messages = b.STATE['threads'][new['thread_id']]['messages']
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'],
+                         ['$ echo raw-test\nCommand exited with code 0.\n\nCommand output:\nraw-test', '▶ read_file · hostname'])
+        self.assertEqual([(m['role'], m['text']) for m in messages if m['role'] == 'assistant'], [('assistant', '先看一下'), ('assistant', 'done')])
+
     def _desktop_gemini_thread(self):
         b = self.bridge
         base = Path(self.tmp.name) / 'antigravity'

@@ -70,12 +70,13 @@ def antigravity_transcript_path(item):
 
 
 def _is_truncated(row):
-    """transcript.jsonl shortens long prompts and replies; transcript_full.jsonl keeps them whole."""
-    return row.get('type') in ('USER_INPUT', 'PLANNER_RESPONSE') and 'content' in (row.get('truncated_fields') or [])
+    """transcript.jsonl shortens long prompts, replies and tool arguments; transcript_full.jsonl keeps them whole."""
+    return (row.get('type') in ('USER_INPUT', 'PLANNER_RESPONSE')
+            and bool({'content', 'tool_calls'} & set(row.get('truncated_fields') or [])))
 
 
-def _full_transcript_contents(transcript_path, wanted):
-    """Whole content for {line: step} of transcript.jsonl, from the same lines of transcript_full.jsonl.
+def _full_transcript_rows(transcript_path, wanted):
+    """The rows of transcript_full.jsonl at {line: step} of transcript.jsonl.
 
     Antigravity writes the two files line for line; the step check guards against a pair that is not.
     """
@@ -92,13 +93,28 @@ def _full_transcript_contents(transcript_path, wanted):
                         row = json.loads(text)
                     except ValueError:
                         row = None
-                    if isinstance(row, dict) and row.get('step_index') == wanted[index] and row.get('content'):
-                        found[index] = str(row['content'])
+                    if isinstance(row, dict) and row.get('step_index') == wanted[index]:
+                        found[index] = row
                 if index >= last:
                     break
     except OSError:
         pass
     return found
+
+
+def _unquote_tool_args(args):
+    """transcript.jsonl stores each tool argument as a JSON-encoded string, such as "\\"/etc/hostname\\""."""
+    if not isinstance(args, dict):
+        return args
+    decoded = {}
+    for name, value in args.items():
+        if isinstance(value, str) and len(value) >= 2 and value[0] == value[-1] == '"':
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        decoded[name] = value
+    return decoded
 
 
 def _parse_antigravity_transcript_row(row, thread_id, line, full):
@@ -108,7 +124,11 @@ def _parse_antigravity_transcript_row(row, thread_id, line, full):
     if row.get('step_index') is None:
         return records
     key = f'{thread_id}:line:{line}'
-    content = full.get(line) or row.get('content')
+    whole = full.get(line) or {}
+    content = whole.get('content') or row.get('content')
+    # transcript.jsonl JSON-encodes each tool argument and may cut it; the full file keeps them as they are.
+    tool_calls = whole.get('tool_calls') or [{**tc, 'args': _unquote_tool_args(tc.get('args'))}
+                                             for tc in row.get('tool_calls') or [] if isinstance(tc, dict)]
     typ = row.get('type')
     if typ == 'USER_INPUT':
         text = extract_antigravity_user_text(content)
@@ -116,10 +136,10 @@ def _parse_antigravity_transcript_row(row, thread_id, line, full):
             records.append({'id': key, 'role': 'user', 'text': text[:30000], 'phase': None, '_order': line})
     elif typ == 'PLANNER_RESPONSE':
         if isinstance(content, str) and content.strip():
-            has_tools = bool(row.get('tool_calls'))
+            has_tools = bool(tool_calls)
             records.append({'id': key, 'role': 'assistant', 'text': content.strip()[:30000],
                             'phase': 'commentary' if has_tools else 'final_answer', '_order': line})
-        for idx, tc in enumerate(row.get('tool_calls') or []):
+        for idx, tc in enumerate(tool_calls):
             if not isinstance(tc, dict):
                 continue
             records.append({'id': f'{key}:tool:{idx}', 'role': 'command', 'text': format_tool_summary(tc.get('name'), tc.get('args')),
@@ -141,7 +161,7 @@ def _parse_antigravity_lines(lines, thread_id, transcript_path):
             continue
         if isinstance(row, dict):
             rows.append((line, row))
-    full = _full_transcript_contents(transcript_path, {line: row.get('step_index') for line, row in rows if _is_truncated(row)})
+    full = _full_transcript_rows(transcript_path, {line: row.get('step_index') for line, row in rows if _is_truncated(row)})
     return [rec for line, row in rows for rec in _parse_antigravity_transcript_row(row, thread_id, line, full)]
 
 
@@ -663,7 +683,7 @@ def codex_binary():
 GEMINI_CLI_STORE = 'antigravity-cli'
 # Listed with every Gemini thread. Bump it when Gemini history ids or contents change shape:
 # the page then replaces its saved copies instead of mixing them with the new ones.
-GEMINI_HISTORY_REV = 2
+GEMINI_HISTORY_REV = 3
 
 
 def _gemini_first_prompt(transcript):
@@ -789,7 +809,8 @@ def gemini_history(item):
     # The bridge keeps its own copy of the turns it ran (with command output), which replaces
     # those turns as read from Antigravity. Match bridge user prompts against the tail of the
     # records so repeating a short prompt like "继续" never truncates earlier turns.
-    own = item.get('messages', [])
+    # Before 2026-12-06 the bridge saved agy's prompt and note steps as commands too.
+    own = [m for m in item.get('messages', []) if not (m['role'] == 'command' and m.get('text') in ('▶ user_input', '▶ system_message'))]
     own_users = [_prompt_key(m['text']) for m in own if m['role'] == 'user' and m.get('text')]
     if own_users and records:
         record_user_positions = [(i, _prompt_key(m['text'])) for i, m in enumerate(records) if m['role'] == 'user']

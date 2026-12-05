@@ -732,6 +732,7 @@ def execute(job):
             process.stdin.close()
             gemini_steps = {}
             gemini_cmd_steps = {}
+            gemini_cmd_streamed = set()
             claude_stream_seq = 0
             claude_stream_id = None
             claude_has_text = False
@@ -770,16 +771,25 @@ def execute(job):
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
                                     emit_stream_done(thread_id, msg_id, phase='commentary')
-                        elif step_type:
+                        # The prompt and the notes agy adds for the model are steps too; only actions are commands.
+                        elif step_type and step_type not in ('user_input', 'system_message'):
                             msg_id = f"{job['id']}:cmd:{step_index}"
                             chunk = ANSI_ESCAPE.sub('', su.get('output_delta') or su.get('text_delta') or '')
+                            tool_info = su.get('tool_info') or {}
                             if step_index not in gemini_cmd_steps:
-                                header = native_sessions.format_tool_summary(su.get('tool_name') or step_type, su)
+                                header = native_sessions.format_tool_summary(su.get('tool_name') or step_type, tool_info.get('parameters') or su)
                                 gemini_cmd_steps[step_index] = header
                                 emit_stream_delta(thread_id, msg_id, header + ('\n' if chunk else ''), phase='command', role='command')
                             if chunk:
+                                gemini_cmd_streamed.add(step_index)
                                 gemini_cmd_steps[step_index] = (gemini_cmd_steps[step_index] + '\n' + chunk)[-4000:]
                                 emit_stream_delta(thread_id, msg_id, chunk, phase='command', role='command')
+                            # agy hands over a shell command's output whole, in tool_info, when it finishes.
+                            output = ANSI_ESCAPE.sub('', str(tool_info.get('output') or '')).replace('\r\n', '\n').strip()
+                            if (su.get('state') == 'DONE' and output and step_index not in gemini_cmd_streamed
+                                    and gemini_cmd_steps[step_index].startswith('$ ')):
+                                gemini_cmd_steps[step_index] += '\n' + output[-2000:]
+                                emit_stream_delta(thread_id, msg_id, '\n' + output[-2000:], phase='command', role='command')
                             if su.get('state') == 'DONE':
                                 final_cmd = gemini_cmd_steps.pop(step_index, '').strip()
                                 if final_cmd:
