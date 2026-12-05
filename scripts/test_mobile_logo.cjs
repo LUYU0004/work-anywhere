@@ -16,6 +16,7 @@ const GEMINI='rgb(66, 133, 244)',CLASSIC='rgb(30, 113, 80)';
  });
  const mark=selector=>page.evaluate(selector=>{const s=getComputedStyle(document.querySelector(selector),'::before');return {content:s.content,image:s.backgroundImage,colour:s.backgroundColor,shadow:s.boxShadow,mask:s.maskImage||s.webkitMaskImage,width:s.width,height:s.height}},selector);
  const token=name=>page.evaluate(name=>getComputedStyle(document.documentElement).getPropertyValue(name).trim(),name);
+ const favicon=()=>page.evaluate(()=>document.getElementById('favicon')?.href||'');
  const choose=async value=>{await page.click('#settingsButton');await page.locator(`#settingsDialog input[name="theme"][value="${value}"]`).check();await page.click('#settingsClose');};
  const expectLogo=async(colour,label)=>{
   for(const selector of ['.brand','#empty']){
@@ -30,6 +31,8 @@ const GEMINI='rgb(66, 133, 244)',CLASSIC='rgb(30, 113, 80)';
 
  await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
  await expectLogo(GEMINI,'gemini-light');
+ assert.ok((await favicon()).startsWith('data:image/svg+xml'),'the page has an SVG tab icon');
+ assert.ok((await favicon()).includes('4285f4'),'the tab icon starts with the Gemini gradient');
  assert.deepEqual([(await mark('.brand')).width,(await mark('.brand')).height],['30px','30px']);
  assert.deepEqual([(await mark('#empty')).width,(await mark('#empty')).height],['52px','52px']);
  assert.equal(await token('--brand-gradient'),'','the old W gradient is gone');
@@ -39,6 +42,15 @@ const GEMINI='rgb(66, 133, 244)',CLASSIC='rgb(30, 113, 80)';
  await expectLogo(GEMINI,'gemini-dark');
  await choose('classic');
  await expectLogo(CLASSIC,'classic');
+ assert.ok((await favicon()).includes('1e7150'),'the tab icon turns green with the classic theme');
+ await page.reload();await page.waitForSelector('.project summary');
+ assert.ok((await favicon()).includes('1e7150'),'a reload in classic starts with the green tab icon');
+ await page.emulateMedia({colorScheme:'dark'});
+ await choose('auto');
+ assert.ok((await favicon()).includes('4285f4'),'auto mode uses the Gemini tab icon');
+ await page.emulateMedia({colorScheme:'light'});
+ await page.waitForFunction(()=>document.documentElement.dataset.theme==='gemini-light');
+ assert.ok((await favicon()).includes('4285f4'),'and keeps it when the system turns light');
  await choose('gemini-light');
  await expectLogo(GEMINI,'back to gemini-light');
  assert.deepEqual(errors,[]);
