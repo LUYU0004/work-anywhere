@@ -929,6 +929,91 @@ class BridgeTests(unittest.TestCase):
         replies = [m['text'] for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'assistant']
         self.assertEqual(replies, ['Main answer'])
 
+    def _codex_app_server(self, after_turn, sent):
+        """A codex app-server stand-in: answers the handshake, then prints after_turn's events once a turn starts."""
+        import queue as queue_module
+        out = queue_module.Queue()
+        class FakeCodex:
+            pid = 0
+            stderr = io.StringIO('')
+            def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
+            def write(self, data):
+                for raw in data.splitlines():
+                    msg = json.loads(raw); sent.append(msg)
+                    method = msg.get('method')
+                    if method == 'initialize': out.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method in ('thread/start', 'thread/resume'):
+                        out.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-t'}}}))
+                    elif method == 'thread/unarchive': out.put(json.dumps({'id': msg['id'], 'result': {}}))
+                    elif method == 'turn/start':
+                        out.put(json.dumps({'id': 3, 'result': {'turn': {'id': 'turn-main'}}}))
+                        for event in after_turn:
+                            out.put(json.dumps(event))
+                        out.put(None)
+            def flush(self): pass
+            def close(self): self.done = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.done else None
+        return FakeCodex
+
+    def _codex_thread(self, **fields):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'task', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            b.STATE['threads'][new['thread_id']].update(fields)
+        return new
+
+    def test_codex_subagent_events_do_not_end_or_answer_the_turn(self):
+        # The app-server sends a subagent's events on the same connection under the subagent's thread id.
+        b = self.bridge
+        new = self._codex_thread()
+        done = lambda thread, turn, status='completed': {'method': 'turn/completed', 'params': {'threadId': thread, 'turn': {'id': turn, 'status': status}}}
+        said = lambda thread, text, iid: {'method': 'item/completed', 'params': {'threadId': thread, 'item': {'type': 'agentMessage', 'id': iid, 'text': text}}}
+        run = {'method': 'item/completed', 'params': {'threadId': 'codex-t', 'item': {
+            'type': 'commandExecution', 'id': 'exec-1', 'command': 'pytest', 'aggregatedOutput': 'ok', 'exitCode': 0}}}
+        events = [said('sub-1', 'subagent report', 'm1'), done('sub-1', 'turn-sub'),
+                  {'method': 'error', 'params': {'threadId': 'sub-1', 'error': {'message': 'sub failed'}, 'willRetry': False}},
+                  run, said('codex-t', 'Main answer', 'm2'), done('codex-t', 'turn-main')]
+        sent = []
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_app_server(events, sent)()):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+        messages = b.STATE['threads'][new['thread_id']]['messages']
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'assistant'], ['Main answer'])
+        self.assertEqual([(m['id'], m['text']) for m in messages if m['role'] == 'command'], [('cmd:exec-1', '$ pytest\nok')])
+
+    def test_an_archived_codex_thread_is_unarchived_before_it_resumes(self):
+        b = self.bridge
+        new = self._codex_thread(resumable=True, archived=True, native_id='codex-old')
+        sent = []
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_app_server(
+                 [{'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-main', 'status': 'completed'}}}], sent)()):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        methods = [m.get('method') for m in sent if m.get('method')]
+        self.assertLess(methods.index('thread/unarchive'), methods.index('thread/resume'))
+        self.assertEqual([m['params'] for m in sent if m.get('method') == 'thread/unarchive'], [{'threadId': 'codex-old'}])
+        self.assertFalse(b.STATE['threads'][new['thread_id']]['archived'])
+
+    def test_a_codex_thread_open_in_vs_code_is_refused_with_a_clear_reason(self):
+        # Codex will not open a thread another window holds; say so instead of failing with its English error.
+        b = self.bridge
+        new = self._codex_thread(native_id='codex-busy')
+        b.STATE['jobs'][new['job_id']]['status'] = 'completed'
+        home = Path(self.tmp.name) / 'home'
+        (home / '.codex/thread-writer-locks').mkdir(parents=True)
+        (home / '.codex/thread-writer-locks/codex-busy.lock').write_text('')
+        with patch.object(b.native_sessions, 'HOME', home):
+            with self.assertRaises(RuntimeError) as caught:
+                self.submit(new['thread_id'])
+            self.assertIn('VS Code', str(caught.exception))
+            # While this bridge's own task holds the lock, a queued message is fine.
+            b.STATE['jobs'][new['job_id']]['status'] = 'running'
+            self.submit(new['thread_id'], mode='queue')
+        self.assertEqual(b.codex_error('thread codex-busy already has an active writer'), b.CODEX_OPEN_ELSEWHERE)
+
     def test_a_job_has_no_time_limit(self):
         # Tasks can run for hours or days; the bridge never stops one on a timer.
         b = self.bridge

@@ -114,6 +114,47 @@ class NativeTests(unittest.TestCase):
             titles = {item['id']: item['title'] for item in native.discover() if item['provider'] == 'codex'}
             self.assertEqual(titles, {'t1': '检查网页的 bug', 't2': 'Codex 会话'})
 
+    def test_codex_history_and_tail_show_command_rows_like_the_live_run(self):
+        # Commands come from the item_completed records, under the id the live run uses (cmd:<item id>).
+        done = lambda item: {'type': 'event_msg', 'payload': {'type': 'item_completed', 'thread_id': 't', 'item': item}}
+        rows = [{'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': 'Check'}]}},
+                {'type': 'response_item', 'payload': {'type': 'custom_tool_call', 'name': 'exec', 'input': 'ls -la'}},
+                done({'type': 'CommandExecution', 'id': 'exec-1', 'command': ['/bin/bash', '-lc', 'ls -la'],
+                      'aggregated_output': '\x1b[1mout\x1b[0m\n', 'exit_code': 1}),
+                done({'type': 'FileChange', 'id': 'exec-2', 'changes': {'/x/app.py': {}}, 'status': 'completed'}),
+                done({'type': 'Reasoning', 'id': 'r-1'}),
+                {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Done'}]}}]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rollout.jsonl'
+            path.write_text(json.dumps(rows[0]) + '\n')
+            item = {'id': 't', 'provider': 'codex', 'native_path': str(path), 'native_id': 't'}
+            state = {}
+            native.tail_native(item, state)
+            with path.open('a') as handle:
+                handle.write(''.join(json.dumps(r) + '\n' for r in rows[1:]))
+            history = native.history(item)
+            tail, _ = native.tail_native(item, state)
+        expected = [('cmd:exec-1', '$ /bin/bash -lc ls -la\nout\n[exit 1]'), ('cmd:exec-2', native.format_tool_summary('fileChange', rows[3]['payload']['item']))]
+        self.assertEqual([(m['id'], m['text']) for m in history if m['role'] == 'command'], expected)
+        self.assertEqual([(m['id'], m['text']) for m in tail if m['role'] == 'command'], expected)
+        self.assertEqual(native.codex_user_text('# Context from my IDE setup:\n\n## Active file: a.md\n\n## My request for Codex:\n查一下关键词'), '查一下关键词')
+
+    def test_a_codex_thread_open_in_vs_code_is_marked(self):
+        # Codex keeps ~/.codex/thread-writer-locks/<id>.lock while a window has the thread open.
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            (Path(directory) / 'proj').mkdir()
+            (Path(directory) / '.codex' / 'thread-writer-locks').mkdir(parents=True)
+            with closing(sqlite3.connect(Path(directory) / '.codex/state_5.sqlite')) as db, db:
+                db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT)')
+                db.executemany('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)', [(t, str(Path(directory) / 'proj'), t, 1, 'gpt', 0, 'vscode', None) for t in ('open', 'closed')])
+            (Path(directory) / '.codex/thread-writer-locks/open.lock').write_text('')
+            found = {i['id']: i.get('local_open') for i in native.discover() if i['provider'] == 'codex'}
+            self.assertEqual(found, {'open': True, 'closed': False})
+            self.assertTrue(native.codex_thread_open('open'))
+            self.assertFalse(native.codex_thread_open('closed'))
+
     def test_home_scope(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
             self.assertIsNone(native.allowed_root('/tmp/unrelated'))

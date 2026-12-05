@@ -36,6 +36,7 @@ ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT), state_file=STATE_FILE.with_
 GEMINI_ACCOUNT = GeminiAccount(CONFIG['gemini'], str(ROOT)) if GEMINI and CONFIG.get('gemini') else None
 CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
+CODEX_OPEN_ELSEWHERE = '这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。'
 STOP_GRACE = 10  # seconds a stopped task gets to exit before it is killed
 RUNNING = {}  # job id -> {'process': Popen, 'interrupt': callable or None}, for stopping a task
 MAX_FINISHED_JOBS = 200
@@ -304,6 +305,8 @@ def refresh_native():
                             source['provider'] == 'claude'
                             and source['updated_at'] <= item.get('bridge_finished_at', 0) + 1)):
                         value = False
+                    if field == 'local_open' and value and active:
+                        value = False  # this bridge's own task holds the session
                     if item.get(field) != value:
                         item[field] = value
                         changed_threads.add(item['id'])
@@ -483,6 +486,10 @@ def submit(thread_id, payload, project=None):
         raise RuntimeError('这条会话在 Antigravity（VS Code）中创建，网页无法直接续接，请用「在网页继续」新开会话')
     if thread_id and STATE['threads'][thread_id].get('external_active'):
         raise RuntimeError('这条会话正在本机工具中运行，请等待完成后再续聊')
+    if (thread_id and STATE['threads'][thread_id].get('provider') == 'codex'
+            and not any(j['thread_id'] == thread_id and j['status'] in ('running', 'waiting') for j in STATE['jobs'].values())
+            and native_sessions.codex_thread_open(STATE['threads'][thread_id].get('native_id'))):
+        raise RuntimeError(CODEX_OPEN_ELSEWHERE)
     if thread_id and payload.get('mode', 'immediate') == 'immediate' and any(
         j['thread_id'] == thread_id and j['status'] in ('running', 'waiting') for j in STATE['jobs'].values()
     ):
@@ -579,7 +586,16 @@ def execute(job):
             send_rpc({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {
                 'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}})
             send_rpc({'method': 'initialized'})
-            codex_thread_id = native_id
+            codex_thread_id, turn_id = native_id, None
+            def open_thread():
+                params = {'cwd': str(cwd), 'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
+                if job['model'] != 'default':
+                    params['model'] = job['model']
+                if resume:
+                    params['threadId'] = native_id
+                    send_rpc({'id': 2, 'method': 'thread/resume', 'params': params})
+                else:
+                    send_rpc({'id': 2, 'method': 'thread/start', 'params': params})
             for line in process.stdout:
                 try:
                     event = json.loads(line)
@@ -596,14 +612,19 @@ def execute(job):
                     if 'error' in event:
                         result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
-                    params = {'cwd': str(cwd), 'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
-                    if job['model'] != 'default':
-                        params['model'] = job['model']
-                    if resume:
-                        params['threadId'] = native_id
-                        send_rpc({'id': 2, 'method': 'thread/resume', 'params': params})
+                    if resume and item.get('archived'):
+                        # Codex refuses to resume an archived thread; continuing it from the web unarchives it.
+                        send_rpc({'id': 7, 'method': 'thread/unarchive', 'params': {'threadId': native_id}})
                     else:
-                        send_rpc({'id': 2, 'method': 'thread/start', 'params': params})
+                        open_thread()
+                    continue
+                if event.get('id') == 7:
+                    if 'error' in event:
+                        result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
+                        break
+                    with LOCK:
+                        item['archived'] = False
+                    open_thread()
                     continue
                 if event.get('id') == 2:
                     if 'error' in event:
@@ -640,12 +661,14 @@ def execute(job):
                     continue
                 method = event.get('method')
                 params = event.get('params') or {}
+                if params.get('threadId') not in (None, codex_thread_id):
+                    continue  # a subagent's events come on the same connection under its own thread id
                 if method == 'item/started':
                     sitem = params.get('item') or {}
                     stype = sitem.get('type')
                     if stype == 'commandExecution':
                         item_id = sitem.get('id') or 'cmd'
-                        msg_id = job['id'] + ':cmd:' + item_id
+                        msg_id = 'cmd:' + item_id  # the id its history row has
                         cmd = sitem.get('command') or ''
                         if isinstance(cmd, list):
                             cmd = ' '.join(str(x) for x in cmd)
@@ -653,11 +676,11 @@ def execute(job):
                             emit_stream_delta(thread_id, msg_id, '$ ' + str(cmd).strip()[:1000] + '\n', phase='command', role='command')
                     elif stype == 'fileChange':
                         item_id = sitem.get('id') or 'file'
-                        msg_id = job['id'] + ':cmd:' + item_id
+                        msg_id = 'cmd:' + item_id  # the id its history row has
                         emit_stream_delta(thread_id, msg_id, native_sessions.format_tool_summary('fileChange', sitem), phase='command', role='command')
                 elif method == 'item/commandExecution/outputDelta':
                     item_id = params.get('itemId') or 'cmd'
-                    msg_id = job['id'] + ':cmd:' + item_id
+                    msg_id = 'cmd:' + item_id
                     chunk = ANSI_ESCAPE.sub('', params.get('delta') or '')
                     if chunk:
                         emit_stream_delta(thread_id, msg_id, chunk, phase='command', role='command')
@@ -683,20 +706,8 @@ def execute(job):
                         emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
                     elif ctype == 'commandExecution':
                         item_id = citem.get('id') or 'cmd'
-                        msg_id = job['id'] + ':cmd:' + item_id
-                        cmd = citem.get('command') or ''
-                        if isinstance(cmd, list):
-                            cmd = ' '.join(str(x) for x in cmd)
-                        out = ANSI_ESCAPE.sub('', citem.get('aggregatedOutput') or '').strip()
-                        exit_code = citem.get('exitCode')
-                        parts = []
-                        if cmd:
-                            parts.append('$ ' + str(cmd).strip()[:1000])
-                        if out:
-                            parts.append(out[-3000:])
-                        if exit_code not in (None, 0):
-                            parts.append(f'[exit {exit_code}]')
-                        summary = '\n'.join(parts)[:4000]
+                        msg_id = 'cmd:' + item_id  # the id its history row has
+                        summary = native_sessions.codex_command(citem) or ''
                         if summary:
                             with LOCK:
                                 item['messages'].append({'id': msg_id, 'role': 'command',
@@ -705,11 +716,13 @@ def execute(job):
                         emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
                     elif ctype == 'fileChange':
                         item_id = citem.get('id') or 'file'
-                        msg_id = job['id'] + ':cmd:' + item_id
-                        summary = native_sessions.format_tool_summary('fileChange', citem)
+                        msg_id = 'cmd:' + item_id  # the id its history row has
+                        summary = native_sessions.codex_command(citem)
                         emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
                 elif method == 'turn/completed':
                     turn_info = params.get('turn') or {}
+                    if turn_id and turn_info.get('id') not in (None, turn_id):
+                        continue  # another turn than the one this task started
                     status = turn_info.get('status')
                     err_obj = turn_info.get('error') or {}
                     result = {'is_error': status != 'completed',
@@ -930,7 +943,7 @@ def execute(job):
                 errors = result.get('errors')
                 detail = (result.get('error') or ('; '.join(map(str, errors)) if isinstance(errors, list) else '')
                           or (result.get('result') if result.get('is_error') and isinstance(result.get('result'), str) else ''))
-            detail = detail or (stderr_tail[-1] if stderr_tail else '')
+            detail = codex_error(detail or (stderr_tail[-1] if stderr_tail else ''))
             detail = detail.strip()[:180] if isinstance(detail, str) else ''
             if detail:
                 raise RuntimeError(f'AI 执行未成功：{detail}')
@@ -976,6 +989,11 @@ def execute(job):
             item['messages'].append({'id': job['id'] + ':end', 'role': 'system', 'phase': phase, 'text': text,
                                      'completed_at': time.time()})
             save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+
+
+def codex_error(text):
+    """Codex's own error text, or a clear reason for the one users hit: the thread is open in another window."""
+    return CODEX_OPEN_ELSEWHERE if 'active writer' in str(text) else text
 
 
 def interrupt_job(handle):

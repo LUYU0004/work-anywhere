@@ -438,3 +438,29 @@ Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.
 验证：新增 4 项 Python 测试和浏览器检查，均先确认修改前失败；Python 测试 132 项、全部浏览器测试通过；79 个会话增量读取与整份读取 0 处不一致，最大 27MB 会话首次读取约 0.5 秒（与之前相同）。
 
 已部署（2026-12-06）：main（`d5fd7b5`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T061547-history-sync`）；217 由 `deploy-bridge-when-idle.sh d5fd7b5 history-sync` 在空闲时替换。网页发布前确认线上文件都与 `9a5f52a` 一致，云端备份 `jonty-20261206T061609-a2e445`。
+
+## 2026-12-06 Codex 接入检查与第一批修复
+
+全面检查：217、218 的桥接和云端文件都与 main（`0fc8c47`）一致，重启后无错误日志；用线上代码读取 217 的 156 个会话、218 的 18 个会话均无报错。审查代理用真实的 Codex 0.174.0-alpha.17 在隔离的 Codex 目录里复现了以下问题（脚本在 `/tmp/codexreview/`）。
+
+本批修复（main `7a00b98`）：
+
+- 子代理：app-server 在同一连接上发子代理的事件（带子代理自己的 `threadId`），第一个子代理的 `turn/completed` 会让网页任务提前结束、主代理被关掉，子代理的回复变成最终答案。现在只处理本会话线程的事件，`turn/completed` 还要对上 `turn/start` 返回的 turn id。
+- 命令记录：Codex 历史和实时追踪从 rollout 的 `event_msg/item_completed`（`CommandExecution`、`FileChange`）生成命令消息，编号 `cmd:<条目 id>`，与网页实时运行时一致（以前是 `<任务>:cmd:<条目>`），文字由 `native_sessions.codex_command()` 统一生成。217 上 61 个会话补回 3659 条；没有 `item_completed` 的旧格式会话（21 个）仍无命令。
+- 已归档的线程：续聊前先发 `thread/unarchive`。
+- VS Code 开着的线程：Codex 打开线程时持有 `~/.codex/thread-writer-locks/<id>.lock`。有锁且不是本桥接的任务时标 `local_open`，网页提示需先在电脑上关掉；`submit()` 直接拒绝并说明原因；运行中遇到 `active writer` 错误也显示同样的中文说明。
+- IDE 包装的「## My request for Codex:」写法。
+
+验证：新增 2 项 native、3 项桥接测试和一项浏览器检查，均先确认修改前失败；Python 测试 137 项、浏览器测试通过。`scripts/test_mobile_scroll_position.cjs` 在机器高负载（load 43）时偶发失败（差 26px），在未改动的 main 上同样 3 次失败 1 次，与本次无关。
+
+已部署（2026-12-06）：218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T072718-codex-fixes`）；217 由 `deploy-bridge-when-idle.sh 7a00b98 codex-fixes` 在空闲时替换。网页发布前确认线上文件都与 `0fc8c47` 一致，云端备份 `jonty-20261206T072741-042afa`。
+
+第二批待做：子代理汇报（`agent_message`，无 role）显示为最终回复；旧会话最终回复带 `<oai-mem-citation>` 显示两遍；线程在 rollout 写出前就标为可续接；标题不用 `name`、可跨多行；停止的轮次无「已中断」、`<turn_aborted>` 显示为用户消息；网页任务刚结束约 4 秒误显示为电脑上运行中。
+
+## 2026-12-06 工具切换按钮上显示各工具的新回复和运行中
+
+CLI 工作区的工具切换（Codex / Gemini / Claude Code）每个按钮右上角显示角标：蓝色数字是这台机器上该工具有新回复、尚未查看的会话数，绿色闪烁圆点表示该工具有任务在运行；规则与「已结束 · 未读」「正在运行」分区相同（`completionUnread`、`isRunning`），当前工具也显示。悬停和读屏文字如「Claude Code · 1 条新回复 · 1 个运行中」。`renderToolBadges()` 在每次 `renderSidebar()` 末尾更新；角标绝对定位在按钮角上，不挤占工具名（第一版放在文字后面，1280 宽度下工具名被截成「C…」，改为角标）。其他机器的情况仍在机器按钮上。
+
+验证：新增 `scripts/test_mobile_tool_badges.cjs`（修改前失败），全部浏览器测试和 Python 测试 137 项通过；亮色、暗色 390 与 1280 宽度截图检查。`scripts/test_mobile_scroll_position.cjs` 在高负载下偶发失败（差 26px），改动前的 `3acb712` 跑 4 次全过、改动后 4 次失败 1 次，与此前在 `0fc8c47` 上看到的同一失败一致，本改动不涉及聊天区滚动。
+
+已部署（2026-12-06）：main（`f2fd6ea`）用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `3acb712` 一致，云端备份 `jonty-20261206T073907-1f620b`。只改网页，桥接不变。

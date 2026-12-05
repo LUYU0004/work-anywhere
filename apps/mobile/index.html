@@ -306,6 +306,8 @@
     .machine-dot{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--line-strong);vertical-align:middle}.machine-dot[data-state=online]{background:var(--ok-dot)}.machine-dot[data-state=offline]{background:var(--warn)}.machine-dot[data-state=pending]{animation:stream-pulse 1.2s ease-in-out infinite}
     .provider-switch button span{min-width:0;overflow:hidden;text-overflow:ellipsis}
     .provider-switch button:disabled{opacity:.4}
+    .provider-switch button{position:relative}.provider-switch .tool-flags{position:absolute;top:-5px;right:0;display:flex;align-items:center;gap:3px;pointer-events:none;overflow:visible}
+    .provider-switch .tool-unread{min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--on-accent);border:2px solid var(--seg-track);box-sizing:content-box;font-size:10px;font-weight:700;line-height:16px;text-align:center;overflow:visible}.provider-switch .tool-running{width:7px;height:7px;border-radius:50%;background:var(--ok-dot);border:2px solid var(--seg-track);animation:stream-pulse 1.2s ease-in-out infinite}
     .provider-switch [data-provider="claude"] svg{color:var(--prov-claude)}
     .provider-switch [data-provider="gemini"] svg{color:var(--prov-gemini)}
     .session-search{position:relative;margin:0 16px 8px}
@@ -1172,6 +1174,8 @@
     $('terminalNote').classList.toggle('hidden',!terminal);
     // An idle window on the computer keeps the conversation as it last saw it, so it needs reopening to see the web's turns.
     $('localNote').classList.toggle('hidden',handoff||terminal||!cliMode()||!selectedThread?.local_open);
+    // Codex will not open a thread another window holds, so the web cannot carry on until it is closed there.
+    $('localNote').textContent=selectedThread?.provider==='codex'?'这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。':'这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。';
     // Like the official apps: while a web task runs, an empty box's button stops it; with text it queues, and a small stop button stays beside it.
     const busy=!handoff&&!terminal&&cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count),stop=busy&&!$('reply').value.trim();
     $('send').disabled=terminal||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
@@ -1302,6 +1306,21 @@
     $('back').textContent=unread?'‹ 会话 · '+unread:'‹ 会话';
     $('back').setAttribute('aria-label',unread?'返回会话列表，'+unread+' 个会话有新消息':'返回会话列表');
   }
+  // Per tool on this machine: sessions with a reply not yet seen, and tasks running, so a new reply in another tool
+  // shows without switching to it. Same rules as the 已结束 · 未读 and 正在运行 sections.
+  function renderToolBadges(){
+    for(const button of $('providerSwitch').querySelectorAll('button[data-provider]')){
+      const tool=button.dataset.provider,threads=projects.filter(p=>p.provider===tool).flatMap(p=>p.threads);
+      const unread=threads.filter(thread=>completionUnread[thread.id]).length,running=threads.filter(isRunning).length;
+      // In the button's top-right corner, like an app badge, so the tool's name keeps its room.
+      let flags=button.querySelector('.tool-flags');
+      if(!flags){flags=document.createElement('span');flags.className='tool-flags';flags.setAttribute('aria-hidden','true');flags.innerHTML='<span class="tool-running hidden"></span><span class="tool-unread hidden"></span>';button.append(flags)}
+      const dot=flags.querySelector('.tool-running'),count=flags.querySelector('.tool-unread');
+      dot.classList.toggle('hidden',!running);count.classList.toggle('hidden',!unread);count.textContent=unread>99?'99+':String(unread);
+      button.title=providerNames[tool]+(button.disabled?' · 未接入':'')+(unread?' · '+unread+' 条新回复':'')+(running?' · '+running+' 个运行中':'');
+      button.setAttribute('aria-label',button.title);
+    }
+  }
   function renderSidebar(){
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
@@ -1322,6 +1341,7 @@
     nav.scrollTop=prevScroll;if(cliMode())renderBackLabel();
     $('notificationCount').textContent=done.length>99?'99+':String(done.length);$('notificationCount').classList.toggle('hidden',!done.length);$('runningSummary').classList.toggle('has-unread',done.length>0);
     if($('activityDialog').open)renderActivityPopup();
+    renderToolBadges();
   }
   $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').scrollTop=0});
   // Archiving changes the page first and then tells the cloud; a failed request puts the group back.
