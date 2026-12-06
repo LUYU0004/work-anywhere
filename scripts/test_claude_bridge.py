@@ -271,6 +271,20 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(job['status'], 'completed')
         self.assertEqual([m['text'] for m in messages if m['role'] == 'command'], ['▶ 后台任务 · 查看状态 · task-89'])
 
+    def test_gemini_notice_steps_leave_a_slot_the_history_fills(self):
+        # The saved copy of a web turn replaces the transcript's, so it keeps a slot where agy handed over a
+        # notice (filed under the step that started the task); gemini_history puts the notice's text there.
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'sleep 8'}, 'output': ''}),
+            step(1, 'system_message', text_delta='Task finished'),
+            step(2, 'agent_response', text_delta='DONE'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'DONE'}}])
+        self.assertEqual([(m['id'].split(':', 1)[1], m['text']) for m in messages if m['role'] == 'command'],
+                         [('cmd:1', '$ sleep 8'), ('note:1', '▶ system_message')])
+        self.assertEqual(len({m['id'] for m in messages}), len(messages))
+
     def test_gemini_answer_that_was_not_streamed_still_shows(self):
         step = self._gemini_step
         job, messages = self._run_gemini([
@@ -368,8 +382,10 @@ class BridgeTests(unittest.TestCase):
         with patch.object(b.subprocess, 'Popen', side_effect=process):
             b.execute(b.STATE['jobs'][new['job_id']])
         messages = b.STATE['threads'][new['thread_id']]['messages']
-        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'],
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command' and ':note:' not in m['id']],
                          ['$ echo raw-test\nCommand exited with code 0.\n\nCommand output:\nraw-test', '▶ read_file · hostname'])
+        # The notice handed over with the prompt only keeps a slot, which gemini_history fills from the transcript.
+        self.assertEqual([m['text'] for m in messages if ':note:' in m['id']], ['▶ system_message'])
         self.assertEqual([(m['role'], m['text']) for m in messages if m['role'] == 'assistant'], [('assistant', '先看一下'), ('assistant', 'done')])
 
     def _desktop_gemini_thread(self):
@@ -1485,7 +1501,12 @@ class BridgeTests(unittest.TestCase):
         failed = {'event': 'result', 'result': {'status': 'ERROR', 'error': 'authentication failed or timed out'}}
         cases = [([failed], "authentication required. Run 'agy' to log in, then retry.\n", 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
                  ([], 'Error: Please sign in to continue.\n', 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
-                 ([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'model overloaded'}}], '', 'AI 执行未成功：model overloaded')]
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'model overloaded'}}], '', 'AI 执行未成功：model overloaded'),
+                 # Only agy's own error and its sign-in hint count, not what the model or a command said.
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'response': 'git push 失败：Authentication failed for origin'}}], '',
+                  'AI 执行未成功：git push 失败：Authentication failed for origin'),
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'RESOURCE_EXHAUSTED'}}], 'curl: 401 authentication required\n',
+                  'AI 执行未成功：RESOURCE_EXHAUSTED')]
         for events, stderr, expected in cases:
             with b.LOCK:
                 new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})

@@ -176,8 +176,10 @@ class GeminiAccount:
 
     def _read_usage(self):
         try:
-            run = subprocess.run([self.binary, 'usage', '--json'], capture_output=True, text=True,
-                                 encoding='utf-8', cwd=self.cwd, timeout=20)
+            # Without --log-file each run leaves a log under ~/.gemini, and this read comes every five minutes.
+            with tempfile.TemporaryDirectory() as folder:
+                run = subprocess.run([self.binary, '--log-file', str(Path(folder) / 'agy.log'), 'usage', '--json'],
+                                     capture_output=True, text=True, encoding='utf-8', cwd=self.cwd, timeout=20)
             if run.returncode != 0:
                 # agy explains itself on stderr (e.g. "Please sign in…"); its first line is the reason.
                 raise ValueError(next((line.strip() for line in run.stderr.splitlines() if line.strip()),

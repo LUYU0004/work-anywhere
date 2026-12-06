@@ -38,6 +38,7 @@ CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
 CODEX_OPEN_ELSEWHERE = '这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。'
 GEMINI_SIGN_IN = 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'
+GEMINI_LOGIN_HINT = re.compile(r"run 'agy' to log in|please sign in", re.I)
 STOP_GRACE = 10  # seconds a stopped task gets to exit before it is killed
 RUNNING = {}  # job id -> {'process': Popen, 'interrupt': callable or None}, for stopping a task
 MAX_FINISHED_JOBS = 200
@@ -846,6 +847,14 @@ def execute(job):
                                     item['messages'].append({**found, 'id': msg_id})
                                     item['updated_at'] = time.time()
                                 emit_stream_done(thread_id, msg_id, final_text=found['text'], phase=found['phase'], role=found['role'])
+                        # A notice agy hands Gemini (a background task ended, a timer fired): the saved turn replaces
+                        # the transcript's, so it keeps a slot here that gemini_history fills with the notice's text.
+                        elif step_type == 'system_message':
+                            msg_id = f"{job['id']}:note:{step_index}"
+                            if su.get('state') == 'DONE' and msg_id not in gemini_saved:
+                                gemini_saved.add(msg_id)
+                                with LOCK:
+                                    item['messages'].append({'id': msg_id, 'role': 'command', 'phase': 'command', 'text': '▶ system_message'})
                         # The prompt and the notes agy adds for the model are steps too; only actions are commands,
                         # and Gemini's own progress bookkeeping is hidden as it is in the history.
                         elif (step_type and step_type not in ('user_input', 'system_message')
@@ -987,7 +996,9 @@ def execute(job):
             detail = codex_error(detail or (stderr_tail[-1] if stderr_tail else ''))
             detail = detail.strip()[:180] if isinstance(detail, str) else ''
             # agy reports a missing sign-in in English ("authentication failed or timed out"); say what to do instead.
-            if provider == 'gemini' and gemini_signed_out(' '.join([detail, *stderr_tail])):
+            # Only agy's own error and its sign-in hint count, never a reply or a command's output.
+            agy_error = result.get('error') if isinstance(result, dict) else ''
+            if provider == 'gemini' and (gemini_signed_out(agy_error) or any(GEMINI_LOGIN_HINT.search(line) for line in stderr_tail)):
                 raise RuntimeError(GEMINI_SIGN_IN)
             if detail:
                 raise RuntimeError(f'AI 执行未成功：{detail}')

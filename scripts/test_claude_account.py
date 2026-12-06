@@ -153,7 +153,7 @@ class GeminiModelTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def fake_agy(self, command, **kwargs):
-        if command[1:] == ['usage', '--json']:
+        if command[-2:] == ['usage', '--json']:
             return subprocess.CompletedProcess(command, 0, stdout=json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}}), stderr='')
         self.calls.append(command[1:])
         if self.listing is None:
@@ -264,11 +264,25 @@ class HourlyRefreshTests(unittest.TestCase):
                 account.refresh()
             self.assertEqual(sorted(calls), ['claude', 'codex', 'codex', 'usage-api', 'usage-api'])
 
+    def test_gemini_quota_read_leaves_no_agy_log_behind(self):
+        # Without --log-file every agy run adds a log under ~/.gemini; a read every five minutes would pile them up.
+        seen = []
+        def run(command, **kwargs):
+            seen.append(command)
+            Path(command[command.index('--log-file') + 1]).write_text('agy log')
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}}), stderr='')
+        with patch.object(claude_account.subprocess, 'run', side_effect=run):
+            account = GeminiAccount('agy', '/tmp')
+            account._read_usage()
+        self.assertEqual(seen[0][-2:], ['usage', '--json'])
+        self.assertFalse(Path(seen[0][seen[0].index('--log-file') + 1]).exists())
+        self.assertFalse(account.usage['stale'])
+
     def test_gemini_quota_is_read_every_five_minutes_and_right_after_a_task(self):
         clock, reads, fail = FakeClock(1_000_000.0), [], [False]
         good = json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}})
         def run(command, **kwargs):
-            if command[1:] == ['usage', '--json']:
+            if command[-2:] == ['usage', '--json']:
                 reads.append(clock.now - 1_000_000.0)
                 return subprocess.CompletedProcess(command, 1 if fail[0] else 0, stdout='' if fail[0] else good, stderr='Error: offline')
             raise OSError('not part of this test')
