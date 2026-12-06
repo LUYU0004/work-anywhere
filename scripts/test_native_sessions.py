@@ -383,6 +383,9 @@ class NativeTests(unittest.TestCase):
                                 {'id': 'j:cmd:0', 'role': 'command', 'phase': 'command', 'text': '▶ user_input'},
                                 {'id': 'j:cmd:1', 'role': 'command', 'phase': 'command', 'text': '▶ system_message'},
                                 {'id': 'j:cmd:2', 'role': 'command', 'phase': 'command', 'text': '▶ read_file'},
+                                # Gemini's own progress bookkeeping, which history leaves out
+                                {'id': 'j:cmd:4', 'role': 'command', 'phase': 'command', 'text': '▶ update_focus'},
+                                {'id': 'j:cmd:5', 'role': 'command', 'phase': 'command', 'text': '▶ update_steps'},
                                 {'id': 'j:step:3', 'role': 'assistant', 'phase': 'final_answer', 'text': '好了'}]
             self.assertEqual([m['id'] for m in native.gemini_history(item)], ['j:user', 'j:cmd:2', 'j:step:3'])
 
@@ -619,6 +622,32 @@ class NativeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
         self.assertEqual([m['text'] for m in messages if m['role'] == 'system'], [note for *_, note in notices])
+
+    def test_gemini_history_says_what_agy_tools_do(self):
+        # transcript.jsonl JSON-encodes each argument ("120", "\"status\""); the full transcript keeps them raw.
+        conv = 'gem-tools'
+        calls = [
+            ('manage_task', {'Action': '"status"', 'TaskId': f'"{conv}/task-89"'}, '▶ 后台任务 · 查看状态 · task-89'),
+            ('manage_task', {'Action': '"kill"', 'TaskId': f'"{conv}/task-90"'}, '▶ 后台任务 · 停止 · task-90'),
+            ('manage_task', {'Action': '"list"'}, '▶ 后台任务 · 列表'),
+            ('schedule', {'DurationSeconds': '120', 'Prompt': '"Check whether task-187 finished.\\nThen report."', 'TimerCondition': f'"{conv}/task-187"'},
+             '▶ 定时检查 · 120 秒后 · Check whether task-187 finished.'),
+            ('schedule', {'DurationSeconds': 1200, 'Prompt': 'Check job 3470'}, '▶ 定时检查 · 20 分钟后 · Check job 3470'),
+            ('invoke_subagent', {'Prompt': '"You are an isolated author.\\nRules: none"', 'Role': '"Clean Task Author"', 'TypeName': '"self"'},
+             '▶ 派出子代理 · Clean Task Author · You are an isolated author.'),
+            ('manage_subagents', {'Action': '"list"'}, '▶ 子代理 · 列表'),
+            ('send_message', {'Message': '"Built the harness.\\n### Details"', 'Recipient': '"parent-conv"'}, '▶ 发送消息 · Built the harness.'),
+            ('update_focus', {'focus': '"Cloning the repo"'}, None),
+            ('update_steps', {'steps': '[{"status": "done", "title": "Clone"}]'}, None),
+            ('search_web', {'query': '"sub2api github"'}, '▶ search_web · sub2api github'),
+        ]
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n做事\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': name, 'args': args} for name, args, _ in calls]}]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
+        # Gemini's own progress bookkeeping is left out; the other rows keep the ids of their place in the call list.
+        self.assertEqual([(m['id'], m['text']) for m in messages if m['role'] == 'command'],
+                         [(f'{conv}:line:1:tool:{i}', text) for i, (_, _, text) in enumerate(calls) if text])
 
     def test_gemini_history_takes_steps_before_the_transcript_from_the_index(self):
         rows = [{'step_index': 4, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n第二轮\n</USER_REQUEST>'},
@@ -865,6 +894,27 @@ class NativeTests(unittest.TestCase):
             gmsgs, greset = native.tail_native(gitem, gstate)
             self.assertFalse(greset)
             self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:line:1', 'assistant', '实时回复')])
+
+    def test_tail_native_shows_gemini_notices_as_history_does(self):
+        conv = 'gem-tail'
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, conv, [], [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\nhi\n</USER_REQUEST>'}])
+            transcript = Path(directory) / 'brain' / conv / '.system_generated' / 'logs' / 'transcript.jsonl'
+            def append(*rows):
+                with transcript.open('a', encoding='utf-8') as handle:
+                    handle.write(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows))
+            state = {}
+            self.assertEqual(native.tail_native(item, state), ([], False))
+            append({'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"make"'}},
+                                                                                 {'name': 'update_focus', 'args': {'focus': '"Building"'}}]},
+                   {'step_index': 2, 'type': 'GENERIC', 'content': f'Tool is running as a background task with task id: {conv}/task-2\nTask Description: make\n'})
+            self.assertEqual([m['text'] for m in native.tail_native(item, state)[0]], ['$ make'])
+            # The task started in an earlier poll: its notice still names the command.
+            append(self._notice(3, f'{conv}/task-2', f'Task id "{conv}/task-2" finished with result:\nCommand exited with code 0.'))
+            messages, reset = native.tail_native(item, state)
+            self.assertFalse(reset)
+            self.assertEqual(messages, [{'id': f'{conv}:line:3', 'role': 'system', 'phase': None, 'text': '后台任务完成：make'}])
+            self.assertEqual(messages, [m for m in native.gemini_history(item) if m['role'] == 'system'])
 
 
 def claude_row(uid, parent, role='assistant', text=None, stop=None, **extra):

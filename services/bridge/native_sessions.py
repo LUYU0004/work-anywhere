@@ -166,12 +166,42 @@ def _gemini_notice(sender, content, tasks):
     return '定时检查：' + _first_line(content)
 
 
+# Gemini's own progress bookkeeping (the focus line and step list agy shows): not shown as commands.
+GEMINI_HIDDEN_TOOLS = ('update_focus', 'update_steps')
+GEMINI_ACTIONS = {'status': '查看状态', 'kill': '停止', 'list': '列表'}
+
+
+def gemini_tool_summary(name, args):
+    """A command row for an agy tool call: what agy's own tools (background tasks, timers, subagents) do,
+    and the shared summary for the rest."""
+    fields = args if isinstance(args, dict) else {}
+    if name in ('manage_task', 'manage_subagents'):
+        action = str(fields.get('Action') or '')
+        target = next((str(value).rsplit('/', 1)[-1] for key, value in fields.items() if key.endswith('Id') and value), '')
+        parts = ['后台任务' if name == 'manage_task' else '子代理', GEMINI_ACTIONS.get(action, action), _first_line(target, 60)]
+    elif name == 'schedule':
+        try:
+            seconds = int(float(fields.get('DurationSeconds')))
+        except (TypeError, ValueError):
+            seconds = None
+        when = None if seconds is None else f'{seconds // 60} 分钟后' if seconds >= 600 and seconds % 60 == 0 else f'{seconds} 秒后'
+        parts = ['定时检查', when, _first_line(fields.get('Prompt'))]
+    elif name == 'invoke_subagent':
+        kind = fields.get('Role') or (fields.get('TypeName') if fields.get('TypeName') != 'self' else '')
+        parts = ['派出子代理', _first_line(kind, 60), _first_line(fields.get('Prompt'))]
+    elif name == 'send_message':
+        parts = ['发送消息', _first_line(fields.get('Message'))]
+    else:
+        return format_tool_summary(name, args)
+    return '▶ ' + ' · '.join(part for part in parts if part)
+
+
 def _gemini_tool_record(name, args, key, order):
     """A tool call as a page message: a question Gemini asks is shown to the user, other tools fold as commands."""
     question = _ask_question_text(args) if name == 'ask_question' else None
     if question:
         return {'id': key, 'role': 'assistant', 'phase': 'commentary', 'text': question, '_order': order}
-    return {'id': key, 'role': 'command', 'phase': 'command', 'text': format_tool_summary(name, args), '_order': order}
+    return {'id': key, 'role': 'command', 'phase': 'command', 'text': gemini_tool_summary(name, args), '_order': order}
 
 
 def _parse_antigravity_transcript_row(row, thread_id, line, full, tasks):
@@ -197,7 +227,7 @@ def _parse_antigravity_transcript_row(row, thread_id, line, full, tasks):
             records.append({'id': key, 'role': 'assistant', 'text': content.strip()[:30000],
                             'phase': 'commentary' if has_tools else 'final_answer', '_order': line})
         for idx, tc in enumerate(tool_calls):
-            if not isinstance(tc, dict):
+            if not isinstance(tc, dict) or tc.get('name') in GEMINI_HIDDEN_TOOLS:
                 continue
             records.append(_gemini_tool_record(tc.get('name'), tc.get('args'), f'{key}:tool:{idx}', line + 0.001 * (idx + 1)))
     elif typ == 'ERROR_MESSAGE':
@@ -1139,9 +1169,11 @@ def gemini_history(item):
     earlier = [] if first == 0 else sorted((r for r in _gemini_indexed_records(item) if first is None or r['_step'] < first),
                                            key=lambda r: r['_step'])
     records = [_visible_prompt({k: v for k, v in r.items() if not k.startswith('_')}) for r in earlier + live]
-    # Before 2026-12-06 the bridge saved agy's prompt and note steps as commands too.
+    # Before 2026-12-06 the bridge saved agy's prompt and note steps as commands too. Gemini's progress
+    # bookkeeping is left out here as in the transcript.
+    dropped = ('▶ user_input', '▶ system_message') + tuple('▶ ' + name for name in GEMINI_HIDDEN_TOOLS)
     own = _drop_joined_finals([_visible_prompt(m) for m in item.get('messages', [])
-                               if not (m['role'] == 'command' and m.get('text') in ('▶ user_input', '▶ system_message'))])
+                               if not (m['role'] == 'command' and m.get('text') in dropped)])
     return visible_messages(_merge_bridge_turns(records, own, bool(item.get('desktop_only'))))
 
 
