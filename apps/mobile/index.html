@@ -600,7 +600,7 @@
     try{field.select();field.setSelectionRange(0,text.length);if(!document.execCommand('copy'))throw new Error('copy failed')}finally{field.remove();focus?.focus({preventScroll:true})}
   }
   const copyIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',copySuccessIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>',copyErrorIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v7m0 3v2"/></svg>';
-  let agentName='Codex',workspaceProvider='codex',activeProvider='claude',usageData=null;
+  let agentName='Codex',workspaceProvider='codex',activeProvider='claude',providerFallback=null,usageData=null;
   try{activeProvider=localStorage.getItem('workanywhere-provider')||'claude'}catch{}
   // The 217 workspace runs CLI tools through claude_bridge.py ('multi'); the Windows workspace runs Codex Desktop.
   // Only the CLI workspace gets the simplified flows; the Codex Desktop page stays as it was.
@@ -643,15 +643,16 @@
     setWorkspaceMode(data.provider||'codex');
     const bar=$('providerSwitch');bar.classList.remove('hidden');
     const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
-    // A tool that is out (e.g. Gemini signed out) hands over to another without touching the saved choice, so it comes back once ready.
-    const previous=activeProvider;let saved=null;try{saved=localStorage.getItem('workanywhere-provider')}catch{}
-    if(saved&&available.some(p=>p.id===saved&&p.ready))activeProvider=saved;
-    if(!available.some(p=>p.id===activeProvider&&p.ready))activeProvider=available.find(p=>p.ready)?.id||'codex';
+    // A tool that is out (e.g. Gemini signed out) hands over to another for now and comes back once ready, unless the
+    // user picks a tool meanwhile or has a session open. Not read from storage, so another tab's choice never pulls this one over.
+    const previous=activeProvider;
+    if(providerFallback&&!selectedThread&&available.some(p=>p.id===providerFallback&&p.ready)){activeProvider=providerFallback;providerFallback=null}
+    if(!available.some(p=>p.id===activeProvider&&p.ready)){providerFallback=providerFallback||activeProvider;activeProvider=available.find(p=>p.ready)?.id||'codex'}
     if(activeProvider!==previous)projectFingerprint='';
     const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready,p.status])]);
     if(nextFingerprint!==workspaceFingerprint){
       workspaceFingerprint=nextFingerprint;
-      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.dataset.offline=provider.status==='signed_out'?' · 待登录':' · 未接入';button.title=providerNames[provider.id]+(provider.ready?'':button.dataset.offline);button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id)return;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
+      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.dataset.offline=provider.status==='signed_out'?' · 待登录':' · 未接入';button.title=providerNames[provider.id]+(provider.ready?'':button.dataset.offline);button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id){if(providerFallback){providerFallback=null;try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}}return}providerFallback=null;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
     }
     configureProvider({provider:selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)});
   }

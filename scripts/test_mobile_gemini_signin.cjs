@@ -42,6 +42,23 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  gemini=ready;await reload(page,true);
  assert.deepEqual(await state(page),{active:'claude',pressed:'claude',disabled:false,title:'Gemini',listed:['claude_proj'],saved:'claude'},'a tool the user picked meanwhile stays');
 
+ await page.evaluate(()=>localStorage.setItem('workanywhere-provider','codex'));await reload(page,true);
+ assert.equal((await state(page)).active,'claude','a choice made in another tab does not pull this one over');
+
+ await page.locator('#providerSwitch [data-provider="gemini"]').click();gemini=signedOut;await reload(page,true);
+ assert.equal((await state(page)).active,'codex');
+ await page.locator('#providerSwitch [data-provider="codex"]').click();
+ gemini=ready;await reload(page,true);
+ assert.deepEqual([(await state(page)).active,(await state(page)).saved],['codex','codex'],'pressing the tool the page fell back to makes it the choice');
+
+ await page.locator('#providerSwitch [data-provider="gemini"]').click();gemini=signedOut;await reload(page,true);
+ await page.locator('.project summary').first().click().catch(()=>{});await page.getByText('Codex chat').first().click();
+ await page.waitForFunction(()=>selectedThread?.provider==='codex');
+ gemini=ready;await reload(page,true);
+ assert.deepEqual(await page.evaluate(()=>[activeProvider,selectedThread?.title]),['codex','Codex chat'],'an open session keeps its tool and sidebar');
+ await page.evaluate(()=>{selectedThread=null});await reload(page,true);
+ assert.equal((await state(page)).active,'gemini','back to the saved tool once no session is open');
+
  gemini={id:'gemini',name:'Gemini',ready:false};await reload(page,false);
  assert.equal((await state(page)).title,'Gemini · 未接入','a tool that is not set up is still 未接入');
  assert.deepEqual(errors,[]);console.log('PASS: signed-out Gemini shows 待登录, the page falls back and returns to the saved tool once Gemini is ready');
