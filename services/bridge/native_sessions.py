@@ -200,8 +200,8 @@ def _gemini_tool_record(name, args, key, order):
     """A tool call as a page message: a question Gemini asks is shown to the user, other tools fold as commands."""
     question = _ask_question_text(args) if name == 'ask_question' else None
     if question:
-        return {'id': key, 'role': 'assistant', 'phase': 'commentary', 'text': question, '_order': order}
-    return {'id': key, 'role': 'command', 'phase': 'command', 'text': gemini_tool_summary(name, args), '_order': order}
+        return {'id': key, 'role': 'assistant', 'phase': 'commentary', 'text': question, '_order': order, '_tool': name}
+    return {'id': key, 'role': 'command', 'phase': 'command', 'text': gemini_tool_summary(name, args), '_order': order, '_tool': name}
 
 
 def _parse_antigravity_transcript_row(row, thread_id, line, full, tasks):
@@ -1103,6 +1103,29 @@ def _turn_ended(turn):
     return any(message['role'] == 'system' and str(message.get('phase') or '').startswith('turn_') for message in turn[1:])
 
 
+BARE_ROW = re.compile(r'▶ (\w+)')
+
+
+def _fill_bare_rows(own, turn):
+    """A web turn the bridge saved before 2026-12-06 has its tool steps by name only ("▶ run_command") and
+    agy's notices as slots. When its steps line up with those of the transcript turn it pairs with (same
+    number, and the same tool wherever a row has only a name), they take the transcript's text and keep
+    their ids. Rows with content are left as they are; so is every row of a turn that does not line up."""
+    steps = [m for m in own if m['role'] == 'command' or ':ask:' in m['id']]
+    tools = [m for m in turn if m.get('_tool')]
+    bare = [BARE_ROW.fullmatch(m.get('text') or '') if m['role'] == 'command' else None for m in steps]
+    # agy streamed some steps, such as ask_question, as "unknown".
+    lined_up = len(steps) == len(tools) and all(
+        match is None or match.group(1) in ('unknown', tool['_tool']) for match, tool in zip(bare, tools))
+    filled = {step['id']: {'id': step['id'], 'role': tool['role'], 'phase': tool['phase'], 'text': tool['text']}
+              for step, match, tool in zip(steps, bare, tools) if match and lined_up}
+    slots, notices = [m for m in own if m.get('_slot')], [m for m in turn if m.get('_notice')]
+    if len(slots) == len(notices):
+        filled.update((slot['id'], {'id': slot['id'], 'role': 'system', 'phase': None, 'text': note['text']})
+                      for slot, note in zip(slots, notices))
+    return [filled.get(m['id'], m) for m in own] if filled else own
+
+
 def _merge_bridge_turns(records, own, desktop_only=False):
     """Put the bridge's copy of each web-run turn (it has the command output) in place of that turn as
     read from Antigravity.
@@ -1143,7 +1166,7 @@ def _merge_bridge_turns(records, own, desktop_only=False):
             after[earlier].append(turn)
         elif not (desktop_only and not _turn_ran(turn)):
             tail.append(turn)
-    replaced = {found: own_turns[index] for index, found in enumerate(match) if found is not None}
+    replaced = {found: _fill_bare_rows(own_turns[index], turns[found]) for index, found in enumerate(match) if found is not None}
     merged = list(head)
     for index, turn in enumerate(turns):
         for extra in before[index]:
@@ -1168,13 +1191,15 @@ def gemini_history(item):
     live, first = _gemini_transcript_records(item, transcript) if transcript is not None and transcript.is_file() else ([], None)
     earlier = [] if first == 0 else sorted((r for r in _gemini_indexed_records(item) if first is None or r['_step'] < first),
                                            key=lambda r: r['_step'])
-    records = [_visible_prompt({k: v for k, v in r.items() if not k.startswith('_')}) for r in earlier + live]
-    # Before 2026-12-06 the bridge saved agy's prompt and note steps as commands too. Gemini's progress
-    # bookkeeping is left out here as in the transcript.
-    dropped = ('▶ user_input', '▶ system_message') + tuple('▶ ' + name for name in GEMINI_HIDDEN_TOOLS)
-    own = _drop_joined_finals([_visible_prompt(m) for m in item.get('messages', [])
-                               if not (m['role'] == 'command' and m.get('text') in dropped)])
-    return visible_messages(_merge_bridge_turns(records, own, bool(item.get('desktop_only'))))
+    records = [_visible_prompt(r) for r in earlier + live]
+    # Before 2026-12-06 the bridge saved agy's prompt and notice steps as commands too: the prompt is left
+    # out, a notice is a slot for _fill_bare_rows. Gemini's progress bookkeeping is left out as in the transcript.
+    dropped = ('▶ user_input',) + tuple('▶ ' + name for name in GEMINI_HIDDEN_TOOLS)
+    slot = lambda m: {'id': m['id'], 'role': 'system', 'phase': None, 'text': '', '_slot': True}
+    own = _drop_joined_finals([slot(m) if m['role'] == 'command' and m.get('text') == '▶ system_message' else _visible_prompt(m)
+                               for m in item.get('messages', []) if not (m['role'] == 'command' and m.get('text') in dropped)])
+    merged = _merge_bridge_turns(records, own, bool(item.get('desktop_only')))
+    return visible_messages([{k: v for k, v in m.items() if not k.startswith('_')} for m in merged if not m.get('_slot')])
 
 
 def visible_messages(messages):

@@ -649,6 +649,70 @@ class NativeTests(unittest.TestCase):
         self.assertEqual([(m['id'], m['text']) for m in messages if m['role'] == 'command'],
                          [(f'{conv}:line:1:tool:{i}', text) for i, (_, _, text) in enumerate(calls) if text])
 
+    def test_gemini_history_fills_bare_command_rows_of_old_web_turns_from_the_transcript(self):
+        # Before 2026-12-06 the bridge saved each tool step of a web turn by name only ("▶ run_command") and saved agy's
+        # notices as "▶ system_message". The paired transcript turn has the same steps in the same order: fill those rows
+        # in and keep their ids. Rows with content, and turns whose steps do not line up, stay as they are.
+        conv = 'gem-bare'
+        ask = {'name': 'ask_question', 'args': {'questions': json.dumps([{'question': '用哪个？', 'options': ['甲', '乙']}], ensure_ascii=False)}}
+        rows = [
+            {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n看看\n</USER_REQUEST>'},
+            self._notice(1, 'system', '[Notice] All your background tasks have been stopped due to server restart.', 'MESSAGE_PRIORITY_NORMAL'),
+            {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '先看看', 'tool_calls': [
+                {'name': 'update_focus', 'args': {'focus': '"Looking around"'}},
+                {'name': 'run_command', 'args': {'CommandLine': '"ls"'}}, {'name': 'read_file', 'args': {'Path': '"/a/b.txt"'}}]},
+            {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                {'name': 'manage_task', 'args': {'Action': '"status"', 'TaskId': f'"{conv}/task-3"'}}, ask]},
+            {'step_index': 8, 'type': 'PLANNER_RESPONSE', 'content': '看完了'},
+            {'step_index': 9, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n再看\n</USER_REQUEST>'},
+            {'step_index': 10, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"pwd"'}}]},
+            {'step_index': 12, 'type': 'PLANNER_RESPONSE', 'content': '好了'},
+            {'step_index': 13, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n停掉\n</USER_REQUEST>'},
+            {'step_index': 14, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                {'name': 'run_command', 'args': {'CommandLine': '"ls -la"'}}, {'name': 'manage_task', 'args': {'Action': '"kill"', 'TaskId': f'"{conv}/task-4"'}}]},
+            {'step_index': 17, 'type': 'PLANNER_RESPONSE', 'content': '停了'},
+        ]
+        def cmd(job, step, text):
+            return {'id': f'{job}:cmd:{step}', 'role': 'command', 'phase': 'command', 'text': text}
+        def reply(job, step, text, phase='final_answer'):
+            return {'id': f'{job}:step:{step}', 'role': 'assistant', 'phase': phase, 'text': text}
+        def end(job):
+            return {'id': f'{job}:end', 'role': 'system', 'phase': 'turn_completed', 'text': '本轮已完成'}
+        own = ([{'id': 'a:user', 'role': 'user', 'text': '看看'}, cmd('a', 0, '▶ user_input'), cmd('a', 1, '▶ system_message'),
+                reply('a', 2, '先看看', 'commentary'), cmd('a', 3, '▶ update_focus'), cmd('a', 4, '▶ run_command'), cmd('a', 5, '▶ read_file'),
+                cmd('a', 6, '▶ manage_task'), cmd('a', 7, '▶ unknown'), reply('a', 8, '看完了'), end('a')]
+               + [{'id': 'b:user', 'role': 'user', 'text': '再看'}, cmd('b', 1, '▶ run_command'), cmd('b', 2, '▶ run_command'),
+                  reply('b', 3, '好了'), end('b')]
+               + [{'id': 'c:user', 'role': 'user', 'text': '停掉'}, cmd('c', 1, '$ ls -la\ntotal 0'), cmd('c', 2, '▶ manage_task'),
+                  reply('c', 3, '停了'), end('c')])
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, conv, [], rows)
+            item['messages'] = own
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['id'], m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('a:user', 'user', None, '看看'),
+            ('a:cmd:1', 'system', None, '服务重启，后台任务已停止'),
+            ('a:step:2', 'assistant', 'commentary', '先看看'),
+            ('a:cmd:4', 'command', 'command', '$ ls'),
+            ('a:cmd:5', 'command', 'command', '▶ read_file · b.txt'),
+            ('a:cmd:6', 'command', 'command', '▶ 后台任务 · 查看状态 · task-3'),
+            ('a:cmd:7', 'assistant', 'commentary', 'Gemini 提问：用哪个？\n- 甲\n- 乙\n（网页上无法作答，Gemini 会自行继续）'),
+            ('a:step:8', 'assistant', 'final_answer', '看完了'),
+            ('a:end', 'system', 'turn_completed', '本轮已完成'),
+            ('b:user', 'user', None, '再看'),
+            ('b:cmd:1', 'command', 'command', '▶ run_command'),
+            ('b:cmd:2', 'command', 'command', '▶ run_command'),
+            ('b:step:3', 'assistant', 'final_answer', '好了'),
+            ('b:end', 'system', 'turn_completed', '本轮已完成'),
+            ('c:user', 'user', None, '停掉'),
+            ('c:cmd:1', 'command', 'command', '$ ls -la\ntotal 0'),
+            ('c:cmd:2', 'command', 'command', '▶ 后台任务 · 停止 · task-4'),
+            ('c:step:3', 'assistant', 'final_answer', '停了'),
+            ('c:end', 'system', 'turn_completed', '本轮已完成'),
+        ])
+        self.assertTrue(all(not key.startswith('_') for m in messages for key in m))
+        self.assertEqual(own[2]['text'], '▶ system_message', 'the thread record itself is not changed')
+
     def test_gemini_history_takes_steps_before_the_transcript_from_the_index(self):
         rows = [{'step_index': 4, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n第二轮\n</USER_REQUEST>'},
                 {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'content': '第二轮回复'}]
