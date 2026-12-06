@@ -131,14 +131,21 @@ def _ask_question_text(args):
     return 'Gemini 提问：' + '\n'.join(lines) + '\n（网页上无法作答，Gemini 会自行继续）' if lines else None
 
 
-GEMINI_NOTICE = re.compile(r'\[Message\] timestamp=\S* sender=(\S*) priority=\S* content=(.*?)(?=\n\[Message\] timestamp=|\n?</SYSTEM_MESSAGE>|\Z)', re.S)
+GEMINI_NOTICE = re.compile(r'\[Message\] timestamp=\S* sender=(\S*) priority=\S* content=')
 GEMINI_TASK = re.compile(r'background task with task id: (\S+)\nTask Description: ([^\n]*)')
 
 
 def _first_line(text, limit=120):
     """The first line with text in it, cut to limit characters."""
-    line = next((part.strip() for part in str(text or '').splitlines() if part.strip()), '')
+    line = str(text or '').lstrip().partition('\n')[0].strip()
     return line if len(line) <= limit else line[:limit] + '…'
+
+
+def _gemini_notices(content):
+    """(sender, content) of each notice in a SYSTEM_MESSAGE row."""
+    heads = list(GEMINI_NOTICE.finditer(content))
+    ends = [head.start() for head in heads[1:]] + [len(content)]
+    return [(head.group(1), content[head.end():end].partition('</SYSTEM_MESSAGE>')[0].strip()) for head, end in zip(heads, ends)]
 
 
 def _gemini_notice(sender, content, tasks):
@@ -236,7 +243,7 @@ def _parse_antigravity_transcript_row(row, thread_id, line, full, tasks):
             records.append({'id': f'{key}:err', 'role': 'system', 'text': err.strip()[:1000], 'phase': 'turn_failed', '_order': line})
     elif typ == 'SYSTEM_MESSAGE':
         # Background tasks, timers and subagents report back this way; Gemini goes on without a prompt.
-        notes = [_gemini_notice(sender, body.strip(), tasks) for sender, body in GEMINI_NOTICE.findall(str(row.get('content') or ''))]
+        notes = [_gemini_notice(sender, body, tasks) for sender, body in _gemini_notices(str(row.get('content') or ''))]
         if notes:
             records.append({'id': key, 'role': 'system', 'text': '；'.join(notes), 'phase': None, '_order': line, '_notice': True})
     elif typ == 'CHECKPOINT' and str(row.get('content') or '').startswith('# Resuming from a compaction'):
