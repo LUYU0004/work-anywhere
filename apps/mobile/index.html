@@ -108,7 +108,7 @@
     .thread-meta{grid-column:2;display:flex;align-items:center;gap:6px;font-size:12px;line-height:1.4;color:var(--muted);white-space:nowrap}
     .thread.active .thread-meta,.thread.active .thread-project,.thread.active .thread-provider{color:inherit}
     .thread.active .thread-title{font-weight:500}
-    .thread-archived{padding:0 7px;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:11px;line-height:18px}
+    .thread-archived,.thread-desktop{padding:0 7px;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:11px;line-height:18px}
     .thread.archived .thread-title{color:var(--muted)}
     .thread-project{grid-column:1/-1;display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;color:var(--muted);letter-spacing:.01em}
     .thread-provider{display:inline-flex;align-items:center;gap:4px;flex:none;color:var(--ink-2)}
@@ -116,6 +116,7 @@
     .thread-provider[data-provider="gemini"] svg{color:var(--prov-gemini)}
     .thread-provider[data-provider="claude"] svg{color:var(--prov-claude)}
     .thread-project-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .thread-project .thread-desktop{flex:none;line-height:16px}
     .thread.running .thread-title{font-weight:500}
     .task-label{display:inline-flex;align-items:center;gap:5px;padding:0 8px 0 7px;border-radius:999px;background:var(--ok-soft);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap;flex:none;color:var(--ok)}
     .task-label:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok-dot);animation:stream-pulse 1.2s ease-in-out infinite}
@@ -226,6 +227,7 @@
     #confirmText:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
     .model-status{font-size:12px;color:var(--warn);margin:0 12px 8px;line-height:1.5}
     .handoff-note{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}
+    .handoff-note button{display:block;min-height:36px;margin:8px 0 2px;padding:6px 16px;border:1px solid var(--warn-line);border-radius:999px;background:var(--card);color:var(--ink);font-size:13px;font-weight:500}
     .running-summary{flex:none;display:flex;align-items:center;gap:6px;white-space:nowrap;border:0;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-size:12px;font-weight:500;padding:7px 12px;min-height:34px}
     .running-summary:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
     .running-summary:disabled{color:var(--muted);background:transparent;border-color:transparent;opacity:1;font-weight:400}
@@ -411,7 +413,7 @@
     <button id="jumpBottom" class="jump-bottom hidden" type="button" aria-label="回到底部查看最新消息">↓ 回到最新</button>
     <div id="composerWrap" class="composer-wrap hidden">
       <div id="modelStatus" class="model-status hidden" role="status"></div>
-      <div id="handoffNote" class="handoff-note hidden" role="note">这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。</div>
+      <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
       <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usage" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
@@ -1041,6 +1043,8 @@
   $('connection').addEventListener('click',()=>{if($('connection').classList.contains('retry'))loadProjects(false)});
   $('connection').addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&$('connection').classList.contains('retry')){event.preventDefault();loadProjects(false)}});
   function findThread(id){for(const project of projects)for(const thread of project.threads||[])if(thread.id===id)return{project,thread};return null}
+  // The newest web session that carries on a desktop-app conversation.
+  function latestContinuation(id){let found=null;for(const project of projects)for(const thread of project.threads||[])if(thread.continued_from===id&&(!found||activityTime(thread)>activityTime(found.thread)))found={project,thread};return found}
   // Machines of this login, as the cloud last listed them. Each machine keeps its own caches and unread marks;
   // the first machine keeps the old key names, so nothing is lost when a second machine is added.
   let machines=[],currentMachine='',machineEpoch=0;const machineRequests=new Set(),machineNotes=new Map();
@@ -1168,9 +1172,15 @@
   // agy cannot resume a conversation saved by the Antigravity desktop app, so the composer
   // starts a new web session that carries it on instead of replying in place.
   // A session running in a terminal or editor on the computer takes nothing from the web, not even a queued reply.
+  const desktopBusyReason='桌面端正在运行，等它结束后再在网页继续';
   function refreshComposerMode(){
     const handoff=Boolean(selectedThread?.desktop_only),terminal=!handoff&&cliMode()&&Boolean(selectedThread?.external_active);
+    // While the desktop app works on it, a web session would be a second agent in the same folder.
+    const desktopBusy=handoff&&Boolean(selectedThread.external_active),continuation=handoff?latestContinuation(selectedThread.id):null;
     $('handoffNote').classList.toggle('hidden',!handoff);
+    const origin='这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。';
+    $('handoffText').textContent=desktopBusy?desktopBusyReason+'。'+origin+'输入框里的内容会保留。':origin+(continuation?'它已在网页接续过，可以打开接续的会话接着聊；写下要做的事点「另开接续」，会再开一个新的网页会话。':'写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。');
+    $('openContinuation').classList.toggle('hidden',!continuation);
     $('terminalNote').classList.toggle('hidden',!terminal);
     // An idle window on the computer keeps the conversation as it last saw it, so it needs reopening to see the web's turns.
     $('localNote').classList.toggle('hidden',handoff||terminal||!cliMode()||!selectedThread?.local_open);
@@ -1178,9 +1188,10 @@
     $('localNote').textContent=selectedThread?.provider==='codex'?'这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。':'这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。';
     // Like the official apps: while a web task runs, an empty box's button stops it; with text it queues, and a small stop button stays beside it.
     const busy=!handoff&&!terminal&&cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count),stop=busy&&!$('reply').value.trim();
-    $('send').disabled=terminal||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
+    $('send').disabled=terminal||desktopBusy||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
+    $('send').title=desktopBusy?desktopBusyReason:'';
     $('stop').classList.toggle('hidden',!busy||stop);$('stop').disabled=stopBusy;
-    $('send').textContent=handoff?'在网页继续':terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
+    $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   function highlightActiveThread(id){
@@ -1201,10 +1212,13 @@
     const meta=document.createElement('span'),time=activityTime(thread);meta.className='thread-meta';let state='';
     if(time){const stamp=document.createElement('span');stamp.className='thread-time';stamp.dataset.time=String(time);stamp.textContent=relativeTime(time);meta.append(stamp)}
     if(archived){const tag=document.createElement('span');tag.className='thread-archived';tag.textContent='已归档';meta.append(tag)}
+    // Made in the Antigravity desktop app: opening it offers a web continuation rather than a reply.
+    // A row that names its project has room on that line, which leaves the title its width.
+    if(thread.desktop_only){const tag=document.createElement('span');tag.className='thread-desktop';tag.textContent='桌面版';tag.title='在 Antigravity 桌面版中创建';(showProject?name.firstChild:meta).append(tag)}
     if(isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent=thread.runtime_phase==='waiting'?'等待执行':'运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');meta.append(label);state='，'+label.textContent}
     if(meta.childNodes.length)name.append(meta);button.append(name);button.title=thread.title;
     if(!isRunning(thread)&&completionUnread[thread.id]){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title='任务已结束，尚未查看';button.append(dot);state='，任务已结束，尚未查看'}
-    button.setAttribute('aria-label',thread.title+state);
+    button.setAttribute('aria-label',thread.title+(thread.desktop_only?'，桌面版':'')+state);
     let hoverTimer=null;
     button.addEventListener('pointerenter',()=>{if(!threadCache.has(thread.id))hoverTimer=setTimeout(()=>prefetchThread(thread.id),70)});
     button.addEventListener('pointerleave',()=>{if(hoverTimer){clearTimeout(hoverTimer);hoverTimer=null}});
@@ -1796,6 +1810,7 @@
     finally{stopBusy=false;refreshComposerMode()}
   }
   $('stop').onclick=()=>void stopTask();
+  $('openContinuation').onclick=()=>{const found=selectedThread&&latestContinuation(selectedThread.id);if(found)void openThread(found.project,found.thread)};
   $('send').onclick=()=>{if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliMode())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':'queue');else showConfirmation()};
   function showConfirmation(){$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{
