@@ -537,6 +537,15 @@ def execute(job):
         # init arrives before the session file is written, so a run stopped at once leaves nothing to resume;
         # and --session-id refuses an id whose file exists. The file decides.
         resume = any((native_sessions.HOME / '.claude/projects').glob(f'*/{native_id}.jsonl'))
+    elif provider == 'gemini' and resume and not (
+            native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE / 'conversations' / f'{native_id}.db').exists():
+        # agy fails every turn on a conversation it no longer has: go on in a new one, and say why the earlier context is gone.
+        resume = False
+        with LOCK:
+            item['resumable'] = False
+            item['messages'].append({'id': job['id'] + ':new-conversation', 'role': 'system', 'phase': None,
+                                     'text': '原 Gemini 会话记录已不存在，已开新会话继续'})
+            save({'history': True}, thread_ids={thread_id})
     cwd = Path(item.get('cwd', str(ROOT)))
     result = None
     process = None

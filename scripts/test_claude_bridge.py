@@ -154,7 +154,12 @@ class BridgeTests(unittest.TestCase):
         b.CONFIG['gemini'] = 'agy'
         with b.LOCK:
             new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        home = Path(self.tmp.name) / 'home'
         def process(*args, **kwargs):
+            # Like agy, the first run writes the conversation that later runs resume.
+            conversation = home / '.gemini/antigravity-cli/conversations/native-gemini-id.db'
+            conversation.parent.mkdir(parents=True, exist_ok=True)
+            conversation.touch()
             class Process:
                 stdin = io.StringIO()
                 stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
@@ -162,7 +167,7 @@ class BridgeTests(unittest.TestCase):
                     {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok\n'}}]))
                 def wait(self): return 0
             return Process()
-        with patch.object(b.subprocess, 'Popen', side_effect=process) as run:
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process) as run:
             b.execute(b.STATE['jobs'][new['job_id']])
             self.assertNotIn('--conversation', run.call_args.args[0])
             again = self.submit(new['thread_id'])
@@ -170,6 +175,49 @@ class BridgeTests(unittest.TestCase):
             self.assertIn('native-gemini-id', run.call_args.args[0])
         self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-2]['text'], 'ok')
+
+    def test_gemini_conversation_that_is_gone_goes_on_in_a_new_one(self):
+        # agy fails every turn on a conversation it no longer has ("conversation … not found").
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        tid = new['thread_id']
+        b.STATE['threads'][tid].update(native_id='gone-id', resumable=True)
+        home = Path(self.tmp.name) / 'home'
+        runs = []
+        def process(command, **kwargs):
+            runs.append(command)
+            started = len(runs) > 1  # the first run fails before agy starts a conversation
+            if started:
+                conversation = home / '.gemini/antigravity-cli/conversations/fresh-id.db'
+                conversation.parent.mkdir(parents=True, exist_ok=True)
+                conversation.touch()
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in ([
+                    {'event': 'init', 'conversation_id': 'fresh-id'},
+                    {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}] if started else [])))
+                def wait(self): return 0 if started else 1
+            return Process()
+        note = '原 Gemini 会话记录已不存在，已开新会话继续'
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process):
+            b.execute(b.STATE['jobs'][new['job_id']])
+            self.assertNotIn('--conversation', runs[-1])
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
+            self.assertFalse(b.STATE['threads'][tid]['resumable'], 'a later turn does not try the gone conversation again')
+            messages = b.STATE['threads'][tid]['messages']
+            self.assertEqual([(m['role'], m['text']) for m in messages[:2]], [('user', 'hello'), ('system', note)])
+            self.assertFalse(str(messages[1].get('phase') or '').startswith('turn_'), 'the note does not end the turn')
+            second = self.submit(tid)
+            b.execute(b.STATE['jobs'][second['job_id']])
+            self.assertNotIn('--conversation', runs[-1])
+            third = self.submit(tid)
+            b.execute(b.STATE['jobs'][third['job_id']])
+            self.assertEqual(runs[-1][runs[-1].index('--conversation') + 1], 'fresh-id')
+        self.assertEqual(b.STATE['jobs'][third['job_id']]['status'], 'completed')
+        self.assertEqual([m['text'] for m in b.STATE['threads'][tid]['messages']].count(note), 1)
 
     def _run_gemini(self, events, cancel=False):
         """Run one Gemini web turn whose agy prints the given events; returns (job, thread messages)."""
