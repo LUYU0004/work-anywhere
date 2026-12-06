@@ -206,6 +206,8 @@ async function actions(browser,kind){
 
  // At the window's right and bottom edges the menu opens leftward and upward.
  await page.evaluate(()=>{const head=document.querySelector('#projects details.project > summary');head.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:innerWidth-4,clientY:innerHeight-4}))});
+ // Measure where the menu settles: it slides up 6px as it opens.
+ await menu.evaluate(node=>Promise.all(node.getAnimations().map(animation=>animation.finished)));
  const edge=await menu.boundingBox(),size=page.viewportSize();
  assert(edge.x+edge.width<=size.width-3&&edge.y+edge.height<=size.height-3,label+'the menu opens up and to the left of the pointer, inside the window');
  await page.keyboard.press('Escape');
