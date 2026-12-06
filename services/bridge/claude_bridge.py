@@ -846,13 +846,15 @@ def execute(job):
                                     item['messages'].append({**found, 'id': msg_id})
                                     item['updated_at'] = time.time()
                                 emit_stream_done(thread_id, msg_id, final_text=found['text'], phase=found['phase'], role=found['role'])
-                        # The prompt and the notes agy adds for the model are steps too; only actions are commands.
-                        elif step_type and step_type not in ('user_input', 'system_message'):
+                        # The prompt and the notes agy adds for the model are steps too; only actions are commands,
+                        # and Gemini's own progress bookkeeping is hidden as it is in the history.
+                        elif (step_type and step_type not in ('user_input', 'system_message')
+                              and su.get('tool_name') not in native_sessions.GEMINI_HIDDEN_TOOLS):
                             msg_id = f"{job['id']}:cmd:{step_index}"
                             chunk = ANSI_ESCAPE.sub('', su.get('output_delta') or su.get('text_delta') or '')
                             tool_info = su.get('tool_info') or {}
                             if step_index not in gemini_cmd_steps:
-                                header = native_sessions.format_tool_summary(su.get('tool_name') or step_type, tool_info.get('parameters') or su)
+                                header = native_sessions.gemini_tool_summary(su.get('tool_name') or step_type, tool_info.get('parameters') or su)
                                 gemini_cmd_steps[step_index] = header
                                 emit_stream_delta(thread_id, msg_id, header + ('\n' if chunk else ''), phase='command', role='command')
                             if chunk:

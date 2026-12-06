@@ -258,6 +258,19 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual([(m['phase'], m['text']) for m in messages if m['role'] == 'assistant'],
                          [('commentary', 'Starting.'), ('final_answer', 'DONE')])
 
+    def test_gemini_own_tools_stream_as_readable_rows_and_bookkeeping_is_hidden(self):
+        # The live rows must read like the history rows of the same steps.
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'tool', tool_name='update_focus', tool_info={'parameters': {'Focus': 'Checking'}}),
+            step(2, 'tool', tool_name='manage_task', tool_info={'parameters': {'Action': 'status', 'TaskId': 'g/task-89'}}),
+            step(3, 'tool', tool_name='update_steps', tool_info={'parameters': {'Steps': []}}),
+            step(4, 'agent_response', text_delta='DONE'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'DONE'}}])
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'], ['▶ 后台任务 · 查看状态 · task-89'])
+
     def test_gemini_answer_that_was_not_streamed_still_shows(self):
         step = self._gemini_step
         job, messages = self._run_gemini([
