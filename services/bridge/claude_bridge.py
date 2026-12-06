@@ -228,9 +228,16 @@ def catalog():
             'name': Path(cwd).name, 'threads': []} for provider, cwd in sorted(roots)}
 
 
+def gemini_models():
+    # What `agy models` lists (Claude models included), in its order; the configured list until agy has answered.
+    listed = (GEMINI_ACCOUNT.models if GEMINI_ACCOUNT is not None else None) or CONFIG.get('gemini_models', [])
+    label = GEMINI_ACCOUNT.default_model if GEMINI_ACCOUNT is not None and GEMINI_ACCOUNT.models else None
+    return [{'id': 'default', 'name': 'Gemini 默认' + (' · ' + label if label else ''), 'provider': 'gemini'}] + listed
+
+
 def model_catalog():
     result = ACCOUNT.models or [{**m, 'provider': 'claude'} for m in MODELS]
-    return result + (native_sessions.models() if MULTI else []) + ([{'id': 'default', 'name': 'Gemini 默认', 'provider': 'gemini'}] + CONFIG.get('gemini_models', []) if GEMINI else [])
+    return result + (native_sessions.models() if MULTI else []) + (gemini_models() if GEMINI else [])
 
 
 def snapshot():

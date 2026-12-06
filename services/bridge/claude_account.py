@@ -4,6 +4,7 @@ from pathlib import Path
 import queue
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -114,11 +115,28 @@ def gemini_signed_out(text):
     return bool(GEMINI_SIGNED_OUT.search(str(text or '')))
 
 
+GEMINI_MODEL_ROW = re.compile(r'^([A-Za-z0-9][\w.:-]*)\t+(\S.*?)\s*$')
+# agy names the model a session uses in its own log; for `agy models` (no --model) that is the default.
+GEMINI_DEFAULT_LOG = re.compile(r'Propagating selected model override to backend: label="([^"]+)"')
+
+
+def parse_gemini_models(text):
+    """`agy models` prints one "id<TAB>display name" row per model, in agy's order; other lines are progress."""
+    models, seen = [], {'default'}  # 'default' is the bridge's own entry for agy's default
+    for line in (text or '').splitlines():
+        found = GEMINI_MODEL_ROW.match(line)
+        if found and found.group(1) not in seen:
+            seen.add(found.group(1))
+            models.append({'id': found.group(1), 'name': found.group(2), 'provider': 'gemini'})
+    return models
+
+
 class GeminiAccount:
     def __init__(self, binary, cwd):
         self.binary, self.cwd = binary, cwd
         self.usage = {'rateLimitsByLimitId': {}, 'error': 'Gemini 额度正在读取'}
         self.usage_at = 0
+        self.models, self.default_model, self.models_at = [], None, 0
 
     def refresh_soon(self):
         """Read the quota on the monitor's next round, e.g. once a Gemini task has used some."""
@@ -126,9 +144,35 @@ class GeminiAccount:
 
     def refresh(self):
         now = time.time()
-        if now - self.usage_at < GEMINI_USAGE_INTERVAL:
-            return
-        self.usage_at = now
+        if now - self.usage_at >= GEMINI_USAGE_INTERVAL:
+            self.usage_at = now
+            self._read_usage()
+        if now - self.models_at >= USAGE_INTERVAL:
+            self.models_at = now
+            self._read_models(now)
+
+    def _read_models(self, now):
+        try:
+            if self.usage.get('signedOut'):
+                raise ValueError('agy is signed out')  # it cannot list models; skip the seconds-long call
+            with tempfile.TemporaryDirectory() as folder:
+                log = Path(folder) / 'agy.log'
+                run = subprocess.run([self.binary, '--log-file', str(log), 'models'], capture_output=True, text=True,
+                                     encoding='utf-8', cwd=self.cwd, timeout=60)
+                models = parse_gemini_models(run.stdout) if run.returncode == 0 else []
+                if not models:
+                    raise ValueError('agy models listed nothing')
+                try:
+                    found = GEMINI_DEFAULT_LOG.search(log.read_text(encoding='utf-8', errors='replace'))
+                except OSError:
+                    found = None
+            label = found.group(1) if found else None
+            self.models = models
+            self.default_model = label if label in {m['name'] for m in models} else None
+        except Exception:  # keep the last list (the bridge falls back to the configured one); retry in 5 minutes
+            self.models_at = now - USAGE_INTERVAL + GEMINI_USAGE_INTERVAL
+
+    def _read_usage(self):
         try:
             run = subprocess.run([self.binary, 'usage', '--json'], capture_output=True, text=True,
                                  encoding='utf-8', cwd=self.cwd, timeout=20)

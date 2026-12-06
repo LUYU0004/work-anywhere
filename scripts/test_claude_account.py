@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
 import claude_account
 from claude_account import (ClaudeAccount, CodexAccount, GeminiAccount, normalize_gemini_usage,
-                            normalize_models, normalize_usage)
+                            normalize_models, normalize_usage, parse_gemini_models)
 
 LAST_GOOD = {'0': {'limitName': 'Claude', 'primary': {'usedPercent': 40, 'windowDurationMins': 300, 'resetsAt': None}}}
 
@@ -87,6 +87,7 @@ class GeminiUsageFailureTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.account = GeminiAccount('agy', self.tmp.name)
+        self.account.models_at = time.time()  # the model list is another test's subject
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -127,6 +128,97 @@ class GeminiUsageFailureTests(unittest.TestCase):
         self.assertEqual(usage['rateLimitsByLimitId'], numbers)
         usage = self.read(0, stdout=json.dumps(good))
         self.assertEqual((usage['stale'], usage.get('signedOut', False), usage.get('error'), usage.get('reason')), (False, False, None, None))
+
+
+AGY_MODELS = """gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)
+"""
+
+
+class GeminiModelTests(unittest.TestCase):
+    """The Gemini menu is what agy models lists, Claude models included, in its order; agy's log names the default."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.clock = FakeClock(1_000_000.0)
+        self.calls, self.listing, self.log = [], AGY_MODELS, 'I1207 model_config_manager.go:375] Propagating selected model override to backend: label="Gemini 4 Neon (High)"\n'
+        for patcher in (patch.object(claude_account, 'time', self.clock), patch.object(claude_account.subprocess, 'run', side_effect=self.fake_agy)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fake_agy(self, command, **kwargs):
+        if command[1:] == ['usage', '--json']:
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}}), stderr='')
+        self.calls.append(command[1:])
+        if self.listing is None:
+            return subprocess.CompletedProcess(command, 1, stdout='', stderr='Error: backend unavailable')
+        if '--log-file' in command:
+            Path(command[command.index('--log-file') + 1]).write_text(self.log)
+        return subprocess.CompletedProcess(command, 0, stdout=self.listing, stderr='Fetching available models...\n')
+
+    def test_parse_keeps_agy_order_ids_and_names(self):
+        self.assertEqual(parse_gemini_models('Fetching available models...\n' + AGY_MODELS + 'default\tDefault\n\n'), [
+            {'id': 'gemini-4-neon-high', 'name': 'Gemini 4 Neon (High)', 'provider': 'gemini'},
+            {'id': 'gemini-4-neon-xhigh', 'name': 'Gemini 4 Neon (XHigh)', 'provider': 'gemini'},
+            {'id': 'gemini-pro-orchestrator', 'name': 'Orchestrator (Carbon)', 'provider': 'gemini'},
+            {'id': 'claude-opus-5-5-high', 'name': 'Claude Opus 5.5 (High)', 'provider': 'gemini'},
+            {'id': 'claude-sonnet-5-5-low', 'name': 'Claude Sonnet 5.5 (Low)', 'provider': 'gemini'}])
+
+    def test_models_are_read_hourly_with_the_default_from_agy_log(self):
+        account = GeminiAccount('agy', self.tmp.name)
+        self.assertEqual((account.models, account.default_model), ([], None))
+        account.refresh()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual((self.calls[0][0], self.calls[0][2]), ('--log-file', 'models'))
+        self.assertFalse(Path(self.calls[0][1]).exists(), "agy's log for the read is not left behind")
+        self.assertEqual([m['id'] for m in account.models][-2:], ['claude-opus-5-5-high', 'claude-sonnet-5-5-low'])
+        self.assertEqual(account.default_model, 'Gemini 4 Neon (High)')
+        for offset in (300, 1800, 3599):
+            self.clock.now = 1_000_000.0 + offset
+            account.refresh()
+        self.assertEqual(len(self.calls), 1, 'at most once an hour')
+        self.clock.now = 1_000_000.0 + 3600
+        self.log = 'nothing about the model\n'
+        account.refresh()
+        self.assertEqual((len(self.calls), account.default_model), (2, None), 'no label in the log: plain default')
+        self.clock.now += 3600
+        self.log = 'label="Not A Listed Model"\nPropagating selected model override to backend: label="Something Else"\n'
+        account.refresh()
+        self.assertIsNone(account.default_model, 'a label agy does not list is not trusted')
+
+    def test_failed_read_keeps_the_last_list_and_retries_in_five_minutes(self):
+        account = GeminiAccount('agy', self.tmp.name)
+        account.refresh()
+        listed = account.models
+        self.listing = None
+        self.clock.now += 3600
+        account.refresh()
+        self.assertEqual((account.models, account.default_model), (listed, 'Gemini 4 Neon (High)'))
+        self.clock.now += 299
+        account.refresh()
+        self.assertEqual(len(self.calls), 2)
+        self.clock.now += 1
+        self.listing = ''  # nothing listed counts as a failure too
+        account.refresh()
+        self.assertEqual((len(self.calls), account.models), (3, listed))
+
+    def test_no_model_read_while_signed_out(self):
+        account = GeminiAccount('agy', self.tmp.name)
+        account.usage = {'rateLimitsByLimitId': {}, 'signedOut': True}
+        account.usage_at = self.clock.now  # usage is not due
+        account.refresh()
+        self.assertEqual(self.calls, [], 'agy models cannot list anything while signed out')
+        self.clock.now += 300
+        account.usage_at = self.clock.now
+        account.usage = {'rateLimitsByLimitId': {}, 'stale': False}
+        account.refresh()
+        self.assertEqual(len(self.calls), 1, 'tried again five minutes later')
 
 
 class FakeClock:

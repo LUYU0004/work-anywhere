@@ -1320,6 +1320,45 @@ class BridgeTests(unittest.TestCase):
                 b.execute(b.STATE['jobs'][new['job_id']])
             self.assertEqual(calls, ['soon', 'soon'], 'a Claude task leaves the Gemini quota alone')
 
+    def test_gemini_models_are_agy_own_list_with_its_default_first(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        b.CONFIG['gemini_models'] = [{'id': 'gemini-configured', 'name': 'Configured', 'provider': 'gemini'}]
+        class Account:
+            usage = {'rateLimitsByLimitId': {}}
+            models = [{'id': 'gemini-4-neon-high', 'name': 'Gemini 4 Neon (High)', 'provider': 'gemini'},
+                      {'id': 'claude-opus-5-5-high', 'name': 'Claude Opus 5.5 (High)', 'provider': 'gemini'}]
+            default_model = 'Gemini 4 Neon (High)'
+            def refresh_soon(self):
+                pass
+        def listed():
+            return [(m['id'], m['name']) for m in b.model_catalog() if m['provider'] == 'gemini']
+        account = Account()
+        with patch.object(b, 'GEMINI_ACCOUNT', account):
+            self.assertEqual(listed(), [('default', 'Gemini 默认 · Gemini 4 Neon (High)'), ('gemini-4-neon-high', 'Gemini 4 Neon (High)'),
+                                        ('claude-opus-5-5-high', 'Claude Opus 5.5 (High)')])
+            # A Claude model that agy offers is accepted for a Gemini task and handed to agy unchanged.
+            with b.LOCK:
+                new = b.submit(None, {'text': 'hello', 'confirmed': True, 'model': 'claude-opus-5-5-high'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            def process(*args, **kwargs):
+                class Process:
+                    pid = 2 ** 22 + 1  # no such process: nothing real is ever signalled
+                    stdin = io.StringIO()
+                    stdout = io.StringIO(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}))
+                    def wait(self, timeout=None): return 0
+                    def poll(self): return 0
+                return Process()
+            with patch.object(b.subprocess, 'Popen', side_effect=process) as run, patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5-5-high')
+            with self.assertRaises(ValueError), b.LOCK:
+                b.submit(None, {'text': 'hello', 'confirmed': True, 'model': 'gemini-configured'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            account.models, account.default_model = [], None  # agy could not list its models yet
+            self.assertEqual(listed(), [('default', 'Gemini 默认'), ('gemini-configured', 'Configured')])
+        self.assertEqual(listed(), [('default', 'Gemini 默认'), ('gemini-configured', 'Configured')], 'no agy account: the configured list')
+
     def test_gemini_is_not_ready_while_signed_out(self):
         b = self.bridge
         class Account:
