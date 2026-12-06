@@ -79,6 +79,56 @@ class AccountRefreshFailureTests(unittest.TestCase):
             os.kill(int(pid_file.read_text()), 0)
 
 
+class GeminiUsageFailureTests(unittest.TestCase):
+    """A failed agy usage read keeps agy's reason, and a sign-in problem is told apart from the rest."""
+
+    SIGNED_OUT = 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.account = GeminiAccount('agy', self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def read(self, returncode=0, stdout='', stderr='', error=None):
+        self.account.usage_at = 0  # due now
+        done = subprocess.CompletedProcess(['agy', 'usage', '--json'], returncode, stdout=stdout, stderr=stderr)
+        run = patch.object(claude_account.subprocess, 'run', side_effect=error) if error else \
+            patch.object(claude_account.subprocess, 'run', return_value=done)
+        with run:
+            self.account.refresh()
+        return self.account.usage
+
+    def test_signed_out_read_says_so_and_keeps_agy_reason(self):
+        usage = self.read(1, stderr=self.SIGNED_OUT + '\n')
+        self.assertEqual((usage['stale'], usage['signedOut']), (True, True))
+        self.assertEqual(usage['error'], 'Gemini 未登录，请在设备上运行 agy 登录')
+        self.assertEqual(usage['reason'], self.SIGNED_OUT)
+
+    def test_other_failures_show_agy_first_stderr_line(self):
+        usage = self.read(1, stderr='\n  Error: backend unavailable (503)\nretry later\n')
+        self.assertEqual((usage['stale'], usage['signedOut']), (True, False))
+        self.assertEqual(usage['reason'], 'Error: backend unavailable (503)')
+        self.assertEqual(usage['error'], 'Gemini 额度刷新失败：backend unavailable (503)')
+
+    def test_failed_status_in_json_and_timeouts_have_a_reason_too(self):
+        usage = self.read(0, stdout=json.dumps({'status': 'ERROR', 'error': 'quota service down'}))
+        self.assertEqual(usage['error'], 'Gemini 额度刷新失败：quota service down')
+        usage = self.read(error=subprocess.TimeoutExpired(['agy'], 20))
+        self.assertEqual(usage['error'], 'Gemini 额度刷新失败：agy usage 超时')
+        self.assertFalse(usage['signedOut'])
+
+    def test_failure_keeps_last_numbers_and_success_clears_the_error(self):
+        good = {'status': 'SUCCESS', 'command': {'data': {'groups': [{'name': 'Gemini Models', 'buckets': [
+            {'window': '5h', 'remaining_fraction': 0.75, 'reset_time': '2026-12-04T15:36:59Z'}]}]}}}
+        numbers = self.read(0, stdout=json.dumps(good))['rateLimitsByLimitId']
+        usage = self.read(1, stderr=self.SIGNED_OUT)
+        self.assertEqual(usage['rateLimitsByLimitId'], numbers)
+        usage = self.read(0, stdout=json.dumps(good))
+        self.assertEqual((usage['stale'], usage.get('signedOut', False), usage.get('error'), usage.get('reason')), (False, False, None, None))
+
+
 class FakeClock:
     def __init__(self, now):
         self.now = now

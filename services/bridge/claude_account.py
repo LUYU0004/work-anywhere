@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -97,6 +98,14 @@ def normalize_gemini_usage(data):
     return {'rateLimitsByLimitId': result}
 
 
+GEMINI_SIGNED_OUT = re.compile(r'\bsign(?:ed)? ?in\b|\blog(?:ged)? ?in\b|authenticat|unauthori[sz]ed', re.I)
+
+
+def gemini_signed_out(text):
+    """True when agy's message says the device is not signed in."""
+    return bool(GEMINI_SIGNED_OUT.search(str(text or '')))
+
+
 class GeminiAccount:
     def __init__(self, binary, cwd):
         self.binary, self.cwd = binary, cwd
@@ -112,13 +121,31 @@ class GeminiAccount:
             run = subprocess.run([self.binary, 'usage', '--json'], capture_output=True, text=True,
                                  encoding='utf-8', cwd=self.cwd, timeout=20)
             if run.returncode != 0:
-                raise ValueError('agy usage exited non-zero')
-            payload = json.loads(run.stdout)
+                # agy explains itself on stderr (e.g. "Please sign in…"); its first line is the reason.
+                raise ValueError(next((line.strip() for line in run.stderr.splitlines() if line.strip()),
+                                      'agy usage 退出码 %d' % run.returncode))
+            try:
+                payload = json.loads(run.stdout)
+            except ValueError:
+                payload = None
+            if not isinstance(payload, dict):
+                raise ValueError('agy usage 输出无法识别')
             if payload.get('status') != 'SUCCESS':
-                raise ValueError(payload.get('error') or 'agy usage failed')
+                raise ValueError(str(payload.get('error') or 'agy usage 未成功'))
             self.usage = {**normalize_gemini_usage(payload), 'checkedAt': time.time(), 'stale': False}
+        except subprocess.TimeoutExpired:
+            self._failed('agy usage 超时')
+        except (ValueError, OSError) as exc:
+            self._failed(str(exc))
         except Exception:  # any unexpected CLI output must leave a stale marker, not a frozen value
-            self.usage = {**self.usage, 'stale': True, 'error': 'Gemini 额度刷新失败，请检查设备登录状态'}
+            self._failed('agy usage 输出无法识别')
+
+    def _failed(self, reason):
+        reason = reason.strip()[:200]
+        signed_out = gemini_signed_out(reason)
+        error = 'Gemini 未登录，请在设备上运行 agy 登录' if signed_out else \
+            'Gemini 额度刷新失败：' + re.sub(r'^error:\s*', '', reason, flags=re.I)
+        self.usage = {**self.usage, 'stale': True, 'signedOut': signed_out, 'error': error, 'reason': reason}
 
 
 class CodexAccount:

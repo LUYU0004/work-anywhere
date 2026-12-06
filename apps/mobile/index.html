@@ -370,6 +370,8 @@
     .usage-bar{grid-column:1/-1;height:6px;margin-top:7px;border-radius:999px;background:var(--surface-strong);overflow:hidden}
     .usage-bar span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s}
     .usage-row.warning .usage-bar span{background:var(--warn)}
+    .usage-note{grid-column:1/-1;overflow-wrap:anywhere}
+    .usage-row+.usage-note{margin-top:10px}
     .model-menu-title{padding:8px 12px 6px;font-size:12px;font-weight:600;color:var(--muted)}
     .model-options{display:flex;flex-direction:column;gap:2px}
     .model-options [role="menuitemradio"]{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:14px;background:transparent;color:var(--ink);font-size:14px;text-align:left;overflow-wrap:anywhere}
@@ -1446,8 +1448,10 @@
       row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">已用 '+win.usedPercent+'%</span> <span class="usage-reset">'+(win.resetsAt?resetText(win.resetsAt):'')+'</span><div class="usage-bar" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+value+'"><span></span></div>';
       row.querySelector('.usage-bar span').style.width=value+'%';return [row];
     });
+    // Gemini says a failed or signed-out read in a visible line, even before any number was read; old numbers get a short hint.
+    if(provider==='gemini'&&data.error&&(data.stale||!rows.length)){const note=document.createElement('div');note.className='usage-note';note.textContent=(rows.length?'（未能刷新）':'')+data.error;rows.push(note)}
     $('usage').replaceChildren(...rows);
-    $('usage').title=data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'';
+    $('usage').title=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
     $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
   }
 
