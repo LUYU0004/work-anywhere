@@ -138,7 +138,7 @@ class FakeClock:
 
 
 class HourlyRefreshTests(unittest.TestCase):
-    """Quota changes slowly: every account reads it at most once an hour, and the Claude model list too."""
+    """Claude and Codex quota changes slowly: read at most once an hour, and the Claude model list too."""
 
     def test_quota_and_the_claude_model_list_are_read_at_most_once_an_hour(self):
         self.assertEqual(claude_account.USAGE_INTERVAL, 3600)
@@ -161,16 +161,45 @@ class HourlyRefreshTests(unittest.TestCase):
             (Path(home) / '.claude/.credentials.json').write_text(json.dumps({'claudeAiOauth': {'accessToken': 't'}}))
             claude = ClaudeAccount('claude', home)
             claude.models_at = clock.now  # the model list was just read
-            accounts = [claude, CodexAccount(lambda: 'codex'), GeminiAccount('agy', home)]
+            accounts = [claude, CodexAccount(lambda: 'codex')]
             for offset in (0, 60, 1800, 3599):
                 clock.now = 1_000_000.0 + offset
                 for account in accounts:
                     account.refresh()
-            self.assertEqual(sorted(calls), ['agy', 'codex', 'usage-api'], 'one read each in the first hour, failures included')
+            self.assertEqual(sorted(calls), ['codex', 'usage-api'], 'one read each in the first hour, failures included')
             clock.now = 1_000_000.0 + 3600
             for account in accounts:
                 account.refresh()
-            self.assertEqual(sorted(calls), ['agy', 'agy', 'claude', 'codex', 'codex', 'usage-api', 'usage-api'])
+            self.assertEqual(sorted(calls), ['claude', 'codex', 'codex', 'usage-api', 'usage-api'])
+
+    def test_gemini_quota_is_read_every_five_minutes_and_right_after_a_task(self):
+        clock, reads, fail = FakeClock(1_000_000.0), [], [False]
+        good = json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}})
+        def run(command, **kwargs):
+            if command[1:] == ['usage', '--json']:
+                reads.append(clock.now - 1_000_000.0)
+                return subprocess.CompletedProcess(command, 1 if fail[0] else 0, stdout='' if fail[0] else good, stderr='Error: offline')
+            raise OSError('not part of this test')
+        with patch.object(claude_account, 'time', clock), patch.object(claude_account.subprocess, 'run', side_effect=run):
+            account = GeminiAccount('agy', '/tmp')
+            for offset in (0, 60, 299, 300, 450, 600):
+                clock.now = 1_000_000.0 + offset
+                account.refresh()
+            self.assertEqual(reads, [0, 300, 600], 'every five minutes')
+            account.refresh_soon()  # a Gemini task just finished
+            clock.now = 1_000_000.0 + 610
+            account.refresh()
+            self.assertEqual(reads[-1], 610, 'read again right after a task')
+            fail[0] = True
+            clock.now = 1_000_000.0 + 910
+            account.refresh()
+            self.assertTrue(account.usage['stale'])
+            fail[0] = False
+            for offset in (1000, 1209, 1210):
+                clock.now = 1_000_000.0 + offset
+                account.refresh()
+            self.assertEqual(reads, [0, 300, 600, 610, 910, 1210], 'a failed read is retried five minutes later')
+            self.assertFalse(account.usage['stale'])
 
 
 class ClaudeRateLimitTests(unittest.TestCase):

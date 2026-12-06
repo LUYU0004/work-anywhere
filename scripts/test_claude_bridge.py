@@ -1301,6 +1301,25 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual((job['status'], job['error']), ('failed', expected))
             self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-1]['text'], expected)
 
+    def test_gemini_quota_is_read_again_after_each_gemini_task(self):
+        b = self.bridge
+        calls = []
+        class Account:
+            usage = {'rateLimitsByLimitId': {}}
+            models = []
+            def refresh_soon(self):
+                calls.append('soon')
+        done = [{'event': 'init', 'conversation_id': 'g'}, {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}]
+        with patch.object(b, 'GEMINI_ACCOUNT', Account()), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            job, _ = self._run_gemini(done)
+            self.assertEqual((job['status'], calls), ('completed', ['soon']))
+            job, _ = self._run_gemini([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'boom'}}])
+            self.assertEqual((job['status'], calls), ('failed', ['soon', 'soon']))
+            new = self.submit()
+            with patch.object(b.subprocess, 'Popen', side_effect=OSError('cannot launch')):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            self.assertEqual(calls, ['soon', 'soon'], 'a Claude task leaves the Gemini quota alone')
+
     def test_gemini_is_not_ready_while_signed_out(self):
         b = self.bridge
         class Account:

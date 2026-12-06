@@ -999,6 +999,8 @@ def execute(job):
             except (OSError, ProcessLookupError):
                 pass
         clear_thread_streams(thread_id)
+        if provider == 'gemini' and GEMINI_ACCOUNT is not None:
+            GEMINI_ACCOUNT.refresh_soon()  # the task used quota (or found agy signed out): show it now, not in 5 minutes
         with LOCK:
             item['updated_at'] = item['bridge_finished_at'] = time.time()
             phase, text = {'completed': ('turn_completed', '本轮已完成'), 'cancelled': ('turn_interrupted', '已停止')}.get(

@@ -1448,8 +1448,10 @@
     const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+'月'+at.getDate()+'日 ')+two(at.getHours())+':'+two(at.getMinutes())+' 重置'};
     const rows=[[300,'5 小时额度'],[10080,'周额度']].flatMap(([minutes,label])=>{
       const win=windows.find(window=>window.windowDurationMins===minutes);if(!win)return [];
-      const row=document.createElement('div'),value=Math.max(0,Math.min(100,win.usedPercent));row.className='usage-row'+(win.usedPercent>=80?' warning':'');
-      row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">已用 '+win.usedPercent+'%</span> <span class="usage-reset">'+(win.resetsAt?resetText(win.resetsAt):'')+'</span><div class="usage-bar" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+value+'"><span></span></div>';
+      // Past its reset time the window was refilled: its old percent would mislead until the next read.
+      const refilled=win.resetsAt&&win.resetsAt*1000<=Date.now(),used=refilled?0:win.usedPercent;
+      const row=document.createElement('div'),value=Math.max(0,Math.min(100,used));row.className='usage-row'+(used>=80?' warning':'');
+      row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">'+(refilled?'待更新':'已用 '+used+'%')+'</span> <span class="usage-reset">'+(win.resetsAt&&!refilled?resetText(win.resetsAt):'')+'</span><div class="usage-bar" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+value+'"><span></span></div>';
       row.querySelector('.usage-bar span').style.width=value+'%';return [row];
     });
     // Gemini says a failed or signed-out read in a visible line, even before any number was read; old numbers get a short hint.

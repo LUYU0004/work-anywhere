@@ -47,6 +47,13 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await setUsage({gemini:gemini({error:'Gemini 额度正在读取'})});
  assert.equal((await view()).note,null,'a first read in progress next to numbers needs no hint');
 
+ // A window whose reset time has passed was refilled: its old percent would mislead until the next read.
+ await setUsage({gemini:{rateLimitsByLimitId:{'gemini-models':{limitName:'Gemini',primary:win(300,85,'2026-12-05T07:59:00+08:00'),secondary:win(10080,50,later)}}}});
+ assert.deepEqual((await view()).rows,['5 小时额度 待更新','周额度 已用 50% 12月9日 12:00 重置'],'a window past its reset time waits for the next read');
+ assert.deepEqual(await page.evaluate(()=>[document.querySelector('.usage-row [role="progressbar"]').getAttribute('aria-valuenow'),document.querySelector('.usage-row').classList.contains('warning'),document.querySelector('#modelButton').classList.contains('quota-warning')]),['0',false,false],'its bar is empty and it does not warn');
+ await page.evaluate(()=>renderUsage({usageByProvider:{claude:{rateLimitsByLimitId:{0:{limitName:'Claude',primary:{windowDurationMins:300,usedPercent:40,resetsAt:Date.parse('2026-12-05T07:00:00+08:00')/1000}}}}}},'claude'));
+ assert.deepEqual((await view()).rows,['5 小时额度 待更新'],'the same for every tool');
+
  // Claude and Codex keep their tooltip-only behaviour.
  await page.evaluate(()=>renderUsage({usageByProvider:{claude:{rateLimitsByLimitId:{},error:'Claude 额度正在读取'}}},'claude'));
  assert.deepEqual(await view(),{hidden:true,title:'Claude 额度正在读取',rows:[],note:null},'other tools are unchanged');

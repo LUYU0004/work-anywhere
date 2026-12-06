@@ -112,9 +112,13 @@ class GeminiAccount:
         self.usage = {'rateLimitsByLimitId': {}, 'error': 'Gemini 额度正在读取'}
         self.usage_at = 0
 
+    def refresh_soon(self):
+        """Read the quota on the monitor's next round, e.g. once a Gemini task has used some."""
+        self.usage_at = 0
+
     def refresh(self):
         now = time.time()
-        if now - self.usage_at < USAGE_INTERVAL:
+        if now - self.usage_at < GEMINI_USAGE_INTERVAL:
             return
         self.usage_at = now
         try:
@@ -220,6 +224,8 @@ class CodexAccount:
 
 # Quota changes slowly, so each account reads it at most once an hour (also the Claude model list).
 USAGE_INTERVAL = 3600
+# agy usage is a local read that takes seconds and its 5-hour window moves fast: every 5 minutes, failures included.
+GEMINI_USAGE_INTERVAL = 300
 RATE_LIMIT_PAUSE = 300
 RATE_LIMIT_MAX_PAUSE = 1800
 
