@@ -60,14 +60,16 @@ def _parse_reset_ts(value):
 
 
 def normalize_gemini_usage(data):
+    """agy reports one group per model family. Gemini's own group is the main pair; another family (Claude/GPT through
+    agy) is kept, marked extra, only once used: an unused group reports the 1970 placeholder as its reset time."""
     groups = (data or {}).get('command', {}).get('data', {}).get('groups') or []
-    result = {}
-    for index, group in enumerate(groups):
+    found = []
+    for group in groups:
         name = (group.get('name') or '').strip()
         buckets = group.get('buckets') or []
         is_gemini = 'gemini' in name.lower()
-        used_any = any(isinstance(b.get('remaining_fraction'), (int, float)) and b['remaining_fraction'] < 1 for b in buckets)
-        if not is_gemini and not used_any:
+        used = any(_parse_reset_ts(b.get('reset_time')) for b in buckets)
+        if not is_gemini and not used:
             continue
         primary = None
         secondary = None
@@ -90,11 +92,17 @@ def normalize_gemini_usage(data):
         if primary is None and secondary is not None:
             primary, secondary = secondary, None
         if primary is not None:
-            label = 'Gemini' if is_gemini else (name or 'Gemini')
-            item = {'limitName': label, 'primary': primary}
+            # 'Claude and GPT models' -> 'Claude/GPT'; keyed by name so a reordered list cannot swap the groups.
+            label = re.sub(r'\s+models?$', '', name, flags=re.I).replace(' and ', '/') or 'Gemini'
+            item = {'limitName': 'Gemini' if is_gemini else label, 'group': name, 'primary': primary}
             if secondary is not None:
                 item['secondary'] = secondary
-            result[str(index)] = item
+            if not is_gemini:
+                item['extra'] = True
+            found.append((not is_gemini, re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or 'gemini', item))
+    result = {}
+    for _, key, item in sorted(found, key=lambda entry: entry[0]):
+        result.setdefault(key, item)
     return {'rateLimitsByLimitId': result}
 
 

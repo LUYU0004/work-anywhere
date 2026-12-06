@@ -54,20 +54,29 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.evaluate(()=>renderUsage({usageByProvider:{claude:{rateLimitsByLimitId:{0:{limitName:'Claude',primary:{windowDurationMins:300,usedPercent:40,resetsAt:Date.parse('2026-12-05T07:00:00+08:00')/1000}}}}}},'claude'));
  assert.deepEqual((await view()).rows,['5 小时额度 待更新'],'the same for every tool');
 
+ // Claude models offered through agy have their own quota group: its rows follow Gemini's, labelled, once used; picked by group, not position.
+ const third={limitName:'Claude/GPT',group:'Claude and GPT models',extra:true,primary:win(300,40,today),secondary:win(10080,90,later)};
+ await setUsage({gemini:{rateLimitsByLimitId:{'claude-and-gpt-models':third,'gemini-models':gemini().rateLimitsByLimitId['gemini-models']}}});
+ assert.deepEqual((await view()).rows,['5 小时额度 已用 15% 09:05 重置','周额度 已用 50% 12月9日 12:00 重置','Claude/GPT 5 小时额度 已用 40% 09:05 重置','Claude/GPT 周额度 已用 90% 12月9日 12:00 重置'],'Gemini first, then the labelled Claude/GPT rows');
+ assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.usage-row [role="progressbar"]')].map(bar=>bar.getAttribute('aria-label'))),['5 小时额度','周额度','Claude/GPT 5 小时额度','Claude/GPT 周额度']);
+ await setUsage({gemini:{rateLimitsByLimitId:{'claude-and-gpt-models':third}}});
+ assert.deepEqual((await view()).rows,['Claude/GPT 5 小时额度 已用 40% 09:05 重置','Claude/GPT 周额度 已用 90% 12月9日 12:00 重置'],'without a Gemini group, nothing else takes its place');
+
  // Claude and Codex keep their tooltip-only behaviour.
  await page.evaluate(()=>renderUsage({usageByProvider:{claude:{rateLimitsByLimitId:{},error:'Claude 额度正在读取'}}},'claude'));
  assert.deepEqual(await view(),{hidden:true,title:'Claude 额度正在读取',rows:[],note:null},'other tools are unchanged');
 
  for(const width of [390,320]){
-  await setUsage({gemini:gemini({stale:true,signedOut:false,error:'Gemini 额度刷新失败：'+'backend unavailable '.repeat(6),reason:'x'})});
+  await setUsage({gemini:{rateLimitsByLimitId:{...gemini().rateLimitsByLimitId,'claude-and-gpt-models':{...third,secondary:win(10080,90,'2026-12-31T23:59:00+08:00')}},stale:true,signedOut:false,error:'Gemini 额度刷新失败：'+'backend unavailable '.repeat(6),reason:'x'}});
   await page.setViewportSize({width,height:844});
   await page.click('#modelButton');await page.locator('#modelMenu').evaluate(e=>Promise.all(e.getAnimations().map(a=>a.finished)));
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const layout=await page.evaluate(()=>{const box=document.querySelector('.usage-box'),note=box.querySelector('.usage-note').getBoundingClientRect(),inner=box.getBoundingClientRect();
-   return {inside:note.left>=inner.left&&note.right<=inner.right,box:box.scrollWidth<=box.clientWidth,page:document.documentElement.scrollWidth}});
-  assert.deepEqual(layout,{inside:true,box:true,page:width},`a long note wraps inside the box at ${width}px`);
+   const lines=[...box.querySelectorAll('.usage-row')].map(row=>{const spans=[...row.children].filter(e=>e.tagName==='SPAN').map(e=>e.getBoundingClientRect());return spans.length===3&&spans.every(r=>Math.abs(r.top-spans[0].top)<1&&r.height<24&&r.right<=inner.right)});
+   return {lines,inside:note.left>=inner.left&&note.right<=inner.right,box:box.scrollWidth<=box.clientWidth,page:document.documentElement.scrollWidth}});
+  assert.deepEqual(layout,{lines:[true,true,true,true],inside:true,box:true,page:width},`four rows on one line each and a long note wrapping inside the box at ${width}px`);
   await page.keyboard.press('Escape');
  }
- assert.deepEqual(errors,[]);console.log('PASS: Gemini quota failures and sign-in are shown in a visible line; old numbers get a hint; other tools unchanged; fits at 390/320');
+ assert.deepEqual(errors,[]);console.log('PASS: Gemini quota failures and sign-in are shown in a visible line; old numbers get a hint; refilled windows wait; Claude/GPT rows by group; other tools unchanged; fits at 390/320');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

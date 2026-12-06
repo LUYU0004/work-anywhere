@@ -385,6 +385,7 @@ class AccountTests(unittest.TestCase):
         }
         data = normalize_gemini_usage(payload)
         limits = list(data['rateLimitsByLimitId'].values())
+        self.assertNotIn('extra', limits[0])
         self.assertEqual(len(limits), 1)
         self.assertEqual(limits[0]['limitName'], 'Gemini')
         self.assertEqual(limits[0]['primary']['usedPercent'], 13)
@@ -392,6 +393,24 @@ class AccountTests(unittest.TestCase):
         self.assertIsNotNone(limits[0]['primary']['resetsAt'])
         self.assertEqual(limits[0]['secondary']['usedPercent'], 44)
         self.assertEqual(limits[0]['secondary']['windowDurationMins'], 10080)
+
+    def test_gemini_usage_groups_are_told_apart_by_name_not_position(self):
+        def bucket(window, remaining, reset):
+            return {'window': window, 'remaining_fraction': remaining, 'reset_time': reset}
+        third = {'name': 'Claude and GPT models', 'buckets': [bucket('weekly', 0.9, '2026-12-11T00:00:00Z'), bucket('5h', 0.6, '2026-12-06T20:00:00Z')]}
+        gemini = {'name': 'Gemini Models', 'buckets': [bucket('5h', 0.8, '2026-12-06T18:00:00Z'), bucket('weekly', 0.7, '2026-12-12T00:00:00Z')]}
+        payload = {'status': 'SUCCESS', 'command': {'data': {'groups': [third, gemini]}}}
+        limits = normalize_gemini_usage(payload)['rateLimitsByLimitId']
+        self.assertEqual(list(limits), ['gemini-models', 'claude-and-gpt-models'], "Gemini's own group comes first whatever agy's order")
+        self.assertEqual({k: v for k, v in limits['gemini-models'].items() if k not in ('primary', 'secondary')},
+                         {'limitName': 'Gemini', 'group': 'Gemini Models'})
+        self.assertEqual((limits['gemini-models']['primary']['usedPercent'], limits['gemini-models']['secondary']['usedPercent']), (20, 30))
+        other = limits['claude-and-gpt-models']
+        self.assertEqual((other['limitName'], other['group'], other['extra']), ('Claude/GPT', 'Claude and GPT models', True))
+        self.assertEqual([(w['windowDurationMins'], w['usedPercent']) for w in (other['primary'], other['secondary'])], [(300, 40), (10080, 10)])
+        # Unused, agy reports the 1970 placeholder as the reset time: the group is left out.
+        third['buckets'] = [bucket('weekly', 0.9, '1970-01-01T00:00:00Z'), bucket('5h', 0.6, '1970-01-01T00:00:00Z')]
+        self.assertEqual(list(normalize_gemini_usage(payload)['rateLimitsByLimitId']), ['gemini-models'])
 
 
 if __name__ == '__main__':
