@@ -250,6 +250,8 @@ def snapshot():
             thread['title'] += ' · 已归档'
         if item.get('desktop_only'):
             thread['desktop_only'] = True
+        if item.get('continued_from'):
+            thread['continued_from'] = item['continued_from']  # the desktop-app conversation this web session carries on
         if provider == 'gemini':
             thread['history_rev'] = native_sessions.GEMINI_HISTORY_REV
         # Running in a terminal or editor on this machine: submit() turns away even a queued reply.
@@ -505,6 +507,8 @@ def submit(thread_id, payload, project=None):
             source = STATE['threads'].get(source_id) if isinstance(source_id, str) else None
             if not source or not source.get('desktop_only') or source.get('provider') != provider or source.get('cwd') != cwd:
                 raise ValueError('要接续的会话不存在或不属于这个项目')
+            if source.get('external_active'):
+                raise RuntimeError('桌面端正在运行，等它结束后再在网页继续')  # two agents in one folder at once
             draft = text
             text = native_sessions.gemini_handoff_context(source) + native_sessions.HANDOFF_SEPARATOR + text
             title = ('接续：' + (source.get('title') or 'Gemini 会话'))[:80]
@@ -512,7 +516,8 @@ def submit(thread_id, payload, project=None):
             raise ValueError('项目目录已不存在，只能查看历史')
         thread_id = str(uuid.uuid4())
         STATE['threads'][thread_id] = {'id': thread_id, 'title': title,
-                                     'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd}
+                                     'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
+                                     **({'continued_from': source_id} if source_id is not None else {})}
     job_id = uuid.uuid4().hex
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
                              'input_text': text, 'model': model, 'created_at': time.time(),

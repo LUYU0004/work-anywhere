@@ -347,6 +347,35 @@ class BridgeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     b.submit(None, {'text': 'x', 'confirmed': True, 'continue_from': source}, {'provider': 'gemini', 'root': root})
 
+    def test_a_web_continuation_lists_the_desktop_conversation_it_carries_on(self):
+        # The page opens the existing continuation instead of starting yet another one.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        project = {'provider': 'gemini', 'root': str(b.ROOT)}
+        with b.LOCK:
+            new = b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, project)
+            plain = b.submit(None, {'text': '别的事', 'confirmed': True}, project)
+        listed = {t['id']: t for p in b.snapshot()['projects'] for t in p['threads']}
+        self.assertEqual(listed[new['thread_id']]['continued_from'], 'desk-1')
+        self.assertNotIn('continued_from', listed[plain['thread_id']])
+        self.assertNotIn('continued_from', listed['desk-1'])
+
+    def test_a_desktop_gemini_conversation_running_in_the_app_is_not_continued_on_the_web(self):
+        # Two agents must not work in the same folder at once.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        b.STATE['threads']['desk-1']['external_active'] = True
+        before = set(b.STATE['threads'])
+        with b.LOCK:
+            with self.assertRaisesRegex(RuntimeError, '^桌面端正在运行，等它结束后再在网页继续$'):
+                b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertEqual(set(b.STATE['threads']), before, 'no session is created')
+        self.assertFalse(b.STATE['jobs'], 'no job is queued')
+
     def test_refresh_marks_existing_desktop_gemini_threads_read_only(self):
         b = self.bridge
         b.MULTI = b.GEMINI = True
