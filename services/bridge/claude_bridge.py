@@ -1018,6 +1018,8 @@ def interrupt_job(handle):
     # Ask the task to stop (Codex: the same turn/interrupt its own clients send; others: SIGTERM to the
     # process group), then kill it if it is still running after STOP_GRACE seconds.
     process = handle['process']
+    if not isinstance(process.pid, int) or process.pid <= 1:
+        return  # killpg(1) is kill(-1): it would signal every process of this account
     try:
         if handle.get('interrupt'):
             handle['interrupt']()

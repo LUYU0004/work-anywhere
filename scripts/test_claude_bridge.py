@@ -819,6 +819,16 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(signals[:2], [b.signal.SIGTERM, b.signal.SIGKILL])
         self.assertEqual(job['status'], 'cancelled')
 
+    def test_stop_never_signals_a_pid_that_means_every_process(self):
+        # os.killpg(1, …) is kill(-1, …), which reaches every process of the account; a MagicMock pid reads as 1.
+        from unittest.mock import MagicMock
+        b = self.bridge
+        for pid in (MagicMock(), 1, 0):
+            with patch.object(b.os, 'killpg') as killpg, patch.object(b, 'STOP_GRACE', 0.01):
+                b.interrupt_job({'process': MagicMock(pid=pid), 'interrupt': None})
+                time.sleep(0.05)
+            killpg.assert_not_called()
+
     def test_stop_interrupts_a_codex_turn_like_the_official_client(self):
         b = self.bridge
         b.MULTI = True
