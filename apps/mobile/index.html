@@ -367,6 +367,7 @@
     .usage-label{font-weight:500}
     .usage-reset{overflow:hidden;text-overflow:ellipsis;text-align:right;color:var(--muted)}
     .usage-row.warning>span{color:var(--warn);font-weight:500}
+    .usage-row.unlimited .usage-used{color:var(--muted)}
     .usage-bar{grid-column:1/-1;height:6px;margin-top:7px;border-radius:999px;background:var(--surface-strong);overflow:hidden}
     .usage-bar span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s}
     .usage-row.warning .usage-bar span{background:var(--warn)}
@@ -1441,7 +1442,9 @@
     const windows=limits.flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
     const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+'月'+at.getDate()+'日 ')+two(at.getHours())+':'+two(at.getMinutes())+' 重置'};
     const rows=[[300,'5 小时额度'],[10080,'周额度']].flatMap(([minutes,label])=>{
-      const win=windows.find(window=>window.windowDurationMins===minutes);if(!win)return [];
+      const win=windows.find(window=>window.windowDurationMins===minutes);
+      // A tool that reports one window but not the other (Codex has no 5-hour limit) still gets both rows.
+      if(!win){if(!windows.length)return [];const row=document.createElement('div');row.className='usage-row unlimited';row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">无此限制</span> <span class="usage-reset"></span>';return [row]}
       const row=document.createElement('div'),value=Math.max(0,Math.min(100,win.usedPercent));row.className='usage-row'+(win.usedPercent>=80?' warning':'');
       row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">已用 '+win.usedPercent+'%</span> <span class="usage-reset">'+(win.resetsAt?resetText(win.resetsAt):'')+'</span><div class="usage-bar" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+value+'"><span></span></div>';
       row.querySelector('.usage-bar span').style.width=value+'%';return [row];

@@ -24,9 +24,11 @@ def normalize_usage(data):
         for key, value in data.items() if key in ('five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet') and isinstance(value, dict)]
     for i, row in enumerate(rows):
         percent = row.get('percent')
+        kind = row.get('kind', '')
+        if percent is None and kind in ('session', 'five_hour', 'weekly_all', 'seven_day'):
+            percent = 0  # a window with no use since it reset
         if not isinstance(percent, (int, float)):
             continue
-        kind = row.get('kind', '')
         session = kind in ('session', 'five_hour')
         if not session and kind not in ('weekly_all', 'weekly_scoped', 'seven_day', 'seven_day_opus', 'seven_day_sonnet'):
             continue
