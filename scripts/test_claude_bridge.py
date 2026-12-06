@@ -1465,6 +1465,107 @@ class BridgeTests(unittest.TestCase):
                          [{'event': 'user', 'message': {'role': 'user', 'content': prompt}}])
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
 
+    def test_gemini_run_that_fails_on_sign_in_says_so_in_chinese(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        failed = {'event': 'result', 'result': {'status': 'ERROR', 'error': 'authentication failed or timed out'}}
+        cases = [([failed], "authentication required. Run 'agy' to log in, then retry.\n", 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
+                 ([], 'Error: Please sign in to continue.\n', 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'model overloaded'}}], '', 'AI 执行未成功：model overloaded')]
+        for events, stderr, expected in cases:
+            with b.LOCK:
+                new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            def process(*args, **kwargs):
+                class Process:
+                    pid = 2 ** 22 + 1  # no such process: nothing real is ever signalled
+                    stdin = io.StringIO()
+                    stdout = io.StringIO('\n'.join(json.dumps(e) for e in events))
+                    def wait(self, timeout=None): return 1
+                    def poll(self): return 1
+                Process.stderr = io.StringIO(stderr)
+                return Process()
+            with patch.object(b.subprocess, 'Popen', side_effect=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            job = b.STATE['jobs'][new['job_id']]
+            self.assertEqual((job['status'], job['error']), ('failed', expected))
+            self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-1]['text'], expected)
+
+    def test_gemini_quota_is_read_again_after_each_gemini_task(self):
+        b = self.bridge
+        calls = []
+        class Account:
+            usage = {'rateLimitsByLimitId': {}}
+            models = []
+            def refresh_soon(self):
+                calls.append('soon')
+        done = [{'event': 'init', 'conversation_id': 'g'}, {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}]
+        with patch.object(b, 'GEMINI_ACCOUNT', Account()), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            job, _ = self._run_gemini(done)
+            self.assertEqual((job['status'], calls), ('completed', ['soon']))
+            job, _ = self._run_gemini([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'boom'}}])
+            self.assertEqual((job['status'], calls), ('failed', ['soon', 'soon']))
+            new = self.submit()
+            with patch.object(b.subprocess, 'Popen', side_effect=OSError('cannot launch')):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            self.assertEqual(calls, ['soon', 'soon'], 'a Claude task leaves the Gemini quota alone')
+
+    def test_gemini_models_are_agy_own_list_with_its_default_first(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        b.CONFIG['gemini_models'] = [{'id': 'gemini-configured', 'name': 'Configured', 'provider': 'gemini'}]
+        class Account:
+            usage = {'rateLimitsByLimitId': {}}
+            models = [{'id': 'gemini-4-neon-high', 'name': 'Gemini 4 Neon (High)', 'provider': 'gemini'},
+                      {'id': 'claude-opus-5-5-high', 'name': 'Claude Opus 5.5 (High)', 'provider': 'gemini'}]
+            default_model = 'Gemini 4 Neon (High)'
+            def refresh_soon(self):
+                pass
+        def listed():
+            return [(m['id'], m['name']) for m in b.model_catalog() if m['provider'] == 'gemini']
+        account = Account()
+        with patch.object(b, 'GEMINI_ACCOUNT', account):
+            self.assertEqual(listed(), [('default', 'Gemini 默认 · Gemini 4 Neon (High)'), ('gemini-4-neon-high', 'Gemini 4 Neon (High)'),
+                                        ('claude-opus-5-5-high', 'Claude Opus 5.5 (High)')])
+            # A Claude model that agy offers is accepted for a Gemini task and handed to agy unchanged.
+            with b.LOCK:
+                new = b.submit(None, {'text': 'hello', 'confirmed': True, 'model': 'claude-opus-5-5-high'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            def process(*args, **kwargs):
+                class Process:
+                    pid = 2 ** 22 + 1  # no such process: nothing real is ever signalled
+                    stdin = io.StringIO()
+                    stdout = io.StringIO(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}))
+                    def wait(self, timeout=None): return 0
+                    def poll(self): return 0
+                return Process()
+            with patch.object(b.subprocess, 'Popen', side_effect=process) as run, patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5-5-high')
+            with self.assertRaises(ValueError), b.LOCK:
+                b.submit(None, {'text': 'hello', 'confirmed': True, 'model': 'gemini-configured'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            account.models, account.default_model = [], None  # agy could not list its models yet
+            self.assertEqual(listed(), [('default', 'Gemini 默认'), ('gemini-configured', 'Configured')])
+        self.assertEqual(listed(), [('default', 'Gemini 默认'), ('gemini-configured', 'Configured')], 'no agy account: the configured list')
+
+    def test_gemini_is_not_ready_while_signed_out(self):
+        b = self.bridge
+        class Account:
+            usage = {'rateLimitsByLimitId': {}, 'stale': True, 'signedOut': True, 'error': 'Gemini 未登录，请在设备上运行 agy 登录'}
+            models = []
+        def gemini():
+            return next(p for p in b.snapshot()['providers'] if p['id'] == 'gemini')
+        b.GEMINI = True
+        with patch.object(b, 'GEMINI_ACCOUNT', Account()):
+            self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini · 待登录', 'ready': False, 'status': 'signed_out'})
+            Account.usage = {'rateLimitsByLimitId': {}, 'checkedAt': 1, 'stale': False}
+            self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini', 'ready': True})
+            Account.usage = {'rateLimitsByLimitId': {}, 'stale': True, 'signedOut': False, 'error': 'Gemini 额度刷新失败：timeout'}
+            self.assertEqual(gemini()['ready'], True, 'a failed read that is not about signing in keeps Gemini usable')
+        b.GEMINI = False
+        self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini', 'ready': False}, 'not set up on this machine: not ready, no sign-in hint')
+
     def test_account_monitor_keeps_running_after_a_refresh_error(self):
         b = self.bridge
         calls = []
