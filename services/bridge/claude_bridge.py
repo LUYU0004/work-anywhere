@@ -1014,6 +1014,25 @@ def codex_error(text):
     return CODEX_OPEN_ELSEWHERE if 'active writer' in str(text) else text
 
 
+def descendants(pid):
+    """Every process below pid (children, their children, …), from the parent links in /proc."""
+    children = {}
+    for entry in os.listdir('/proc'):
+        if entry.isdigit():
+            try:
+                with open(f'/proc/{entry}/stat', 'rb') as stat:
+                    parent = int(stat.read().rsplit(b')', 1)[1].split()[1])  # the name before ')' may hold spaces
+            except (OSError, ValueError, IndexError):
+                continue  # it ended meanwhile
+            children.setdefault(parent, []).append(int(entry))
+    found, pending = [], [pid]
+    while pending:
+        below = children.get(pending.pop(), [])
+        found += below
+        pending += below
+    return found
+
+
 def interrupt_job(handle):
     # Ask the task to stop (Codex: the same turn/interrupt its own clients send; others: SIGTERM to the
     # process group), then kill it if it is still running after STOP_GRACE seconds.
@@ -1029,6 +1048,12 @@ def interrupt_job(handle):
         pass
     def force():
         if process.poll() is None:
+            # agy runs each command in a session of its own, out of reach of the group kill: kill everything below it first.
+            for pid in descendants(process.pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except OSError:

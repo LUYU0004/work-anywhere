@@ -752,7 +752,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out = queue_module.Queue()
         class Process:
-            pid = 4242
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stdin = io.StringIO()
             stderr = io.StringIO('')
             returncode = None
@@ -809,15 +809,87 @@ class BridgeTests(unittest.TestCase):
         new = self.submit()
         with b.LOCK:
             job = b.claim_job()
-        signals = []
+        signals, killed, searched = [], [], []
         process, killpg = self._blocking_process(signals, ends_on=(b.signal.SIGKILL,))
+        def descendants(pid):
+            searched.append(pid)
+            signals.append('descendants found')
+            return [5001, 5002]  # commands that left the task's process group
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            signals.append('descendant killed')
         with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg), \
+             patch.object(b, 'descendants', side_effect=descendants), patch.object(b.os, 'kill', side_effect=kill), \
              patch.object(b, 'STOP_GRACE', 0.05):
             worker = self._run_in_thread(job)
             b.stop_thread(new['thread_id'])
             worker.join(5)
-        self.assertEqual(signals[:2], [b.signal.SIGTERM, b.signal.SIGKILL])
+        self.assertEqual(signals[:5], [b.signal.SIGTERM, 'descendants found', 'descendant killed', 'descendant killed', b.signal.SIGKILL])
+        self.assertEqual(searched, [process.pid])
+        self.assertEqual(killed, [(5001, b.signal.SIGKILL), (5002, b.signal.SIGKILL)])
         self.assertEqual(job['status'], 'cancelled')
+
+    def test_forced_stop_reaches_commands_that_left_the_process_group(self):
+        # agy runs each command in a session of its own. When agy hangs and is killed, a command that ignores
+        # the hangup must not survive it. Only processes this test starts are signalled.
+        import subprocess
+        import sys
+        b = self.bridge
+        marker = 'workanywhere-test-' + os.urandom(8).hex()
+        command = 'import signal, time; signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'
+        agent_code = ('import signal, subprocess, sys, time\n'
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'  # a hung agent: only SIGKILL ends it
+                      f'child = subprocess.Popen([sys.executable, "-c", {command!r}, sys.argv[1]], start_new_session=True)\n'
+                      'print(child.pid, flush=True)\n'
+                      'time.sleep(60)\n')
+        agent = subprocess.Popen([sys.executable, '-c', agent_code, marker], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        def running(pid):
+            # A killed process stays a zombie until its new parent reaps it.
+            try:
+                return Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[1].split()[0] != b'Z'
+            except OSError:
+                return False
+        command_pid = None
+        try:
+            command_pid = int(agent.stdout.readline())
+            self.assertNotEqual(os.getpgid(command_pid), agent.pid)
+            with patch.object(b, 'STOP_GRACE', 0.05):
+                b.interrupt_job({'process': agent, 'interrupt': None})
+                agent.wait(5)
+            for _ in range(100):
+                if not running(command_pid):
+                    break
+                time.sleep(0.05)
+            self.assertFalse(running(command_pid), 'the command outlived the killed agent')
+        finally:
+            if agent.poll() is None:
+                agent.kill()
+                agent.wait(5)
+            agent.stdout.close()
+            try:  # only our own command, which carries the marker, never a process that took over its pid
+                if command_pid and marker.encode() in Path(f'/proc/{command_pid}/cmdline').read_bytes():
+                    os.kill(command_pid, 9)
+            except OSError:
+                pass
+
+    def test_descendants_are_the_whole_tree_below_a_process(self):
+        import subprocess
+        import sys
+        b = self.bridge
+        code = ('import subprocess, sys, time\n'
+                'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+                'print(child.pid, flush=True)\n'
+                'time.sleep(60)\n')
+        parent = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            grandchild = int(parent.stdout.readline())
+            self.assertEqual(b.descendants(parent.pid), [grandchild])
+            self.assertIn(grandchild, b.descendants(os.getpid()), 'children of children count too')
+            self.assertEqual(b.descendants(grandchild), [])
+        finally:
+            os.killpg(parent.pid, 9)  # the group this test started: the parent and its child
+            parent.wait(5)
+            parent.stdout.close()
 
     def test_stop_never_signals_a_pid_that_means_every_process(self):
         # os.killpg(1, …) is kill(-1, …), which reaches every process of the account; a MagicMock pid reads as 1.
@@ -838,7 +910,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out, sent = queue_module.Queue(), []
         class FakeCodex:
-            pid = 4343
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stderr = io.StringIO('')
             def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
             def write(self, data):
@@ -908,7 +980,7 @@ class BridgeTests(unittest.TestCase):
         """Popen stand-in for one `claude -p` run printing the given stream-json events."""
         def run(*args, **kwargs):
             class Process:
-                pid = 0
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
                 stdin = io.StringIO()
                 stdout = io.StringIO(''.join(json.dumps(line) + '\n' for line in lines))
                 stderr = io.StringIO('')
@@ -992,7 +1064,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out = queue_module.Queue()
         class FakeCodex:
-            pid = 0
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stderr = io.StringIO('')
             def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
             def write(self, data):
@@ -1077,7 +1149,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out = queue_module.Queue()
         class FakeCodex:
-            pid = 0
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stderr = io.StringIO('')
             def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
             def write(self, data):
@@ -1148,7 +1220,7 @@ class BridgeTests(unittest.TestCase):
         new = self.submit()
         def finishing_process(*args, **kwargs):
             class Process:
-                pid = 0
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
                 stdin = io.StringIO()
                 stdout = io.StringIO(json.dumps({'type': 'result', 'result': 'done'}) + '\n')
                 stderr = io.StringIO('')
