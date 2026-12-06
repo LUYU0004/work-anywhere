@@ -154,7 +154,12 @@ class BridgeTests(unittest.TestCase):
         b.CONFIG['gemini'] = 'agy'
         with b.LOCK:
             new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        home = Path(self.tmp.name) / 'home'
         def process(*args, **kwargs):
+            # Like agy, the first run writes the conversation that later runs resume.
+            conversation = home / '.gemini/antigravity-cli/conversations/native-gemini-id.db'
+            conversation.parent.mkdir(parents=True, exist_ok=True)
+            conversation.touch()
             class Process:
                 stdin = io.StringIO()
                 stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
@@ -162,7 +167,7 @@ class BridgeTests(unittest.TestCase):
                     {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok\n'}}]))
                 def wait(self): return 0
             return Process()
-        with patch.object(b.subprocess, 'Popen', side_effect=process) as run:
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process) as run:
             b.execute(b.STATE['jobs'][new['job_id']])
             self.assertNotIn('--conversation', run.call_args.args[0])
             again = self.submit(new['thread_id'])
@@ -170,6 +175,49 @@ class BridgeTests(unittest.TestCase):
             self.assertIn('native-gemini-id', run.call_args.args[0])
         self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-2]['text'], 'ok')
+
+    def test_gemini_conversation_that_is_gone_goes_on_in_a_new_one(self):
+        # agy fails every turn on a conversation it no longer has ("conversation … not found").
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        tid = new['thread_id']
+        b.STATE['threads'][tid].update(native_id='gone-id', resumable=True)
+        home = Path(self.tmp.name) / 'home'
+        runs = []
+        def process(command, **kwargs):
+            runs.append(command)
+            started = len(runs) > 1  # the first run fails before agy starts a conversation
+            if started:
+                conversation = home / '.gemini/antigravity-cli/conversations/fresh-id.db'
+                conversation.parent.mkdir(parents=True, exist_ok=True)
+                conversation.touch()
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in ([
+                    {'event': 'init', 'conversation_id': 'fresh-id'},
+                    {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}] if started else [])))
+                def wait(self): return 0 if started else 1
+            return Process()
+        note = '原 Gemini 会话记录已不存在，已开新会话继续'
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process):
+            b.execute(b.STATE['jobs'][new['job_id']])
+            self.assertNotIn('--conversation', runs[-1])
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
+            self.assertFalse(b.STATE['threads'][tid]['resumable'], 'a later turn does not try the gone conversation again')
+            messages = b.STATE['threads'][tid]['messages']
+            self.assertEqual([(m['role'], m['text']) for m in messages[:2]], [('user', 'hello'), ('system', note)])
+            self.assertFalse(str(messages[1].get('phase') or '').startswith('turn_'), 'the note does not end the turn')
+            second = self.submit(tid)
+            b.execute(b.STATE['jobs'][second['job_id']])
+            self.assertNotIn('--conversation', runs[-1])
+            third = self.submit(tid)
+            b.execute(b.STATE['jobs'][third['job_id']])
+            self.assertEqual(runs[-1][runs[-1].index('--conversation') + 1], 'fresh-id')
+        self.assertEqual(b.STATE['jobs'][third['job_id']]['status'], 'completed')
+        self.assertEqual([m['text'] for m in b.STATE['threads'][tid]['messages']].count(note), 1)
 
     def _run_gemini(self, events, cancel=False):
         """Run one Gemini web turn whose agy prints the given events; returns (job, thread messages)."""
@@ -179,9 +227,9 @@ class BridgeTests(unittest.TestCase):
         with b.LOCK:
             new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
         job = b.STATE['jobs'][new['job_id']]
-        if cancel:
-            job['cancel_requested'] = True
         def process(*args, **kwargs):
+            if cancel:
+                job['cancel_requested'] = True  # the user stops the turn once agy has started
             class Process:
                 pid = 2 ** 22 + 1  # no such process: a stop request finds nothing to signal
                 stdin = io.StringIO()
@@ -232,6 +280,20 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(job['status'], 'cancelled')
         self.assertEqual([(m['id'].split(':', 1)[1], m['role'], m['text']) for m in messages], [
             ('user', 'user', 'hello'), ('step:1', 'assistant', '我先跑一下'), ('cmd:2', 'command', '$ sleep 30'), ('end', 'system', '已停止')])
+
+    def test_a_turn_stopped_before_it_starts_runs_nothing(self):
+        b = self.bridge
+        new = self.submit()
+        job = b.STATE['jobs'][new['job_id']]
+        job['cancel_requested'] = True  # the stop came between claiming the turn and starting the CLI
+        with patch.object(b.subprocess, 'Popen') as run, patch.object(b.os, 'killpg') as killpg:
+            run.return_value.pid = 2 ** 22 + 1  # never a MagicMock pid: it reads as 1, and killpg(1) signals everything
+            b.execute(job)
+        run.assert_not_called()
+        killpg.assert_not_called()
+        self.assertEqual(job['status'], 'cancelled')
+        last = b.STATE['threads'][new['thread_id']]['messages'][-1]
+        self.assertEqual((last['role'], last['phase'], last['text']), ('system', 'turn_interrupted', '已停止'))
 
     def test_gemini_question_streamed_without_a_name_is_shown_from_the_transcript(self):
         b = self.bridge
@@ -704,7 +766,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out = queue_module.Queue()
         class Process:
-            pid = 4242
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stdin = io.StringIO()
             stderr = io.StringIO('')
             returncode = None
@@ -761,15 +823,114 @@ class BridgeTests(unittest.TestCase):
         new = self.submit()
         with b.LOCK:
             job = b.claim_job()
-        signals = []
+        signals, killed, searched = [], [], []
         process, killpg = self._blocking_process(signals, ends_on=(b.signal.SIGKILL,))
+        def descendants(pid):
+            searched.append(pid)
+            signals.append('descendants found')
+            return [5001, 5002]  # commands that left the task's process group
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            signals.append('descendant killed')
         with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg), \
+             patch.object(b, 'descendants', side_effect=descendants), patch.object(b.os, 'kill', side_effect=kill), \
              patch.object(b, 'STOP_GRACE', 0.05):
             worker = self._run_in_thread(job)
             b.stop_thread(new['thread_id'])
             worker.join(5)
-        self.assertEqual(signals[:2], [b.signal.SIGTERM, b.signal.SIGKILL])
+        self.assertEqual(signals[:5], [b.signal.SIGTERM, 'descendants found', 'descendant killed', 'descendant killed', b.signal.SIGKILL])
+        self.assertEqual(searched, [process.pid])
+        self.assertEqual(killed, [(5001, b.signal.SIGKILL), (5002, b.signal.SIGKILL)])
         self.assertEqual(job['status'], 'cancelled')
+
+    def test_forced_stop_reaches_commands_that_left_the_process_group(self):
+        # agy runs each command in a session of its own. When agy hangs and is killed, a command that ignores
+        # the hangup must not survive it. Only processes this test starts are signalled.
+        import subprocess
+        import sys
+        b = self.bridge
+        marker = 'workanywhere-test-' + os.urandom(8).hex()
+        command = 'import signal, time; signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'
+        agent_code = ('import signal, subprocess, sys, time\n'
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'  # a hung agent: only SIGKILL ends it
+                      f'child = subprocess.Popen([sys.executable, "-c", {command!r}, sys.argv[1]], start_new_session=True)\n'
+                      'print(child.pid, flush=True)\n'
+                      'time.sleep(60)\n')
+        agent = subprocess.Popen([sys.executable, '-c', agent_code, marker], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        def running(pid):
+            # A killed process stays a zombie until its new parent reaps it.
+            try:
+                return Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[1].split()[0] != b'Z'
+            except OSError:
+                return False
+        command_pid = None
+        try:
+            command_pid = int(agent.stdout.readline())
+            self.assertNotEqual(os.getpgid(command_pid), agent.pid)
+            with patch.object(b, 'STOP_GRACE', 0.05):
+                b.interrupt_job({'process': agent, 'interrupt': None})
+                agent.wait(5)
+            for _ in range(100):
+                if not running(command_pid):
+                    break
+                time.sleep(0.05)
+            self.assertFalse(running(command_pid), 'the command outlived the killed agent')
+        finally:
+            if agent.poll() is None:
+                agent.kill()
+                agent.wait(5)
+            agent.stdout.close()
+            try:  # only our own command, which carries the marker, never a process that took over its pid
+                if command_pid and marker.encode() in Path(f'/proc/{command_pid}/cmdline').read_bytes():
+                    os.kill(command_pid, 9)
+            except OSError:
+                pass
+
+    def test_descendants_are_the_whole_tree_below_a_process(self):
+        import subprocess
+        import sys
+        b = self.bridge
+        code = ('import subprocess, sys, time\n'
+                'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+                'print(child.pid, flush=True)\n'
+                'time.sleep(60)\n')
+        parent = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            grandchild = int(parent.stdout.readline())
+            self.assertEqual(b.descendants(parent.pid), [grandchild])
+            self.assertIn(grandchild, b.descendants(os.getpid()), 'children of children count too')
+            self.assertEqual(b.descendants(grandchild), [])
+        finally:
+            os.killpg(parent.pid, 9)  # the group this test started: the parent and its child
+            parent.wait(5)
+            parent.stdout.close()
+
+    def test_stop_never_signals_a_pid_that_means_every_process(self):
+        # os.killpg(1, …) is kill(-1, …), which reaches every process of the account; a MagicMock pid reads as 1.
+        from unittest.mock import MagicMock
+        b = self.bridge
+        for pid in (MagicMock(), 1, 0):
+            with patch.object(b.os, 'killpg') as killpg, patch.object(b, 'STOP_GRACE', 0.01):
+                b.interrupt_job({'process': MagicMock(pid=pid), 'interrupt': None})
+                time.sleep(0.05)
+            killpg.assert_not_called()
+
+    def test_ending_a_turn_never_signals_a_pid_that_means_every_process(self):
+        # A CLI still running when its turn ends gets SIGTERM; killpg(0) is the bridge's own group, killpg(1) everything.
+        from unittest.mock import MagicMock
+        b = self.bridge
+        for pid in (MagicMock(), 1, 0):
+            new = self.submit()
+            class Process:
+                def __init__(self):
+                    self.pid, self.stdin, self.stdout, self.stderr = pid, io.StringIO(), io.StringIO(''), io.StringIO('')
+                def wait(self): return 1
+                def poll(self): return None  # still running
+                def terminate(self): pass
+            with patch.object(b.subprocess, 'Popen', return_value=Process()), patch.object(b.os, 'killpg') as killpg:
+                b.execute(b.STATE['jobs'][new['job_id']])
+            killpg.assert_not_called()
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
 
     def test_stop_interrupts_a_codex_turn_like_the_official_client(self):
         b = self.bridge
@@ -780,7 +941,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out, sent = queue_module.Queue(), []
         class FakeCodex:
-            pid = 4343
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stderr = io.StringIO('')
             def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
             def write(self, data):
@@ -850,7 +1011,7 @@ class BridgeTests(unittest.TestCase):
         """Popen stand-in for one `claude -p` run printing the given stream-json events."""
         def run(*args, **kwargs):
             class Process:
-                pid = 0
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
                 stdin = io.StringIO()
                 stdout = io.StringIO(''.join(json.dumps(line) + '\n' for line in lines))
                 stderr = io.StringIO('')
@@ -934,7 +1095,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out = queue_module.Queue()
         class FakeCodex:
-            pid = 0
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stderr = io.StringIO('')
             def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
             def write(self, data):
@@ -1019,7 +1180,7 @@ class BridgeTests(unittest.TestCase):
         import queue as queue_module
         out = queue_module.Queue()
         class FakeCodex:
-            pid = 0
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
             stderr = io.StringIO('')
             def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
             def write(self, data):
@@ -1090,7 +1251,7 @@ class BridgeTests(unittest.TestCase):
         new = self.submit()
         def finishing_process(*args, **kwargs):
             class Process:
-                pid = 0
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
                 stdin = io.StringIO()
                 stdout = io.StringIO(json.dumps({'type': 'result', 'result': 'done'}) + '\n')
                 stderr = io.StringIO('')
