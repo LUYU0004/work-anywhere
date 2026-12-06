@@ -227,9 +227,9 @@ class BridgeTests(unittest.TestCase):
         with b.LOCK:
             new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
         job = b.STATE['jobs'][new['job_id']]
-        if cancel:
-            job['cancel_requested'] = True
         def process(*args, **kwargs):
+            if cancel:
+                job['cancel_requested'] = True  # the user stops the turn once agy has started
             class Process:
                 pid = 2 ** 22 + 1  # no such process: a stop request finds nothing to signal
                 stdin = io.StringIO()
@@ -280,6 +280,20 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(job['status'], 'cancelled')
         self.assertEqual([(m['id'].split(':', 1)[1], m['role'], m['text']) for m in messages], [
             ('user', 'user', 'hello'), ('step:1', 'assistant', '我先跑一下'), ('cmd:2', 'command', '$ sleep 30'), ('end', 'system', '已停止')])
+
+    def test_a_turn_stopped_before_it_starts_runs_nothing(self):
+        b = self.bridge
+        new = self.submit()
+        job = b.STATE['jobs'][new['job_id']]
+        job['cancel_requested'] = True  # the stop came between claiming the turn and starting the CLI
+        with patch.object(b.subprocess, 'Popen') as run, patch.object(b.os, 'killpg') as killpg:
+            run.return_value.pid = 2 ** 22 + 1  # never a MagicMock pid: it reads as 1, and killpg(1) signals everything
+            b.execute(job)
+        run.assert_not_called()
+        killpg.assert_not_called()
+        self.assertEqual(job['status'], 'cancelled')
+        last = b.STATE['threads'][new['thread_id']]['messages'][-1]
+        self.assertEqual((last['role'], last['phase'], last['text']), ('system', 'turn_interrupted', '已停止'))
 
     def test_gemini_question_streamed_without_a_name_is_shown_from_the_transcript(self):
         b = self.bridge

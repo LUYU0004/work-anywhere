@@ -551,6 +551,10 @@ def execute(job):
     process = None
     last_assistant_id = None
     try:
+        with LOCK:
+            stopped = job.get('cancel_requested')
+        if stopped:
+            raise RuntimeError('已停止')  # stopped before the CLI started: start nothing
         if provider == 'codex':
             command = [native_sessions.codex_binary(), 'app-server', '--stdio']
         elif provider == 'gemini':
