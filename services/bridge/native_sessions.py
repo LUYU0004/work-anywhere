@@ -131,6 +131,41 @@ def _ask_question_text(args):
     return 'Gemini 提问：' + '\n'.join(lines) + '\n（网页上无法作答，Gemini 会自行继续）' if lines else None
 
 
+GEMINI_NOTICE = re.compile(r'\[Message\] timestamp=\S* sender=(\S*) priority=\S* content=(.*?)(?=\n\[Message\] timestamp=|\n?</SYSTEM_MESSAGE>|\Z)', re.S)
+GEMINI_TASK = re.compile(r'background task with task id: (\S+)\nTask Description: ([^\n]*)')
+
+
+def _first_line(text, limit=120):
+    """The first line with text in it, cut to limit characters."""
+    line = next((part.strip() for part in str(text or '').splitlines() if part.strip()), '')
+    return line if len(line) <= limit else line[:limit] + '…'
+
+
+def _gemini_notice(sender, content, tasks):
+    """A one-line note for a notice agy hands Gemini: from a background task or a timer (sender <conv>/task-N),
+    from agy itself (system), or from another conversation, which is a subagent. tasks: {task id: command}."""
+    if sender == 'system':
+        if 'stopped due to server restart' in content:
+            return '服务重启，后台任务已停止'
+        idle = re.match(r'\[Notice\] The conversation has been idle for (\S+)', content)
+        if idle:
+            return f'对话空闲 {idle.group(1)}，仍有后台任务或子代理在运行'
+        return '系统通知：' + _first_line(re.sub(r'^\[Notice\]\s*', '', content))
+    if '/task-' not in sender:
+        return '子代理消息：' + _first_line(content)
+    task = tasks.get(sender) or sender.rsplit('/', 1)[-1]
+    if re.match(r'Task id "[^"]*" finished', content):
+        code = re.search(r'Command exited with code (\d+)', content)
+        return f'后台任务失败（退出码 {code.group(1)}）：{task}' if code and code.group(1) != '0' else '后台任务完成：' + task
+    if re.match(r'Task id "[^"]*" was canceled', content):
+        return '后台任务已取消：' + task
+    running = re.match(r'Background command is still running after (\S+?):(.*)', content, re.S)
+    if running:
+        return f'后台任务仍在运行（{running.group(1)}）：{_first_line(running.group(2)) or task}'
+    # What a timer set with the schedule tool hands back is the prompt it was given.
+    return '定时检查：' + _first_line(content)
+
+
 def _gemini_tool_record(name, args, key, order):
     """A tool call as a page message: a question Gemini asks is shown to the user, other tools fold as commands."""
     question = _ask_question_text(args) if name == 'ask_question' else None
@@ -139,7 +174,7 @@ def _gemini_tool_record(name, args, key, order):
     return {'id': key, 'role': 'command', 'phase': 'command', 'text': format_tool_summary(name, args), '_order': order}
 
 
-def _parse_antigravity_transcript_row(row, thread_id, line, full):
+def _parse_antigravity_transcript_row(row, thread_id, line, full, tasks):
     """Page messages for one transcript.jsonl row. Step numbers repeat (a background task's notice is
     filed under the step that started it), so ids and order follow the row's line in the file."""
     records = []
@@ -169,12 +204,21 @@ def _parse_antigravity_transcript_row(row, thread_id, line, full):
         err = row.get('content') or row.get('error') or ''
         if isinstance(err, str) and err.strip():
             records.append({'id': f'{key}:err', 'role': 'system', 'text': err.strip()[:1000], 'phase': 'turn_failed', '_order': line})
+    elif typ == 'SYSTEM_MESSAGE':
+        # Background tasks, timers and subagents report back this way; Gemini goes on without a prompt.
+        notes = [_gemini_notice(sender, body.strip(), tasks) for sender, body in GEMINI_NOTICE.findall(str(row.get('content') or ''))]
+        if notes:
+            records.append({'id': key, 'role': 'system', 'text': '；'.join(notes), 'phase': None, '_order': line, '_notice': True})
+    elif typ == 'CHECKPOINT' and str(row.get('content') or '').startswith('# Resuming from a compaction'):
+        records.append({'id': key, 'role': 'system', 'text': COMPACTED, 'phase': None, '_order': line})
     return records
 
 
-def _parse_antigravity_lines(lines, thread_id, transcript_path):
-    """Messages for (line number, text) pairs of transcript.jsonl, with shortened content restored."""
+def _parse_antigravity_lines(lines, thread_id, transcript_path, tasks=None):
+    """Messages for (line number, text) pairs of transcript.jsonl, with shortened content restored.
+    tasks collects {task id: command} of the background tasks started, which their notices name."""
     rows = []
+    tasks = {} if tasks is None else tasks
     for line, text in lines:
         try:
             row = json.loads(text)
@@ -182,8 +226,11 @@ def _parse_antigravity_lines(lines, thread_id, transcript_path):
             continue
         if isinstance(row, dict):
             rows.append((line, row))
+            started = GEMINI_TASK.search(str(row.get('content') or '')) if row.get('type') == 'GENERIC' else None
+            if started:
+                tasks[started.group(1)] = _first_line(started.group(2))
     full = _full_transcript_rows(transcript_path, {line: row.get('step_index') for line, row in rows if _is_truncated(row)})
-    return [rec for line, row in rows for rec in _parse_antigravity_transcript_row(row, thread_id, line, full)]
+    return [rec for line, row in rows for rec in _parse_antigravity_transcript_row(row, thread_id, line, full, tasks)]
 
 
 def timestamp(value):
@@ -273,12 +320,13 @@ def claude_text(row):
 
 
 TASK_STATUS = {'completed': '后台任务已完成', 'stopped': '后台任务已停止', 'failed': '后台任务失败'}
+COMPACTED = '对话较长，已自动压缩上下文'
 
 
 def claude_notice(row, text):
     """A one-line note for a user row Claude Code wrote itself, '' to hide it, None for what the user typed."""
     if row.get('isCompactSummary'):
-        return '对话较长，已自动压缩上下文'
+        return COMPACTED
     if (row.get('origin') or {}).get('kind') == 'task-notification' or text.startswith('<task-notification>'):
         status = re.search(r'<status>\s*(\w+)', text)
         note = TASK_STATUS.get(status.group(1) if status else '', '后台任务有更新')
@@ -952,10 +1000,11 @@ def _gemini_transcript_records(item, transcript):
         return [], None
     records = sorted(_parse_antigravity_lines(lines, item['id'], transcript), key=lambda r: r['_order'])
     # Only the last reply of a turn ends it; the ones before it are notes between steps. An error that
-    # more work follows was retried (agy logs each failed API attempt), so it is a plain note.
+    # more work follows was retried (agy logs each failed API attempt), so it is a plain note. A notice
+    # wakes Gemini up as a prompt does, so the reply to it ends the notice's part, not the turn before.
     last, errors = None, []
     for rec in records:
-        if rec['role'] == 'user':
+        if rec['role'] == 'user' or rec.get('_notice'):
             last, errors = None, []
         elif rec['role'] == 'system' and rec.get('phase') == 'turn_failed':
             errors.append(rec)
@@ -1089,7 +1138,7 @@ def gemini_history(item):
     live, first = _gemini_transcript_records(item, transcript) if transcript is not None and transcript.is_file() else ([], None)
     earlier = [] if first == 0 else sorted((r for r in _gemini_indexed_records(item) if first is None or r['_step'] < first),
                                            key=lambda r: r['_step'])
-    records = [_visible_prompt({k: v for k, v in r.items() if k not in ('_step', '_order')}) for r in earlier + live]
+    records = [_visible_prompt({k: v for k, v in r.items() if not k.startswith('_')}) for r in earlier + live]
     # Before 2026-12-06 the bridge saved agy's prompt and note steps as commands too.
     own = _drop_joined_finals([_visible_prompt(m) for m in item.get('messages', [])
                                if not (m['role'] == 'command' and m.get('text') in ('▶ user_input', '▶ system_message'))])
@@ -1124,7 +1173,7 @@ def gemini_pending_question(native_id):
         questions = [r for r in _parse_antigravity_lines([(line, text)], str(native_id), transcript)
                      if ':tool:' in r['id'] and r['role'] == 'assistant']
         if questions:
-            return {k: v for k, v in questions[-1].items() if k != '_order'}
+            return {k: v for k, v in questions[-1].items() if not k.startswith('_')}
     return None
 
 
@@ -1358,10 +1407,8 @@ def tail_native(item, state):
                 return [], True
             if not lines:
                 return [], False
-            records = _parse_antigravity_lines(lines, item['id'], transcript)
-            for rec in records:
-                rec.pop('_order', None)
-            return records, False
+            records = _parse_antigravity_lines(lines, item['id'], transcript, state.setdefault('tasks', {}))
+            return [{k: v for k, v in rec.items() if not k.startswith('_')} for rec in records], False
         native_path = item.get('native_path')
         if not native_path:
             return [], False
