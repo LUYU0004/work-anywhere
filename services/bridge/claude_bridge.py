@@ -10,7 +10,7 @@ import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
-from claude_account import ClaudeAccount, CodexAccount, GeminiAccount
+from claude_account import ClaudeAccount, CodexAccount, GeminiAccount, gemini_signed_out
 import subprocess
 import threading
 import time
@@ -37,6 +37,7 @@ GEMINI_ACCOUNT = GeminiAccount(CONFIG['gemini'], str(ROOT)) if GEMINI and CONFIG
 CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
 CODEX_OPEN_ELSEWHERE = '这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。'
+GEMINI_SIGN_IN = 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'
 STOP_GRACE = 10  # seconds a stopped task gets to exit before it is killed
 RUNNING = {}  # job id -> {'process': Popen, 'interrupt': callable or None}, for stopping a task
 MAX_FINISHED_JOBS = 200
@@ -958,6 +959,9 @@ def execute(job):
                           or (result.get('result') if result.get('is_error') and isinstance(result.get('result'), str) else ''))
             detail = codex_error(detail or (stderr_tail[-1] if stderr_tail else ''))
             detail = detail.strip()[:180] if isinstance(detail, str) else ''
+            # agy reports a missing sign-in in English ("authentication failed or timed out"); say what to do instead.
+            if provider == 'gemini' and gemini_signed_out(' '.join([detail, *stderr_tail])):
+                raise RuntimeError(GEMINI_SIGN_IN)
             if detail:
                 raise RuntimeError(f'AI 执行未成功：{detail}')
             raise RuntimeError('AI 执行未成功，请检查设备上的登录、额度或任务权限后重试')

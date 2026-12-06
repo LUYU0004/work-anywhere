@@ -1275,6 +1275,32 @@ class BridgeTests(unittest.TestCase):
                          [{'event': 'user', 'message': {'role': 'user', 'content': prompt}}])
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
 
+    def test_gemini_run_that_fails_on_sign_in_says_so_in_chinese(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        failed = {'event': 'result', 'result': {'status': 'ERROR', 'error': 'authentication failed or timed out'}}
+        cases = [([failed], "authentication required. Run 'agy' to log in, then retry.\n", 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
+                 ([], 'Error: Please sign in to continue.\n', 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'model overloaded'}}], '', 'AI 执行未成功：model overloaded')]
+        for events, stderr, expected in cases:
+            with b.LOCK:
+                new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            def process(*args, **kwargs):
+                class Process:
+                    pid = 2 ** 22 + 1  # no such process: nothing real is ever signalled
+                    stdin = io.StringIO()
+                    stdout = io.StringIO('\n'.join(json.dumps(e) for e in events))
+                    def wait(self, timeout=None): return 1
+                    def poll(self): return 1
+                Process.stderr = io.StringIO(stderr)
+                return Process()
+            with patch.object(b.subprocess, 'Popen', side_effect=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            job = b.STATE['jobs'][new['job_id']]
+            self.assertEqual((job['status'], job['error']), ('failed', expected))
+            self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-1]['text'], expected)
+
     def test_gemini_is_not_ready_while_signed_out(self):
         b = self.bridge
         class Account:

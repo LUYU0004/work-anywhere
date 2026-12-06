@@ -98,11 +98,11 @@ def normalize_gemini_usage(data):
     return {'rateLimitsByLimitId': result}
 
 
-GEMINI_SIGNED_OUT = re.compile(r'\bsign(?:ed)? ?in\b|\blog(?:ged)? ?in\b|authenticat|unauthori[sz]ed', re.I)
+GEMINI_SIGNED_OUT = re.compile(r'authentication (?:failed|required)|\bplease (?:sign|log) ?in\b|\bnot (?:signed|logged) ?in\b|unauthenticated', re.I)
 
 
 def gemini_signed_out(text):
-    """True when agy's message says the device is not signed in."""
+    """True when agy's message says the device is not signed in (usage read or task run)."""
     return bool(GEMINI_SIGNED_OUT.search(str(text or '')))
 
 
