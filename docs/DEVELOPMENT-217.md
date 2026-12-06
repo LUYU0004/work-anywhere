@@ -521,5 +521,5 @@ Jonty 发现模型菜单里只有周额度。原因：Codex 的 `account/rateLim
 
 部署：
 - 218：替换 `claude_account.py` 并重启，备份 `backup-20261206-221723-usage-5h`。
-- 217：`deploy-bridge-when-idle.sh 9083b59 usage-5h`，用 `at` 任务（不受用户 systemd 重启影响），空闲时替换并重启。
-- 网页未发布：线上 `index.html`（`8ff26df5…`）和 `app.py`（`c4edb3d2…`）与上次发布的 main（`ed9e9aa`）不同，也不在任何本地提交或工作区里，应是别处发布的，先问 Jonty 再覆盖。
+- 217：`deploy-bridge-when-idle.sh 9083b59 usage-5h`，用 `at` 任务（不受用户 systemd 重启影响），22:18 空闲时替换并重启，备份 `backup-20261206-221734-usage-5h`。
+- 网页未发布：线上 `index.html`（`8ff26df5…`）和 `app.py`（`c4edb3d2…`）与上次发布的 main（`ed9e9aa`）不同，也不在任何本地提交或工作区里，应是别处发布的，先问 Jonty 再覆盖。Jonty 说是管理员发布的，可以覆盖；但查下来他发布的是网页登录：线上 Nginx 是他自己的配置（`/` 返回 302 而不是 303，`/api/health` 未登录返回 nginx 的 HTML 401，`/_workanywhere_session` 不是 internal，登录 realm 为 "Work Anywhere login"），与 `deploy/996.nginx` 不同；`/login` 页面与 `login_page.py` 一致。发布闸门只能看哈希、读不到文件，且部署时会把 Nginx 换回模板，覆盖可能让两位用户都登录不了，所以暂不发布，等管理员把改动提交过来再合并。
