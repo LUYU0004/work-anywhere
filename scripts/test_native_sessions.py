@@ -383,6 +383,9 @@ class NativeTests(unittest.TestCase):
                                 {'id': 'j:cmd:0', 'role': 'command', 'phase': 'command', 'text': '▶ user_input'},
                                 {'id': 'j:cmd:1', 'role': 'command', 'phase': 'command', 'text': '▶ system_message'},
                                 {'id': 'j:cmd:2', 'role': 'command', 'phase': 'command', 'text': '▶ read_file'},
+                                # Gemini's own progress bookkeeping, which history leaves out
+                                {'id': 'j:cmd:4', 'role': 'command', 'phase': 'command', 'text': '▶ update_focus'},
+                                {'id': 'j:cmd:5', 'role': 'command', 'phase': 'command', 'text': '▶ update_steps'},
                                 {'id': 'j:step:3', 'role': 'assistant', 'phase': 'final_answer', 'text': '好了'}]
             self.assertEqual([m['id'] for m in native.gemini_history(item)], ['j:user', 'j:cmd:2', 'j:step:3'])
 
@@ -546,6 +549,170 @@ class NativeTests(unittest.TestCase):
             ('assistant', 'commentary', 'Gemini 提问：搭建哪部分？\n- 本机环境\n- 远端沙箱\n（网页上无法作答，Gemini 会自行继续）'),
             ('assistant', 'final_answer', '没有选，我先按本机来')])
 
+    @staticmethod
+    def _notice(step, sender, content, priority='MESSAGE_PRIORITY_HIGH'):
+        """A SYSTEM_MESSAGE row: agy hands Gemini a background task's, a timer's or its own notice this way."""
+        return {'step_index': step, 'type': 'SYSTEM_MESSAGE', 'content': (
+            'The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important '
+            f'information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T23:01:35Z sender={sender} '
+            f'priority={priority} content={content}\n</SYSTEM_MESSAGE>')}
+
+    def test_gemini_history_shows_background_notices_and_compaction_as_notes(self):
+        # A notice wakes Gemini up without a prompt: it shows as a one-line note, like Claude's, and the reply Gemini
+        # gives to it ends that notice's part rather than being a note within the turn before. A compaction ends nothing.
+        conv = 'gem-notice'
+        rows = [
+            {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n后台跑一下\n</USER_REQUEST>'},
+            {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"sleep 8; echo bg-done"'}}]},
+            {'step_index': 2, 'type': 'GENERIC', 'content': f'Created At: 2026-12-06T07:01:25+08:00\nTool is running as a background task with task id: '
+                                                             f'{conv}/task-2\nTask Description: sleep 8; echo bg-done\nTask logs are available at: file:///x/task-2.log'},
+            {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'content': '已启动'},
+            self._notice(4, f'{conv}/task-2', f'Task id "{conv}/task-2" finished with result:\nDuration: 8s\nCommand exited with code 0.\n\n'
+                                              'Command output:\nbg-done\r\n\nLog: file:///x/task-2.log'),
+            {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'content': '看一下日志', 'tool_calls': [{'name': 'read_file', 'args': {'Path': '"/x/task-2.log"'}}]},
+            {'step_index': 6, 'type': 'PLANNER_RESPONSE', 'content': '后台命令完成了'},
+            self._notice(6, f'{conv}/task-9', 'Check whether the job finished.\nIf not, check again.'),
+            {'step_index': 7, 'type': 'PLANNER_RESPONSE', 'content': '还在跑'},
+            {'step_index': 8, 'type': 'CHECKPOINT', 'content': '# Resuming from a compaction\n\nYou are continuing work on the task described above'},
+            {'step_index': 9, 'type': 'PLANNER_RESPONSE', 'content': '接着检查'},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
+        self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('user', None, '后台跑一下'),
+            ('command', 'command', '$ sleep 8; echo bg-done'),
+            ('assistant', 'final_answer', '已启动'),
+            ('system', None, '后台任务完成：sleep 8; echo bg-done'),
+            ('assistant', 'commentary', '看一下日志'),
+            ('command', 'command', '▶ read_file · task-2.log'),
+            ('assistant', 'final_answer', '后台命令完成了'),
+            ('system', None, '定时检查：Check whether the job finished.'),
+            ('assistant', 'commentary', '还在跑'),
+            ('system', None, '对话较长，已自动压缩上下文'),
+            ('assistant', 'final_answer', '接着检查'),
+        ])
+        self.assertEqual([m['id'] for m in messages if m['role'] == 'system'], [f'{conv}:line:4', f'{conv}:line:7', f'{conv}:line:9'])
+        self.assertTrue(all(not key.startswith('_') for m in messages for key in m))
+
+    def test_gemini_history_notice_texts(self):
+        conv = 'gem-notices'
+        notices = [
+            (f'{conv}/task-7', f'Task id "{conv}/task-7" finished with result:\nDuration: 1m2s\nCommand exited with code 1.\n\nCommand output:\nboom',
+             'MESSAGE_PRIORITY_HIGH', '后台任务失败（退出码 1）：task-7'),
+            (f'{conv}/task-8', f'Task id "{conv}/task-8" finished with result:\nThe tool\'s output was truncated due to being too long.\n\n'
+                               'Here is a preview with the middle of the output truncated:\nDuration: 22s\nCommand exited with code 0.\n',
+             'MESSAGE_PRIORITY_HIGH', '后台任务完成：task-8'),
+            (f'{conv}/task-16', f'Task id "{conv}/task-16" was canceled with result:\nTool execution was canceled\nLog: file:///x/task-16.log',
+             'MESSAGE_PRIORITY_LOW', '后台任务已取消：task-16'),
+            (f'{conv}/task-20', 'Background command is still running after 180s: python train.py --epochs 3\nmore',
+             'MESSAGE_PRIORITY_HIGH', '后台任务仍在运行（180s）：python train.py --epochs 3'),
+            ('system', '[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent '
+                       'to continue working, it needs to be revived by sending it a new message.', 'MESSAGE_PRIORITY_LOW', '服务重启，后台任务已停止'),
+            ('system', '[Notice] All your background tasks have been stopped due to server restart. Interrupted subagents are being '
+                       'resumed automatically and may report back on their own.', 'MESSAGE_PRIORITY_NORMAL', '服务重启，后台任务已停止'),
+            ('system', '[Notice] The conversation has been idle for 30m with background tasks or subagents still running. You can check '
+                       'their status.', 'MESSAGE_PRIORITY_HIGH', '对话空闲 30m，仍有后台任务或子代理在运行'),
+            ('system', '[Notice] Something new happened.\nDetails.', 'MESSAGE_PRIORITY_LOW', '系统通知：Something new happened.'),
+            ('0c22f6ec-1111-2222-3333-444455556666', 'Completed both clean-room task families.\n\n### 1. Files', 'MESSAGE_PRIORITY_HIGH',
+             '子代理消息：Completed both clean-room task families.'),
+            (f'{conv}/task-30', 'Check ' + 'x' * 200, 'MESSAGE_PRIORITY_HIGH', '定时检查：Check ' + 'x' * 114 + '…'),
+        ]
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n跑\n</USER_REQUEST>'}]
+        rows += [self._notice(step, sender, content, priority) for step, (sender, content, priority, _) in enumerate(notices, 1)]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'system'], [note for *_, note in notices])
+
+    def test_gemini_history_says_what_agy_tools_do(self):
+        # transcript.jsonl JSON-encodes each argument ("120", "\"status\""); the full transcript keeps them raw.
+        conv = 'gem-tools'
+        calls = [
+            ('manage_task', {'Action': '"status"', 'TaskId': f'"{conv}/task-89"'}, '▶ 后台任务 · 查看状态 · task-89'),
+            ('manage_task', {'Action': '"kill"', 'TaskId': f'"{conv}/task-90"'}, '▶ 后台任务 · 停止 · task-90'),
+            ('manage_task', {'Action': '"list"'}, '▶ 后台任务 · 列表'),
+            ('schedule', {'DurationSeconds': '120', 'Prompt': '"Check whether task-187 finished.\\nThen report."', 'TimerCondition': f'"{conv}/task-187"'},
+             '▶ 定时检查 · 120 秒后 · Check whether task-187 finished.'),
+            ('schedule', {'DurationSeconds': 1200, 'Prompt': 'Check job 3470'}, '▶ 定时检查 · 20 分钟后 · Check job 3470'),
+            ('invoke_subagent', {'Prompt': '"You are an isolated author.\\nRules: none"', 'Role': '"Clean Task Author"', 'TypeName': '"self"'},
+             '▶ 派出子代理 · Clean Task Author · You are an isolated author.'),
+            ('manage_subagents', {'Action': '"list"'}, '▶ 子代理 · 列表'),
+            ('send_message', {'Message': '"Built the harness.\\n### Details"', 'Recipient': '"parent-conv"'}, '▶ 发送消息 · Built the harness.'),
+            ('update_focus', {'focus': '"Cloning the repo"'}, None),
+            ('update_steps', {'steps': '[{"status": "done", "title": "Clone"}]'}, None),
+            ('search_web', {'query': '"sub2api github"'}, '▶ search_web · sub2api github'),
+        ]
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n做事\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': name, 'args': args} for name, args, _ in calls]}]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
+        # Gemini's own progress bookkeeping is left out; the other rows keep the ids of their place in the call list.
+        self.assertEqual([(m['id'], m['text']) for m in messages if m['role'] == 'command'],
+                         [(f'{conv}:line:1:tool:{i}', text) for i, (_, _, text) in enumerate(calls) if text])
+
+    def test_gemini_history_fills_bare_command_rows_of_old_web_turns_from_the_transcript(self):
+        # Before 2026-12-06 the bridge saved each tool step of a web turn by name only ("▶ run_command") and saved agy's
+        # notices as "▶ system_message". The paired transcript turn has the same steps in the same order: fill those rows
+        # in and keep their ids. Rows with content, and turns whose steps do not line up, stay as they are.
+        conv = 'gem-bare'
+        ask = {'name': 'ask_question', 'args': {'questions': json.dumps([{'question': '用哪个？', 'options': ['甲', '乙']}], ensure_ascii=False)}}
+        rows = [
+            {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n看看\n</USER_REQUEST>'},
+            self._notice(1, 'system', '[Notice] All your background tasks have been stopped due to server restart.', 'MESSAGE_PRIORITY_NORMAL'),
+            {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '先看看', 'tool_calls': [
+                {'name': 'update_focus', 'args': {'focus': '"Looking around"'}},
+                {'name': 'run_command', 'args': {'CommandLine': '"ls"'}}, {'name': 'read_file', 'args': {'Path': '"/a/b.txt"'}}]},
+            {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                {'name': 'manage_task', 'args': {'Action': '"status"', 'TaskId': f'"{conv}/task-3"'}}, ask]},
+            {'step_index': 8, 'type': 'PLANNER_RESPONSE', 'content': '看完了'},
+            {'step_index': 9, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n再看\n</USER_REQUEST>'},
+            {'step_index': 10, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"pwd"'}}]},
+            {'step_index': 12, 'type': 'PLANNER_RESPONSE', 'content': '好了'},
+            {'step_index': 13, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n停掉\n</USER_REQUEST>'},
+            {'step_index': 14, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                {'name': 'run_command', 'args': {'CommandLine': '"ls -la"'}}, {'name': 'manage_task', 'args': {'Action': '"kill"', 'TaskId': f'"{conv}/task-4"'}}]},
+            {'step_index': 17, 'type': 'PLANNER_RESPONSE', 'content': '停了'},
+        ]
+        def cmd(job, step, text):
+            return {'id': f'{job}:cmd:{step}', 'role': 'command', 'phase': 'command', 'text': text}
+        def reply(job, step, text, phase='final_answer'):
+            return {'id': f'{job}:step:{step}', 'role': 'assistant', 'phase': phase, 'text': text}
+        def end(job):
+            return {'id': f'{job}:end', 'role': 'system', 'phase': 'turn_completed', 'text': '本轮已完成'}
+        own = ([{'id': 'a:user', 'role': 'user', 'text': '看看'}, cmd('a', 0, '▶ user_input'), cmd('a', 1, '▶ system_message'),
+                reply('a', 2, '先看看', 'commentary'), cmd('a', 3, '▶ update_focus'), cmd('a', 4, '▶ run_command'), cmd('a', 5, '▶ read_file'),
+                cmd('a', 6, '▶ manage_task'), cmd('a', 7, '▶ unknown'), reply('a', 8, '看完了'), end('a')]
+               + [{'id': 'b:user', 'role': 'user', 'text': '再看'}, cmd('b', 1, '▶ run_command'), cmd('b', 2, '▶ run_command'),
+                  reply('b', 3, '好了'), end('b')]
+               + [{'id': 'c:user', 'role': 'user', 'text': '停掉'}, cmd('c', 1, '$ ls -la\ntotal 0'), cmd('c', 2, '▶ manage_task'),
+                  reply('c', 3, '停了'), end('c')])
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, conv, [], rows)
+            item['messages'] = own
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['id'], m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('a:user', 'user', None, '看看'),
+            ('a:cmd:1', 'system', None, '服务重启，后台任务已停止'),
+            ('a:step:2', 'assistant', 'commentary', '先看看'),
+            ('a:cmd:4', 'command', 'command', '$ ls'),
+            ('a:cmd:5', 'command', 'command', '▶ read_file · b.txt'),
+            ('a:cmd:6', 'command', 'command', '▶ 后台任务 · 查看状态 · task-3'),
+            ('a:cmd:7', 'assistant', 'commentary', 'Gemini 提问：用哪个？\n- 甲\n- 乙\n（网页上无法作答，Gemini 会自行继续）'),
+            ('a:step:8', 'assistant', 'final_answer', '看完了'),
+            ('a:end', 'system', 'turn_completed', '本轮已完成'),
+            ('b:user', 'user', None, '再看'),
+            ('b:cmd:1', 'command', 'command', '▶ run_command'),
+            ('b:cmd:2', 'command', 'command', '▶ run_command'),
+            ('b:step:3', 'assistant', 'final_answer', '好了'),
+            ('b:end', 'system', 'turn_completed', '本轮已完成'),
+            ('c:user', 'user', None, '停掉'),
+            ('c:cmd:1', 'command', 'command', '$ ls -la\ntotal 0'),
+            ('c:cmd:2', 'command', 'command', '▶ 后台任务 · 停止 · task-4'),
+            ('c:step:3', 'assistant', 'final_answer', '停了'),
+            ('c:end', 'system', 'turn_completed', '本轮已完成'),
+        ])
+        self.assertTrue(all(not key.startswith('_') for m in messages for key in m))
+        self.assertEqual(own[2]['text'], '▶ system_message', 'the thread record itself is not changed')
+
     def test_gemini_history_takes_steps_before_the_transcript_from_the_index(self):
         rows = [{'step_index': 4, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n第二轮\n</USER_REQUEST>'},
                 {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'content': '第二轮回复'}]
@@ -631,6 +798,33 @@ class NativeTests(unittest.TestCase):
             # The agy CLI cannot resume conversations saved by the Antigravity desktop app.
             self.assertTrue(found['desk-1']['desktop_only'])
             self.assertFalse(found['cli-1']['desktop_only'])
+
+    def test_gemini_discover_stops_showing_a_long_quiet_conversation_as_running(self):
+        # The desktop app or a terminal agy that went away can leave a conversation marked running. agy writes the
+        # transcript at every step, so one that neither it nor the summary has changed in hours has stopped.
+        import sqlite3
+        now = time.time()
+        conversations = [('recent', 'RUNNING', 30 * 60, None), ('pending', 'PENDING', 60, None), ('stale', 'RUNNING', 3 * 3600, 3 * 3600),
+                         ('writing', 'RUNNING', 3 * 3600, 60), ('idle', 'IDLE', 60, None)]
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            project = Path(directory) / 'proj'
+            project.mkdir()
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            (base / 'conversations').mkdir(parents=True)
+            with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+                db.execute('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, status TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)')
+                for conv, status, age, written in conversations:
+                    (base / 'conversations' / (conv + '.db')).write_text('')
+                    db.execute('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)',
+                               (conv, conv, json.dumps([project.as_uri()]), 'CASCADE_RUN_STATUS_' + status,
+                                time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - age)), '', 0))
+                    if written is not None:
+                        log_dir = base / 'brain' / conv / '.system_generated' / 'logs'
+                        log_dir.mkdir(parents=True)
+                        (log_dir / 'transcript.jsonl').write_text('')
+                        os.utime(log_dir / 'transcript.jsonl', (now - written, now - written))
+            found = {item['id']: item['external_active'] for item in native.gemini_discover()}
+        self.assertEqual(found, {'recent': True, 'pending': True, 'stale': False, 'writing': True, 'idle': False})
 
     def test_sessions_open_on_the_computer_come_from_claude_codes_own_registry(self):
         # ~/.claude/sessions/<pid>.json lists the processes that have a session open. A live process other than the
@@ -791,6 +985,27 @@ class NativeTests(unittest.TestCase):
             gmsgs, greset = native.tail_native(gitem, gstate)
             self.assertFalse(greset)
             self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:line:1', 'assistant', '实时回复')])
+
+    def test_tail_native_shows_gemini_notices_as_history_does(self):
+        conv = 'gem-tail'
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, conv, [], [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\nhi\n</USER_REQUEST>'}])
+            transcript = Path(directory) / 'brain' / conv / '.system_generated' / 'logs' / 'transcript.jsonl'
+            def append(*rows):
+                with transcript.open('a', encoding='utf-8') as handle:
+                    handle.write(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows))
+            state = {}
+            self.assertEqual(native.tail_native(item, state), ([], False))
+            append({'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"make"'}},
+                                                                                 {'name': 'update_focus', 'args': {'focus': '"Building"'}}]},
+                   {'step_index': 2, 'type': 'GENERIC', 'content': f'Tool is running as a background task with task id: {conv}/task-2\nTask Description: make\n'})
+            self.assertEqual([m['text'] for m in native.tail_native(item, state)[0]], ['$ make'])
+            # The task started in an earlier poll: its notice still names the command.
+            append(self._notice(3, f'{conv}/task-2', f'Task id "{conv}/task-2" finished with result:\nCommand exited with code 0.'))
+            messages, reset = native.tail_native(item, state)
+            self.assertFalse(reset)
+            self.assertEqual(messages, [{'id': f'{conv}:line:3', 'role': 'system', 'phase': None, 'text': '后台任务完成：make'}])
+            self.assertEqual(messages, [m for m in native.gemini_history(item) if m['role'] == 'system'])
 
 
 def claude_row(uid, parent, role='assistant', text=None, stop=None, **extra):
