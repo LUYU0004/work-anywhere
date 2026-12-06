@@ -997,7 +997,7 @@ def execute(job):
             except OSError:
                 pass
             try:
-                if hasattr(process, 'pid'):
+                if isinstance(getattr(process, 'pid', None), int) and process.pid > 1:  # killpg(0 or 1) reaches far more than the task
                     os.killpg(process.pid, signal.SIGTERM)
                 elif hasattr(process, 'terminate'):
                     process.terminate()

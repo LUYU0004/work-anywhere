@@ -915,6 +915,23 @@ class BridgeTests(unittest.TestCase):
                 time.sleep(0.05)
             killpg.assert_not_called()
 
+    def test_ending_a_turn_never_signals_a_pid_that_means_every_process(self):
+        # A CLI still running when its turn ends gets SIGTERM; killpg(0) is the bridge's own group, killpg(1) everything.
+        from unittest.mock import MagicMock
+        b = self.bridge
+        for pid in (MagicMock(), 1, 0):
+            new = self.submit()
+            class Process:
+                def __init__(self):
+                    self.pid, self.stdin, self.stdout, self.stderr = pid, io.StringIO(), io.StringIO(''), io.StringIO('')
+                def wait(self): return 1
+                def poll(self): return None  # still running
+                def terminate(self): pass
+            with patch.object(b.subprocess, 'Popen', return_value=Process()), patch.object(b.os, 'killpg') as killpg:
+                b.execute(b.STATE['jobs'][new['job_id']])
+            killpg.assert_not_called()
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
+
     def test_stop_interrupts_a_codex_turn_like_the_official_client(self):
         b = self.bridge
         b.MULTI = True
