@@ -523,3 +523,53 @@ Jonty 发现模型菜单里只有周额度。原因：Codex 的 `account/rateLim
 - 218：替换 `claude_account.py` 并重启，备份 `backup-20261206-221723-usage-5h`。
 - 217：`deploy-bridge-when-idle.sh 9083b59 usage-5h`，用 `at` 任务（不受用户 systemd 重启影响），22:18 空闲时替换并重启，备份 `backup-20261206-221734-usage-5h`。
 - 网页未发布：线上 `index.html`（`8ff26df5…`）和 `app.py`（`c4edb3d2…`）与上次发布的 main（`ed9e9aa`）不同，也不在任何本地提交或工作区里，应是别处发布的，先问 Jonty 再覆盖。Jonty 说是管理员发布的，可以覆盖；但查下来他发布的是网页登录：线上 Nginx 是他自己的配置（`/` 返回 302 而不是 303，`/api/health` 未登录返回 nginx 的 HTML 401，`/_workanywhere_session` 不是 internal，登录 realm 为 "Work Anywhere login"），与 `deploy/996.nginx` 不同；`/login` 页面与 `login_page.py` 一致。发布闸门只能看哈希、读不到文件，且部署时会把 Nginx 换回模板，覆盖可能让两位用户都登录不了，所以暂不发布，等管理员把改动提交过来再合并。
+
+## 2026-12-07 Gemini 第二批修复（体验）
+
+Jonty 2026-12-06 确认的 15 项全部完成。由 4 个后台进程分组做（额度/登录/模型、历史、页面、执行），合并后再由一个独立审查进程检查；它找到的 4 个问题（下面标「审查」）也修了。
+
+1. **登录与额度**（`claude_account.py`、bridge、页面）：
+   - 读额度失败时保留 agy 的原因，并区分未登录（`signedOut`）。页面在额度区显示一行原因；有旧数字时保留数字，加「（未能刷新）」。
+   - 未登录时 Gemini 列为 `ready: false, status: 'signed_out'`，工具按钮显示「· 待登录」（未配置仍是「· 未接入」）。页面暂用别的工具，Gemini 恢复后切回去。审查：只在页面自己离开时切回；用户换过工具、正打开着会话、或另一个标签页改了选择，都不会切回。点一下当前高亮的工具，就把它存成选择。
+   - 运行时没登录：显示「Gemini 未登录，请在这台电脑上运行 agy 登录后重试」。审查：只看 agy 自己的 `error`，以及 stderr 里的「Run 'agy' to log in」「Please sign in」；不看模型回复，避免把 git push 认证失败当成未登录。
+   - 刷新频率：Gemini 额度每 5 分钟读一次，每个 Gemini 任务结束后再读，失败 5 分钟后重试；Claude/Codex 仍每小时。重置时间已过的窗口显示「待更新」。
+   - agy 日志：每次运行 agy 都会在 `~/.gemini/antigravity-cli/log` 留一个约 13KB 的日志，所以读额度和读模型都用 `--log-file` 写到临时文件（审查）。
+   - 额度分组按名字取，Gemini 组在前。「Claude and GPT models」组用过时（重置时间不是 1970 占位），显示「Claude/GPT 5 小时额度」和「Claude/GPT 周额度」。
+   - 模型列表从 `agy models` 读，每小时一次，失败退回配置的 `gemini_models`。共 20 个（含 6 个 Claude），顺序和名字与 agy 相同；Claude 的 id 原样传给 `agy --model`。`agy models` 要 5–9 秒，在账号线程里跑。
+   - 默认模型显示为「Gemini 默认 · Gemini 4 Neon (High)」，取自 agy 日志里 `Propagating selected model override to backend: label="…"` 这一行。这是 agy 的内部日志，以后版本可能没有；取不到或不在列表里，就只显示「Gemini 默认」。
+2. **历史**（`native_sessions.py`，`GEMINI_HISTORY_REV` 提到 5）：
+   - 通知显示成一行提示：后台任务完成、失败、取消、仍在运行，定时检查，子代理消息，服务重启，空闲通知。后台任务用启动它的命令来称呼。压缩显示「对话较长，已自动压缩上下文」。
+   - 一条通知开始新的一段，通知之后的回复算这一段的最终回答。
+   - agy 自己的工具（`manage_task`、`schedule`、`invoke_subagent`、`manage_subagents`、`send_message`）写成中文说明，如「▶ 后台任务 · 查看状态 · task-89」。`update_focus`、`update_steps` 在历史、实时流和 bridge 存档里都隐藏；实时流的说明是合并后补的。
+   - 2026-12-06 前的网页轮次里只有工具名的命令行，用记录里同一轮的命令补全，id 不变。
+   - 网页运行的轮次（审查）：bridge 存的副本会替换记录里的那一轮，原来跳过了 `system_message` 步骤，所以通知不显示。现在每个这样的步骤存一个占位（`<job>:note:<step>`），历史用记录里的通知填上，数量对不上时不显示。真实记录里 351 条 SYSTEM_MESSAGE 都是带 `[Message]` 头的通知，其中 28 条紧跟在用户消息后（空闲时到的通知，下一轮开头才交给模型）。网页轮次里的压缩提示仍不显示（217 上 3 次，218 上 5 次）。
+   - 桌面或终端会话记录超过 2 小时没变化（同 `CODEX_TURN_SILENCE_LIMIT`），就不再显示为运行中。实际轮次中最长的停顿是 48 分钟。
+   - 真实数据对比，新旧版本逐条比较：
+     - 217（10 个会话）：用户消息不变，无重复 id；补全 463 条只有工具名的行，新增 259 条提示；最慢 98ms。
+     - 218（8 个会话）：用户消息不变，无重复 id；补全 555 条，新增 194 条提示；最慢 64ms。
+3. **页面与接续**：
+   - 新建对话框里换了工具再取消，不再改变当前工具。
+   - 桌面版会话在列表里带「桌面版」标签。
+   - 已经在网页接续过的桌面版会话，提供「打开接续的会话」，也可以「另开接续」；bridge 在新会话上记 `continued_from`。
+   - 桌面端正在运行时，「在网页继续」变灰并写明原因；bridge 也拒绝这种 `continue_from`。
+4. **执行**：
+   - 续接前确认 `~/.gemini/antigravity-cli/conversations/<id>.db` 存在；不存在就开新会话，并提示「原 Gemini 会话记录已不存在，已开新会话继续」。
+   - 强制停止时，先对任务进程下的所有子孙进程（按 `/proc/*/stat` 的父进程）发 SIGKILL，再杀进程组。agy 把命令放在独立的 session 里，原来杀不到。
+   - 停止请求在 CLI 启动前到达时，不再启动。
+
+**事故：一个测试让整个账号的进程被结束了 6 次。**
+- 时间：2026-12-06 的 08:07、08:10、08:21、19:01、20:00、21:58。jghuang 的所有进程都收到 SIGTERM：用户 systemd 管理器、bridge、网页里的会话、`at` 任务，还有其他项目。
+- 原因：一个测试用裸 `MagicMock` 替换 `Popen`，并让 `execute()` 去停止它。MagicMock 当整数用是 1，而 `os.killpg(1, sig)` 就是 `kill(-1, sig)`。每次都发生在后台进程跑这个测试的同一秒。
+- 修复：`interrupt_job` 和 `execute()` 的 `finally` 只对大于 1 的整数 pid 发信号，有测试覆盖。测试里的假进程改用 `2 ** 22 + 1`（本机 pid_max 是 2**22，这个 pid 不可能存在）。可能发信号的 Python 测试，改在 `unshare -Ufp --map-root-user --mount-proc` 里跑，即使误发 `kill(-1)` 也只影响隔离环境内的进程；全部测试在里面都能通过。
+- 波及：127.0.0.1:5433 上 StockSummarizer 的 Postgres（`stockdb`）08:07 后没再起来，`stock-analysis-x` 和 Victor research 定时任务因此报错。不属于本项目，未处理，已告诉 Jonty。
+- 后台进程从此用 `at now` 启动，加 `--no-session-persistence`（不出现在网页的会话列表里），过程写进 `~/.cache/wa-b2/<组>.jsonl`。
+
+验证：
+- 测试：Python 190 项、API 17 项、runner 1 项都在隔离环境里通过；页面测试 34 个通过（`test_web_login.cjs` 照例单独跑）。
+- 审查进程的两个复现脚本（两个标签页互相拉扯、Gemini 恢复时打开着 Codex 会话）在修复后都不再出现问题。
+- 两台机器实测读额度和模型：都读到 Gemini 组，模型 20 个，默认是 Gemini 4 Neon (High)。
+
+部署：main（`b8a021f`）。
+- 218：替换 `claude_bridge.py`、`native_sessions.py`、`claude_account.py` 并重启，备份 `backup-20261207-023654-gemini-batch2`。
+- 217：`deploy-bridge-when-idle.sh`，用 `at` 任务，空闲时替换并重启。
+- 网页未发布：原因同上一节，线上是管理员单独发布的网页登录版本。以下页面改动等管理员把他的修改提交过来、合并后再发布：额度区的原因和「待更新」、Claude/GPT 额度行、「待登录」、桌面版标签、打开接续、禁用在网页继续、新建对话框取消。新 bridge 只增加字段，和现在的线上网页兼容；模型列表、历史里的提示和命令说明、登录失败的中文原因，都由 bridge 提供，不用等网页。
