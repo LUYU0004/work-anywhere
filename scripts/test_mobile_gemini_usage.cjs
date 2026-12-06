@@ -52,7 +52,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual((await view()).rows,['5 小时额度 待更新','周额度 已用 50% 12月9日 12:00 重置'],'a window past its reset time waits for the next read');
  assert.deepEqual(await page.evaluate(()=>[document.querySelector('.usage-row [role="progressbar"]').getAttribute('aria-valuenow'),document.querySelector('.usage-row').classList.contains('warning'),document.querySelector('#modelButton').classList.contains('quota-warning')]),['0',false,false],'its bar is empty and it does not warn');
  await page.evaluate(()=>renderUsage({usageByProvider:{claude:{rateLimitsByLimitId:{0:{limitName:'Claude',primary:{windowDurationMins:300,usedPercent:40,resetsAt:Date.parse('2026-12-05T07:00:00+08:00')/1000}}}}}},'claude'));
- assert.deepEqual((await view()).rows,['5 小时额度 待更新'],'the same for every tool');
+ assert.deepEqual((await view()).rows,['5 小时额度 待更新','周额度 无此限制'],'the same for every tool');
 
  // Claude models offered through agy have their own quota group: its rows follow Gemini's, labelled, once used; picked by group, not position.
  const third={limitName:'Claude/GPT',group:'Claude and GPT models',extra:true,primary:win(300,40,today),secondary:win(10080,90,later)};

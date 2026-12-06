@@ -34,12 +34,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
   const box=document.querySelector('.usage-box');
   return {hidden:getComputedStyle(box).display==='none',title:box.title,pill:document.querySelector('#modelButton').classList.contains('quota-warning'),
    rows:[...box.querySelectorAll('.usage-row')].filter(row=>getComputedStyle(row).display!=='none').map(row=>{
-    const bar=row.querySelector('[role="progressbar"]'),fill=bar.firstElementChild,texts=[...row.querySelectorAll('span')].filter(e=>e!==fill&&e.textContent);
+    const bar=row.querySelector('[role="progressbar"]');if(!bar)return {text:row.textContent.replace(/\s+/g,' ').trim(),bar:null,warn:null};
+    const fill=bar.firstElementChild,texts=[...row.querySelectorAll('span')].filter(e=>e!==fill&&e.textContent);
     return {text:row.textContent.replace(/\s+/g,' ').trim(),bar:[bar.getAttribute('aria-label'),bar.getAttribute('aria-valuenow'),bar.getAttribute('aria-valuemin'),bar.getAttribute('aria-valuemax'),fill.style.width],
      warn:[texts.every(e=>getComputedStyle(e).color===warn),getComputedStyle(fill).backgroundColor===warn]};
    })};
  });
  const row=(text,label,value,width=value+'%',warn=false)=>({text,bar:[label,String(value),'0','100',width],warn:[warn,warn]});
+ // A tool without one of the two limits (Codex reports only a weekly one) still shows that row, saying so.
+ const none=label=>({text:label+' 无此限制',bar:null,warn:null});
 
  usage=both(win(300,15,today),win(10080,50,later));
  await open();await page.locator('.project summary').click();await page.getByRole('button',{name:'First',exact:true}).click();
@@ -47,9 +50,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await view(),{hidden:false,title:'',pill:false,rows:[row('5 小时额度 已用 15% 09:05 重置','5 小时额度',15),row('周额度 已用 50% 12月9日 12:00 重置','周额度',50)]},'both windows: 5-hour first, then weekly, each with its bar');
 
  await setUsage(both(undefined,win(10080,50,later)));
- assert.deepEqual((await view()).rows,[row('周额度 已用 50% 12月9日 12:00 重置','周额度',50)],'only the weekly window');
+ assert.deepEqual((await view()).rows,[none('5 小时额度'),row('周额度 已用 50% 12月9日 12:00 重置','周额度',50)],'only the weekly window: the 5-hour row says there is no such limit');
  await setUsage(both(win(300,15,today)));
- assert.deepEqual((await view()).rows,[row('5 小时额度 已用 15% 09:05 重置','5 小时额度',15)],'only the 5-hour window');
+ assert.deepEqual((await view()).rows,[row('5 小时额度 已用 15% 09:05 重置','5 小时额度',15),none('周额度')],'only the 5-hour window');
  await setUsage(both(win(300,undefined,today),win(10080,undefined,later)));
  assert.deepEqual(await view(),{hidden:true,title:'',pill:false,rows:[]},'windows without a number are not shown');
  await setUsage({rateLimitsByLimitId:{}});

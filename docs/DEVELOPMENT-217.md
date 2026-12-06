@@ -511,3 +511,15 @@ CLI 工作区的工具切换（Codex / Gemini / Claude Code）每个按钮右上
 - 网页：发布前线上与上一版 main（`0ff3df3`）一致，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希与该提交一致，云端备份 `jonty-20261206T074947-5dec33`。
 - 218：替换 `claude_bridge.py`、`native_sessions.py` 并重启，备份 `backup-20261206T074957-gemini-batch1`。
 - 217：另一会话排着的 `workanywhere-deploy-codex-fixes-2`（`a77c30b`）已停止，因为 `a60e95d` 包含它，并在它的 `deploy-20261206-074658.log` 里写明；改为 `deploy-bridge-when-idle.sh a60e95d gemini-batch1`，空闲时替换并重启。
+
+## 模型菜单总是显示「5 小时额度」（2026-12-06，`9083b59`）
+
+Jonty 发现模型菜单里只有周额度。原因：Codex 的 `account/rateLimits/read` 只返回一个周窗口（`windowDurationMins: 10080`），没有 5 小时窗口；Claude 的 5 小时窗口刚重置时 `utilization` 为 null，也被跳过。
+- 网页：只要这个工具有任一额度窗口，两行都显示；没有的那一行写「无此限制」（灰色，无进度条）。完全读不到额度时仍隐藏。
+- 桥接 `claude_account.py`：`five_hour`/`seven_day`（及 `session`/`weekly_all`）的 null 记为 0%。
+- 测试：`test_mobile_usage.cjs`、`test_claude_account.py` 各补一项；Python 159 项、API、浏览器（除单独运行必失败的 `test_web_login.cjs`）通过。
+
+部署：
+- 218：替换 `claude_account.py` 并重启，备份 `backup-20261206-221723-usage-5h`。
+- 217：`deploy-bridge-when-idle.sh 9083b59 usage-5h`，用 `at` 任务（不受用户 systemd 重启影响），22:18 空闲时替换并重启，备份 `backup-20261206-221734-usage-5h`。
+- 网页未发布：线上 `index.html`（`8ff26df5…`）和 `app.py`（`c4edb3d2…`）与上次发布的 main（`ed9e9aa`）不同，也不在任何本地提交或工作区里，应是别处发布的，先问 Jonty 再覆盖。Jonty 说是管理员发布的，可以覆盖；但查下来他发布的是网页登录：线上 Nginx 是他自己的配置（`/` 返回 302 而不是 303，`/api/health` 未登录返回 nginx 的 HTML 401，`/_workanywhere_session` 不是 internal，登录 realm 为 "Work Anywhere login"），与 `deploy/996.nginx` 不同；`/login` 页面与 `login_page.py` 一致。发布闸门只能看哈希、读不到文件，且部署时会把 Nginx 换回模板，覆盖可能让两位用户都登录不了，所以暂不发布，等管理员把改动提交过来再合并。

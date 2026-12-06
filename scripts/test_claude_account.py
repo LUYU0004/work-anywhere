@@ -443,6 +443,13 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(limits[2]['limitName'], 'Claude · Fable')
         self.assertEqual(limits[2]['primary']['windowDurationMins'], 10080)
 
+    def test_a_window_with_no_use_yet_counts_as_zero(self):
+        # Right after the 5-hour window resets, Claude reports it with no utilization: that is 0%, not a missing window.
+        data = normalize_usage({'five_hour': {'utilization': None, 'resets_at': None},
+                                'seven_day': {'utilization': 70, 'resets_at': '2026-12-09T04:00:00Z'}})
+        windows = [limit['primary'] for limit in data['rateLimitsByLimitId'].values()]
+        self.assertEqual([(w['windowDurationMins'], w['usedPercent']) for w in windows], [(300, 0), (10080, 70)])
+
     def test_usage_ignores_malformed_reset_timestamp(self):
         data = normalize_usage({'limits': [{'kind': 'session', 'percent': 15, 'resets_at': 'not-a-timestamp'}]})
         limits = list(data['rateLimitsByLimitId'].values())
