@@ -25,8 +25,8 @@ READ_CHUNK = 2 * 1024 * 1024
 # state (and its lock) even after the cache has evicted it.
 CLAUDE_STATES = weakref.WeakValueDictionary()
 USER_REQUEST_RE = re.compile(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', re.DOTALL)
-# An unfinished Codex turn whose transcript has been silent this long is taken to
-# have died. The longest silence measured inside a live turn was ~36 minutes.
+# An unfinished Codex turn, or a Gemini conversation marked running, whose transcript has been
+# silent this long is taken to have died. The longest silence measured inside a live Codex turn was ~36 minutes.
 CODEX_TURN_SILENCE_LIMIT = 2 * 3600
 
 
@@ -988,11 +988,16 @@ def gemini_discover():
                             updated = max(updated, transcript.stat().st_mtime)
                     except OSError:
                         pass
+                    # The desktop app or a terminal agy that went away can leave a conversation marked running. agy
+                    # writes the transcript at every step: inside a live turn on 217 and 218 it was silent for up to
+                    # 48 minutes, or longer only while the desktop app waited for the user to allow a command.
+                    running = (row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')
+                               and time.time() - updated < CODEX_TURN_SILENCE_LIMIT)
                     value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
                              'cwd': cwd, 'title': row['title'] or _gemini_first_prompt(transcript) or 'Gemini 会话', 'updated_at': updated,
                              'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
                              'desktop_only': directory != GEMINI_CLI_STORE,
-                             'external_active': row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')}
+                             'external_active': running}
                     previous = found.get(value['id'])
                     if previous is None or previous['updated_at'] < value['updated_at']:
                         found[value['id']] = value

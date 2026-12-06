@@ -799,6 +799,33 @@ class NativeTests(unittest.TestCase):
             self.assertTrue(found['desk-1']['desktop_only'])
             self.assertFalse(found['cli-1']['desktop_only'])
 
+    def test_gemini_discover_stops_showing_a_long_quiet_conversation_as_running(self):
+        # The desktop app or a terminal agy that went away can leave a conversation marked running. agy writes the
+        # transcript at every step, so one that neither it nor the summary has changed in hours has stopped.
+        import sqlite3
+        now = time.time()
+        conversations = [('recent', 'RUNNING', 30 * 60, None), ('pending', 'PENDING', 60, None), ('stale', 'RUNNING', 3 * 3600, 3 * 3600),
+                         ('writing', 'RUNNING', 3 * 3600, 60), ('idle', 'IDLE', 60, None)]
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            project = Path(directory) / 'proj'
+            project.mkdir()
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            (base / 'conversations').mkdir(parents=True)
+            with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+                db.execute('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, status TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)')
+                for conv, status, age, written in conversations:
+                    (base / 'conversations' / (conv + '.db')).write_text('')
+                    db.execute('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)',
+                               (conv, conv, json.dumps([project.as_uri()]), 'CASCADE_RUN_STATUS_' + status,
+                                time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - age)), '', 0))
+                    if written is not None:
+                        log_dir = base / 'brain' / conv / '.system_generated' / 'logs'
+                        log_dir.mkdir(parents=True)
+                        (log_dir / 'transcript.jsonl').write_text('')
+                        os.utime(log_dir / 'transcript.jsonl', (now - written, now - written))
+            found = {item['id']: item['external_active'] for item in native.gemini_discover()}
+        self.assertEqual(found, {'recent': True, 'pending': True, 'stale': False, 'writing': True, 'idle': False})
+
     def test_sessions_open_on_the_computer_come_from_claude_codes_own_registry(self):
         # ~/.claude/sessions/<pid>.json lists the processes that have a session open. A live process other than the
         # bridge's own `claude -p` runs means the session is open on the computer; busy if it says so or just wrote.
