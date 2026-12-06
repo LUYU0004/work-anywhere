@@ -1275,6 +1275,23 @@ class BridgeTests(unittest.TestCase):
                          [{'event': 'user', 'message': {'role': 'user', 'content': prompt}}])
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
 
+    def test_gemini_is_not_ready_while_signed_out(self):
+        b = self.bridge
+        class Account:
+            usage = {'rateLimitsByLimitId': {}, 'stale': True, 'signedOut': True, 'error': 'Gemini 未登录，请在设备上运行 agy 登录'}
+            models = []
+        def gemini():
+            return next(p for p in b.snapshot()['providers'] if p['id'] == 'gemini')
+        b.GEMINI = True
+        with patch.object(b, 'GEMINI_ACCOUNT', Account()):
+            self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini · 待登录', 'ready': False, 'status': 'signed_out'})
+            Account.usage = {'rateLimitsByLimitId': {}, 'checkedAt': 1, 'stale': False}
+            self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini', 'ready': True})
+            Account.usage = {'rateLimitsByLimitId': {}, 'stale': True, 'signedOut': False, 'error': 'Gemini 额度刷新失败：timeout'}
+            self.assertEqual(gemini()['ready'], True, 'a failed read that is not about signing in keeps Gemini usable')
+        b.GEMINI = False
+        self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini', 'ready': False}, 'not set up on this machine: not ready, no sign-in hint')
+
     def test_account_monitor_keeps_running_after_a_refresh_error(self):
         b = self.bridge
         calls = []

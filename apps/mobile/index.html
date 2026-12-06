@@ -640,11 +640,15 @@
     setWorkspaceMode(data.provider||'codex');
     const bar=$('providerSwitch');bar.classList.remove('hidden');
     const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
+    // A tool that is out (e.g. Gemini signed out) hands over to another without touching the saved choice, so it comes back once ready.
+    const previous=activeProvider;let saved=null;try{saved=localStorage.getItem('workanywhere-provider')}catch{}
+    if(saved&&available.some(p=>p.id===saved&&p.ready))activeProvider=saved;
     if(!available.some(p=>p.id===activeProvider&&p.ready))activeProvider=available.find(p=>p.ready)?.id||'codex';
-    const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready])]);
+    if(activeProvider!==previous)projectFingerprint='';
+    const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready,p.status])]);
     if(nextFingerprint!==workspaceFingerprint){
       workspaceFingerprint=nextFingerprint;
-      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.title=provider.ready?providerNames[provider.id]:providerNames[provider.id]+' · 未接入';button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id)return;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
+      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.dataset.offline=provider.status==='signed_out'?' · 待登录':' · 未接入';button.title=providerNames[provider.id]+(provider.ready?'':button.dataset.offline);button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id)return;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
     }
     configureProvider({provider:selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)});
   }
@@ -1319,7 +1323,7 @@
       if(!flags){flags=document.createElement('span');flags.className='tool-flags';flags.setAttribute('aria-hidden','true');flags.innerHTML='<span class="tool-running hidden"></span><span class="tool-unread hidden"></span>';button.append(flags)}
       const dot=flags.querySelector('.tool-running'),count=flags.querySelector('.tool-unread');
       dot.classList.toggle('hidden',!running);count.classList.toggle('hidden',!unread);count.textContent=unread>99?'99+':String(unread);
-      button.title=providerNames[tool]+(button.disabled?' · 未接入':'')+(unread?' · '+unread+' 条新回复':'')+(running?' · '+running+' 个运行中':'');
+      button.title=providerNames[tool]+(button.disabled?button.dataset.offline||' · 未接入':'')+(unread?' · '+unread+' 条新回复':'')+(running?' · '+running+' 个运行中':'');
       button.setAttribute('aria-label',button.title);
     }
   }

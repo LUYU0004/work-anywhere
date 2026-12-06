@@ -263,9 +263,13 @@ def snapshot():
         projects[project_id(provider, cwd)]['threads'].append(thread)
     for project in projects.values():
         project['threads'].sort(key=lambda t: t['updated_at'], reverse=True)
+    # agy's usage read is what tells a signed-out Gemini; its tasks would only fail until someone signs in.
+    signed_out = bool(GEMINI and GEMINI_ACCOUNT is not None and GEMINI_ACCOUNT.usage.get('signedOut'))
+    gemini = {'id': 'gemini', 'name': 'Gemini · 待登录', 'ready': False, 'status': 'signed_out'} if signed_out else \
+        {'id': 'gemini', 'name': 'Gemini', 'ready': GEMINI}
     return {'provider': 'multi' if MULTI else 'claude', 'device': CONFIG['device_name'], 'online': True,
             'providers': [{'id': 'claude', 'name': 'Claude Code', 'ready': True}, {'id': 'codex', 'name': 'Codex', 'ready': MULTI},
-                          {'id': 'gemini', 'name': 'Gemini' if GEMINI else 'Gemini · 待登录', 'ready': GEMINI}], 'projects': list(projects.values())}
+                          gemini], 'projects': list(projects.values())}
 
 
 def thread_gone(item):
