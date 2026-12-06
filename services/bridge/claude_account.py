@@ -96,13 +96,13 @@ def normalize_gemini_usage(data):
             primary, secondary = secondary, None
         if primary is not None:
             # 'Claude and GPT models' -> 'Claude/GPT'; keyed by name so a reordered list cannot swap the groups.
-            label = re.sub(r'\s+models?$', '', name, flags=re.I).replace(' and ', '/') or 'Gemini'
+            label = re.sub(r'\s+models?$', '', name, flags=re.I).replace(' and ', '/') or '其他模型'
             item = {'limitName': 'Gemini' if is_gemini else label, 'group': name, 'primary': primary}
             if secondary is not None:
                 item['secondary'] = secondary
             if not is_gemini:
                 item['extra'] = True
-            found.append((not is_gemini, re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or 'gemini', item))
+            found.append((not is_gemini, re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or 'other', item))
     result = {}
     for _, key, item in sorted(found, key=lambda entry: entry[0]):
         result.setdefault(key, item)
@@ -276,7 +276,7 @@ class CodexAccount:
                     process.wait()
 
 
-# Quota changes slowly, so each account reads it at most once an hour (also the Claude model list).
+# Claude and Codex quota changes slowly: read at most once an hour (also the Claude and Gemini model lists).
 USAGE_INTERVAL = 3600
 # agy usage is a local read that takes seconds and its 5-hour window moves fast: every 5 minutes, failures included.
 GEMINI_USAGE_INTERVAL = 300
