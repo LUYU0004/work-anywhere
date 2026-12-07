@@ -27,7 +27,8 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
    if(path==='/api/codex/projects')return route.fulfill({json:listing});
    if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
    if(path==='/api/codex/usage')return route.fulfill({json:{usageByProvider:{claude:{rateLimitsByLimitId:{0:{limitName:'Claude',primary:{windowDurationMins:300,usedPercent:35,resetsAt:now+7200},secondary:{windowDurationMins:10080,usedPercent:82,resetsAt:now+3*86400}}}}}}});
-   if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[{id:'u1',role:'user',text:'你好'},{id:'a1',role:'assistant',phase:'final_answer',text:'好的'}],next_cursor:null}});
+   // Enough history to scroll: forty short turns, the last answer a1.
+   if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[...Array.from({length:40},(_,k)=>[{id:'u'+k,role:'user',text:'第 '+k+' 轮的问题'},{id:'a'+(k+2),role:'assistant',phase:'final_answer',text:'第 '+k+' 轮的回答\n\n- 一\n- 二'}]).flat(),{id:'u1',role:'user',text:'你好'},{id:'a1',role:'assistant',phase:'final_answer',text:'好的'}],next_cursor:null}});
    return route.fulfill({json:{}});
   });
   await page.goto('http://workanywhere.test/');await page.waitForSelector('#runningTasks .thread');await frames(page);
@@ -78,7 +79,25 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
   assert.equal(await page.locator('#providerSwitch .tool-state').count(),0,'the desktop workspace keeps the reason in the tooltip');
   await page.context().close();
 
+  // 4. "↓ 回到最新" sits just above the composer, whatever its height (a long draft, a note above it), never over it.
+  for(const options of [phone,{viewport:{width:1280,height:900}}]){
+   page=await open(options);await openRunning(page);
+   const jump=async lines=>{
+    await page.fill('#reply',Array.from({length:lines},(_,k)=>'第 '+(k+1)+' 行').join('\n'));
+    await page.locator('#history').hover();await page.mouse.wheel(0,-600);await page.waitForFunction(()=>!document.getElementById('jumpBottom').classList.contains('hidden'));await frames(page);
+    return page.evaluate(()=>Math.round(document.getElementById('composerWrap').getBoundingClientRect().top-document.getElementById('jumpBottom').getBoundingClientRect().bottom));
+   };
+   for(const lines of [1,7]){const gap=await jump(lines);assert.ok(gap>=8&&gap<=16,`at ${options.viewport.width}px with a ${lines}-line draft the button is 8–16px above the composer (got ${gap})`)}
+   // Growing the draft while the button shows moves it up with the composer, without a scroll.
+   await page.fill('#reply','一');await frames(page);await page.fill('#reply','一\n二\n三\n四\n五');await frames(page);
+   const grown=await page.evaluate(()=>Math.round(document.getElementById('composerWrap').getBoundingClientRect().top-document.getElementById('jumpBottom').getBoundingClientRect().bottom));
+   assert.ok(grown>=8&&grown<=16,`at ${options.viewport.width}px the button follows a growing draft (got ${grown})`);
+   await page.evaluate(()=>document.getElementById('localNote').classList.remove('hidden'));
+   const gap=await jump(3);assert.ok(gap>=8&&gap<=16,`at ${options.viewport.width}px a note above the composer pushes the button up too (got ${gap})`);
+   await page.context().close();
+  }
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button');
+  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

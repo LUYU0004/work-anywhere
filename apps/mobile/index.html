@@ -1074,7 +1074,15 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     const distance=(viewport.scrollHeight||0)-(viewport.scrollTop||0)-(viewport.clientHeight||0);
     const hasOverflow=(viewport.scrollHeight||0)-(viewport.clientHeight||0)>120;
     const show=!!selectedThread&&$('shell').classList.contains('chat-open')&&!stickToBottom&&hasOverflow&&distance>90;
+    if(show)placeJumpButton();
     button.classList.toggle('hidden',!show);
+  }
+  // CLI workspace: 12px above the history's bottom edge, i.e. above the composer with any note over it, at whatever height a
+  // long draft gives it (the fixed 140px covered a tall draft). The desktop workspace keeps its fixed place.
+  function placeJumpButton(){
+    const button=$('jumpBottom'),viewport=$('history');
+    if(!cliBridge()){button.style.bottom='';return}
+    button.style.bottom=Math.round(viewport.parentElement.getBoundingClientRect().bottom-viewport.getBoundingClientRect().bottom+12)+'px';
   }
   function scrollToBottom(smooth=false){
     const viewport=$('history');if(!viewport)return;
@@ -1096,7 +1104,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   $('jumpBottom').onclick=()=>scrollToBottom(true);
   // Staying at the bottom is a state, not a one-off scroll: the composer or a warning above it resizes the viewport,
   // and fonts or folded rows change heights, all after the last scrollToBottom().
-  const bottomPin=new ResizeObserver(()=>{if(stickToBottom)scrollToBottom(false)});
+  const bottomPin=new ResizeObserver(()=>{if(stickToBottom)scrollToBottom(false);else if(cliBridge())placeJumpButton()});
   for(const id of ['history','messages','live'])bottomPin.observe($(id));
 
   function splitStableMarkdown(text){
