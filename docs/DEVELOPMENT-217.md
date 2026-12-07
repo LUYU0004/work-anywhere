@@ -299,3 +299,325 @@ main 上原本就有的两个滚动问题，与折叠无关，当时没有改（
 部署只需发布 `apps/mobile/index.html`，桥接不重启。
 
 已部署（2026-12-05 22:16）：在 main（`cf447b1`）上用 `scripts/publish_cloud.py --deploy --from-head` 发布。发布前线上与发布基线一致，只有 `apps/mobile/index.html` 变化；返回的 8 个哈希都与该提交一致。云端备份 `jonty-20261205T221626-e18d22`。
+
+## 2026-12-05 后台任务通知和上下文压缩摘要显示为一行提示
+
+Jonty 反映发消息时会冒出一大段「终端消息」。原因是 Claude Code 把两类内容以 user 行写进会话文件：后台代理结束时的 `<task-notification>`（行上有 `origin.kind = "task-notification"`，700–3300 字）和自动压缩上下文的摘要（`isCompactSummary`，1.1–2.8 万字）。`native_sessions` 把它们当成用户消息返回，网页显示成用户气泡；通知在上一轮结束后才写入，所以常在下一条消息发出、网页刷新时出现。
+
+`native_sessions.claude_notice()` 统一识别：通知显示为「后台任务已完成：<代理描述>」「后台任务已停止 · N 个」等，压缩摘要显示为「对话较长，已自动压缩上下文」，都是 `role: 'system'`（网页的灰色小字）；`<command-name>`、`<local-command…>`、`<system-reminder>` 开头的行在完整读取中也隐藏（实时追踪原本就隐藏）。完整读取、增量读取、实时追踪和会话标题都用这一规则。
+
+验证：`scripts/test_native_sessions.py` 新增一项（修改前失败），Python 测试 105 项通过，浏览器测试通过；本机 73 个 Claude 会话完整读取与增量读取 0 处不一致，共识别 159 条提示，没有残留的超长注入消息。
+
+已部署（2026-12-05）：main（`0fbd3f8`）。只改了 `native_sessions.py`，网页不变。218 已替换并重启（备份 `backup-20261205T222553-injected-rows`）；217 由 `deploy-bridge-when-idle.sh 0fbd3f8 injected-rows` 在空闲时替换并重启。Codex 会话里也有类似的注入内容（`# AGENTS.md instructions`、`<environment_context>`、IDE 上下文），这次没有处理。
+
+## 2026-12-05 Codex 会话只显示用户真正发送的内容
+
+Codex 和它的 IDE 插件把上下文以 user 消息写进 rollout：`# AGENTS.md instructions`、`<environment_context>`、`<recommended_plugins>`（可装插件列表）、`<external_codex_apps_open_page>`，以及包住真正问题的 `# Context from my IDE setup: … ## My request:`；回答 Codex 提问时写入 `<send_user_message_question_reply>` 加 JSON。217 上 248 个 rollout 只有 1 个带 `event_msg/user_message`，其余都把这些当用户消息显示；52 个会话标题是「# Context from my IDE setup:…」。
+
+`native_sessions.codex_user_text()` 按段处理（一条消息可能有 2–3 段）：纯上下文段去掉，IDE 包装只留「## My request:」之后的内容，提问回复只显示答案（多个答案分行，列表答案用「、」连接，解析失败显示「已回答问题」）。rollout 完整读取、实时追踪、`thread_history_1.sqlite` 的完整读取和追踪、会话标题都用它。Windows 的 Codex 桌面版走 `desktop_bridge.py`，没有改。
+
+验证：新增一项测试（修改前失败），Python 测试 106 项通过，浏览器测试通过。对 217 全部 248 个 rollout 比对新旧解析：104 条用户消息不变，271 条纯上下文隐藏，416 条去掉包装，没有残留注入内容；助手和系统消息完全一致；82 个 Codex 会话标题都不再以「#」「<」开头。
+
+已部署（2026-12-05）：main（`200c3f2`）。218 已替换 `native_sessions.py` 并重启（备份 `backup-20261205T223359-codex-rows`）；217 原先排队的 `0fbd3f8` 更新任务尚未执行，已停止，改为 `deploy-bridge-when-idle.sh 200c3f2 codex-rows`，空闲时一并更新。
+
+## 2026-12-06 多机器时把连接状态放到机器按钮上
+
+设计见 `docs/superpowers/specs/2026-12-06-machine-status-dots-design.md`。有多台机器时隐藏 logo 下的状态行 `#connection`（文字照常更新，`.status[hidden]` 补了 `display:none`，因为 `.status` 的 `display:flex` 会盖过 `hidden`）。每个机器按钮名字前加 `.machine-dot`：当前机器取 `setConnection()` 最近的状态（`online` 绿、`pending` 灰色闪烁、`offline` 橙），其他机器取后台轮询结果，未知为灰色。离线时文字为「<名> · 离线」；其他机器运行中的「●N」改为「运行 N」。当前机器离线时点它重新读取列表，代替原状态行的「· 重试」。只有一台机器时不变。
+
+验证：`scripts/test_mobile_machines.cjs` 新增断言（状态行隐藏、圆点状态、切换时先 `pending` 后 `online`、「运行 1」、离线文字和点按重试），修改前失败；全部浏览器测试和 Python 测试 106 项通过；亮色、暗色在 390 和 1280 宽度截图检查。
+
+已部署（2026-12-06）：main（`69198fd`）用 `scripts/publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `8b7f3db` 一致、只有 `index.html` 变化；返回的哈希都与该提交一致，云端备份 `jonty-20261206T010004-bc81b2`。桥接不变。
+
+## 2026-12-06 网页任务不再有 30 分钟上限
+
+`claude_bridge.execute()` 原先给每个任务开一个 1800 秒的 `threading.Timer`，到时对进程组发 SIGTERM，页面只显示「AI 执行未成功」。Jonty 的任务可能跑几小时甚至几天，去掉这个计时器，Claude、Codex、Gemini 都适用。任务结束、出错时照旧清理进程组。
+
+注意：网页和桥接目前都没有「停止任务」的功能；卡住的任务只能在机器上结束进程，或重启桥接（会结束该机器上所有运行中的任务）。默认最多同时 4 个任务（`max_workers`，上限 8），长任务会一直占着名额，其余任务排队。`deploy-bridge-when-idle.sh` 最多等 3 小时空闲，不会打断长任务；直接重启桥接则会。
+
+验证：`scripts/test_claude_bridge.py` 新增一项（修改前失败：任务完成但启动了计时器），Python 测试 107 项通过。
+
+已部署（2026-12-06）：main（`8edfa72`）。218 已替换 `claude_bridge.py` 并重启（备份 `backup-20261206T011059-no-job-timeout`）；217 由 `deploy-bridge-when-idle.sh 8edfa72 no-job-timeout` 在空闲时替换并重启。
+
+## 2026-12-06 Gemini 历史读完整记录
+
+检查 Gemini（Antigravity CLI `agy`）的接入时发现：217 上 9 个 Gemini 会话里有 7 个，页面上看不到任何工具调用和 Gemini 在工具调用之间写的说明，每轮只剩最后一条回复。例如「Work Anywhere 开发会话」原始记录里有 179 次工具调用，页面上一条也没有。原因是历史优先读 Antigravity 的搜索索引（`conversation_summaries.db` 的 `conversations_fts`），索引里每轮只有文字；完整的 `transcript.jsonl` 只用来补索引还没收录的最新几步。
+
+其他方面正常：桌面版会话接续已有专门处理（12-04、12-05 那 3 次 `trajectory not found` 都在处理加上之前）；运行中的实时输出完整；两台机器 `agy usage --json` 都正常；最近 24 小时 bridge 没有 Gemini 报错。
+
+改动（`services/bridge/native_sessions.py`，桥接侧，网页不变）：
+
+- 历史以 `transcript.jsonl` 为准：用户消息、中间说明（commentary）、每轮最后一条回复（final_answer）、工具调用（命令摘要，和 Claude、Codex 历史一样不带输出）、错误。搜索索引只补实时记录开始之前的步骤；两台机器 17 个会话的实时记录都从第 0 步开始，用户消息数与索引一致。
+- 步号会重复：后台任务完成后发回的通知，会记在启动该任务的那一步附近，之后的行重新用旧步号（217 上一个会话有 16 处）。两份内容都真实发生过，所以全部按文件顺序保留，消息 id 改为行号 `<会话>:line:<行号>`（与 Codex 一致），实时跟踪终端会话的 `tail_native` 也用同一套 id。
+- 截断内容：`transcript.jsonl` 会截断长的用户消息和回复，`transcript_full.jsonl` 与它逐行对应（两台机器 21 个会话都核对过），按行号取全文，每次解析只读一遍。原来只补回复、并且每条截断回复都重读一遍整个文件。
+- 桥接自己保存的轮次（带命令输出）仍然替换对应轮次；比对用户消息时忽略空白和零宽字符、只比前 2000 字，避免网页接续桌面版会话时同一轮显示两次。
+- 索引里没有标题的会话用第一句话的首行作标题（与 Claude 相同）。
+
+已知遗留：命令记录功能加上之前从网页发起的轮次，桥接存的那份没有命令，仍以它为准，所以「Work Anywhere 开发会话」那 12 轮看不到命令。之后的轮次不受影响。
+
+验证：`scripts/test_native_sessions.py` 新增 5 项（读完整记录与阶段划分、截断回复和用户消息补全、步号重复全部保留、开头缺失时由索引补、无标题会话取首句），实时跟踪的 id 断言改为行号。Python 111 项通过。用 217 和 218 的全部 17 个 Gemini 会话对比新旧解析：无重复 id，用户消息与原来一致（只差零宽空格），最大会话 59ms。
+
+页面缓存：消息 id 变了而会话本身没变，页面会认为浏览器里保存的副本仍然有效，把新 id 的最近几条接在旧内容后面（用浏览器模拟复现过，重新打开后仍然重复）。所以 bridge 在会话列表里给 Gemini 会话加 `history_rev`（`native_sessions.GEMINI_HISTORY_REV = 2`），页面把它和副本一起保存（IndexedDB 记录多一个 `rev` 字段）：
+- `cacheFresh()` 要求 `rev` 一致，版本不同的副本会被后台预加载刷新；
+- 已打开的会话，如果版本变了，下一次后台同步改为整页加载，不再合并。
+以后改变历史的 id 或结构时，提高这个数字即可。新增 `scripts/test_mobile_history_rev.cjs`；去掉 `cacheFresh` 的版本比较或「同步改为整页」任意一处，测试都会失败（各跑 3 次）。`test_mobile_preload.cjs` 的记录字段断言加上 `rev`，`test_claude_bridge.py` 新增列表带 `history_rev` 的检查。
+
+部署顺序：先发布网页（旧 bridge 不带 `history_rev`，页面行为不变），再更新 218 的 bridge，最后用「等空闲」脚本更新 217 的 bridge（Jonty 的对话就跑在 217 的 bridge 下）。
+
+已部署（2026-12-06 01:27）：main（`5fe0129`，含 `8edfa72` 去掉任务时限的改动）。
+- 网页：发布前线上与上一版 main 一致，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希与该提交一致，云端备份 `jonty-20261206T012733-64d307`。
+- 218：替换 `claude_bridge.py`、`native_sessions.py` 并重启，备份 `backup-20261206T012757-gemini-history`。218 的 `/tmp/__pycache__` 属于别的用户，`py_compile` 在那里写不了缓存，改为在 `~/.cache` 下的私有目录暂存，用 `compile()` 检查语法。
+- 217：原来排队的 `workanywhere-deploy-no-timeout`（`8edfa72`）已停止，因为 `5fe0129` 包含它；改为 `systemd-run --user --unit=workanywhere-deploy-gemini-history deploy-bridge-when-idle.sh 5fe0129 gemini-history`，等没有任务在跑时替换并重启。结果看 `~/.local/share/workanywhere/deploy-*.log`。
+
+## 2026-12-06 停止按钮
+
+设计见 `docs/superpowers/specs/2026-12-06-stop-button-design.md`，按官方应用的做法：CLI 工作区里会话有网页任务在跑时，输入框为空则发送按钮为「■ 停止」，有文字则为「排队发送」并在旁边显示小的停止按钮 `#stop`。终端运行中的会话和 Windows（`provider: 'codex'`）工作区没有停止入口。
+
+- 桥接 `POST /threads/<id>/stop`（`stop_thread()`）：等待中的任务标 `cancelled`、`dropped` 并按顺序返回文字；运行中的任务记 `cancel_requested`，Codex 发 `turn/interrupt`（turn id 来自 `turn/start` 的结果，写 stdin 加锁），其他对进程组发 SIGTERM，`STOP_GRACE`（10 秒）后仍在则 SIGKILL。进程登记在 `RUNNING`；`claim_job` 之后、进程启动前收到的停止，在启动后立即执行。结束状态为 `cancelled`，加 `turn_interrupted`「已停止」；会话文件里没有这一行，`/threads` 在最近一次实际运行的任务被停止时把它补在末尾。`prune_jobs` 也清理 `cancelled`。
+- 云端 `POST /api/codex/threads/<id>/stop`：与发送消息相同的来源和 JSON 检查，按 `machine` 转发。
+- 网页 `stopTask()`：返回的排队文字用空行连接放回输入框（在已输入内容之前）；任务跟踪把 `cancelled` 当作结束状态，移除对应的待发气泡，不提示失败。顺带修复：打开会话清空输入框后按钮状态没有刷新。
+
+验证：桥接新增 4 项、云端新增 1 项，网页新增 `scripts/test_mobile_stop.cjs`，均先确认修改前失败；`test_mobile_cli_send.cjs` 中运行中会话的按钮文字按新行为改为「■ 停止」。Python 测试 118 项、`services/api` 测试、全部浏览器测试通过；亮色、暗色 390 宽度截图检查。
+
+已部署（2026-12-06）：main（`323c1de`）。218 桥接替换 `claude_bridge.py` 并重启（备份 `backup-20261206T020820-stop-button`）；217 由 `deploy-bridge-when-idle.sh 323c1de stop-button` 在空闲时替换。网页和 `app.py` 用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `bbf26e3` 一致，云端备份 `jonty-20261206T020843-18a58b`。217 桥接更新前，在 217 上点停止会提示「停止失败」。
+
+## 2026-12-06 Gemini 命令显示修正
+
+上线后按 bridge 的调用方式（`agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions`，续接加 `--conversation`）在 217 和 218 上各做了一次端到端测试：新开会话、续接、运行一条 `echo`，都成功，用新解析读回的历史也正确（测试放在 `/tmp` 下，不会出现在侧栏）。测试暴露了三个显示问题，已修正：
+
+- **网页发起的轮次，命令没有内容**：agy 的 `step_update` 把命令放在 `tool_info.parameters`、输出放在 `tool_info.output`，bridge 却按事件最外层取，所以只显示「▶ run_command」「▶ read_file」。现在显示实际命令；shell 命令结束时附上输出（最后 2000 字）。
+- **假命令行**：`user_input`、`system_message` 步骤被当成命令，显示为「▶ user_input」「▶ system_message」。现在跳过；bridge 以前存下的这类行在读历史时去掉（217 上 11 条，218 上 4 条）。
+- **历史里的命令多一层引号**：`transcript.jsonl` 把每个工具参数存成 JSON 编码的字符串（`"\"echo hi\""`），长参数还会被截断（`truncated_fields` 含 `tool_calls`）。现在先解码；被截断的整行工具调用改取 `transcript_full.jsonl` 同一行，那里的参数是原样、完整的。修正后两台机器上没有再以 `$ "` 开头的命令（之前 217 上 99 条、218 上 114 条）；剩下以引号结尾的都是本来如此的命令。
+
+`GEMINI_HISTORY_REV` 提到 3，页面会重新读取保存的 Gemini 会话。测试：`test_claude_bridge.py` 用 agy 真实事件格式模拟一轮，`test_native_sessions.py` 新增参数解码、截断工具调用、旧假命令行三项。Python 122 项通过。部署只更新两台机器的 bridge。
+
+已部署（2026-12-06 02:45）：main（`9bd2fbc`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T024513-gemini-commands`）；217 由 `deploy-bridge-when-idle.sh 9bd2fbc gemini-commands` 在空闲时替换并重启。网页不变。
+
+## 2026-12-06 额度和模型列表改为每小时读取一次
+
+原先 Claude 额度每 60 秒、Codex 和 Gemini 额度每 120 秒、Claude 模型列表每 15 分钟读取一次，全天不停。Jonty 认为没必要这么频繁，改为 `claude_account.USAGE_INTERVAL = 3600`，三家额度和模型列表共用；模型列表读取失败 5 分钟后重试。Claude 的 429 退避逻辑保留（`Retry-After` 超过一小时时仍会遵守）。
+
+验证：`scripts/test_claude_account.py` 新增一项（间隔改回 60 秒时失败）；原有退避和重启测试在测试里把间隔设为 60 秒，继续检查退避机制。Python 测试 123 项通过。
+
+部署脚本 `~/.local/share/workanywhere/deploy-bridge-when-idle.sh` 的文件列表补上 `claude_account.py`（桥接导入的全部本地模块）。2026-12-04 23:37 桥接曾因只换了 `claude_bridge.py`、没换 `claude_account.py` 而连续 6 次启动失败。
+
+已部署（2026-12-06）：main（`fd399e0`）。218 替换 `claude_account.py` 并重启（备份 `backup-20261206T050720-hourly-usage`）；217 由 `deploy-bridge-when-idle.sh fd399e0 hourly-usage` 在空闲时替换。
+
+## 2026-12-06 Claude 接口检查与第一批修复
+
+两个只读审查代理检查了 Claude 的执行路径和会话读取。此前两次「AI 执行未成功」（12-05 01:06、19:06）都是原 30 分钟上限把任务停掉的（运行 30.0 分钟），上限已在 `8edfa72` 去掉。这一批修复：
+
+- 压缩上下文后历史中断：`system/compact_boundary` 行的 `parentUuid` 为空，历史从最新一条往回走到这里就停了。现在接 `logicalParentUuid`，文件里没有那一行时接边界之前最后一条用户或回复。217 上全部 Claude 会话能显示的消息从 2218 条增加到 4913 条（`bdeaf0f7` 从 2 条到 370 条）；79 个会话完整读取与增量读取 0 处不一致。
+- `claude_text()`：去掉 VS Code 插件单独加的 `<ide_opened_file>`/`<ide_selection>` 段（消息和标题），隐藏 `--resume` 插入的 `<synthetic>`「No response requested.」回复（保留其他 synthetic 行，例如 API 错误）。
+- 失败原因：Claude 把原因放在 `result` 事件的 `result`（`is_error`）或 `errors` 里，以前只读 `error`，所以总显示笼统提示。`/threads` 现在像「已停止」一样，在最近一次失败的轮次末尾补上原因（`turn_failed`）。任务记 `started_at`；运行后才失败的任务，网页不再显示「指令发送失败」也不把内容放回输入框。
+- Claude 用 `--resume` 还是 `--session-id` 改为看会话文件是否存在：`init` 先于文件写出，刚开始就停止会留下无法续接的会话；文件已存在时 `--session-id` 会报「already in use」。
+- 跳过带 `parent_tool_use_id` 的事件：子代理的消息曾被存成主会话回复（会话 f42f123e 中 122 条），还可能提前结束正在输出的气泡并多出一条 `:final`。
+
+未做：`external_active`（12 秒写文件判断）对本机终端/VS Code 会话的漏判和误判（应改用 `~/.claude/sessions/<pid>.json`）；重新载入后 Claude 会话的命令记录消失；`/rename` 的 `custom-title`；`<pasted_content>` 标题；会话移到 worktree 后的 cwd。后台代理让 `claude -p` 在回答后最多再等约 10 分钟（Claude Code 自身行为），Jonty 决定保持现状。
+
+验证：Python 测试 128 项、全部浏览器测试（新增 `scripts/test_mobile_job_failure.cjs`）通过，新增测试均先确认修改前失败。
+
+已部署（2026-12-06）：main（`fd9268c`）。218 替换三个桥接文件并重启（备份 `backup-20261206T051710-claude-fixes`）；217 原先排队的 `fd399e0` 任务尚未执行，已停止，改为 `deploy-bridge-when-idle.sh fd9268c claude-fixes`。网页用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `64d33e8` 一致，云端备份 `jonty-20261206T051734-580e54`。
+
+## 2026-12-06 会话标题用 /rename 的名字，目录跟随 worktree
+
+`claude_metadata()` 改为增量读取会话文件（记住读到的位置，只读新增部分；找到首个目录和问题之后，只解析含 `"custom-title"` 或 `"relocated"` 的行），因为这两种行可能出现在文件任何位置。标题优先用 `/rename` 写入的 `customTitle`；目录优先用最后一次 `relocated` 的 `relocatedCwd`，那个 worktree 已删除时退回最初的目录（否则会话会因目录不存在从列表消失）。标题去掉 `<pasted_content>` 包装。此前移进 worktree 的会话，网页续聊会在主目录里运行 `claude --resume`，改的是主目录的文件。
+
+217 上：`ca96b193` 的目录改为 `.worktrees/machine-switch`，3 个会话用上自定义标题，1 个 `<pasted_content>` 标题改为正文首行；会话数量不变。桥接启动后首次读取全部会话约 5.7 秒（在后台线程），之后每次约 0.05 秒。
+
+验证：新增一项测试（修改前失败），Python 测试 129 项通过。
+
+已部署（2026-12-06）：main（`d05eed9`）。218 替换 `native_sessions.py` 并重启（备份 `backup-20261206T053648-claude-meta`）；217 由 `deploy-bridge-when-idle.sh d05eed9 claude-meta` 在空闲时替换。
+
+## 2026-12-06 Claude 历史带命令记录、网页对话不再因分叉消失、按 Claude Code 登记判断电脑上的会话
+
+- 命令记录：会话历史为每次工具调用生成一条命令消息（Bash 和失败的调用附上输出，`native_sessions.command_text()`，实时运行共用），编号统一为 `tool:<工具调用 id>`；桥接实时显示、实时追踪和历史都用这个编号，刷新后命令不再消失也不会重复。217 上补回 9002 条。
+- 分叉：电脑上开着却没重新打开的窗口会从它记得的位置接着写，网页写的几轮落到旁支。拼历史时把旁支上 `entrypoint: sdk-cli`（网页的 `claude -p`）且能接回主线的行按时间插回；本地写的旁支（主动撤回）仍不显示。217 上 3 个会话找回内容：`bdeaf0f7` 27 条，本会话 4 条（正是此前显示成「No response requested.」的那几轮总结）。
+- 完整读取 `_read_history()` 改为整份读取后走同一套逐行规则（`_claude_ingest`、`_claude_messages`），对照测试改为检验增量读取本身（偏移、半行、改写检测）。
+- 电脑上的会话：`native_sessions.local_claude_sessions()` 读 Claude Code 的登记 `~/.claude/sessions/<pid>.json`，只认活着、启动时间对得上、且父进程不是本桥接的进程。开着为 `local_open`；开着且登记为 busy 或 12 秒内写过文件才是 `external_active`（禁止发送）。没有登记目录时退回旧的 12 秒判断。网页对 `local_open` 的会话在输入框上方提示回到电脑后重新打开。217 上识别出 VS Code 开着的 `bdeaf0f7`、`3241b7f6`，桥接自己的运行被排除。
+
+验证：新增 4 项 Python 测试和浏览器检查，均先确认修改前失败；Python 测试 132 项、全部浏览器测试通过；79 个会话增量读取与整份读取 0 处不一致，最大 27MB 会话首次读取约 0.5 秒（与之前相同）。
+
+已部署（2026-12-06）：main（`d5fd7b5`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T061547-history-sync`）；217 由 `deploy-bridge-when-idle.sh d5fd7b5 history-sync` 在空闲时替换。网页发布前确认线上文件都与 `9a5f52a` 一致，云端备份 `jonty-20261206T061609-a2e445`。
+
+## 2026-12-06 Codex 接入检查与第一批修复
+
+全面检查：217、218 的桥接和云端文件都与 main（`0fc8c47`）一致，重启后无错误日志；用线上代码读取 217 的 156 个会话、218 的 18 个会话均无报错。审查代理用真实的 Codex 0.174.0-alpha.17 在隔离的 Codex 目录里复现了以下问题（脚本在 `/tmp/codexreview/`）。
+
+本批修复（main `7a00b98`）：
+
+- 子代理：app-server 在同一连接上发子代理的事件（带子代理自己的 `threadId`），第一个子代理的 `turn/completed` 会让网页任务提前结束、主代理被关掉，子代理的回复变成最终答案。现在只处理本会话线程的事件，`turn/completed` 还要对上 `turn/start` 返回的 turn id。
+- 命令记录：Codex 历史和实时追踪从 rollout 的 `event_msg/item_completed`（`CommandExecution`、`FileChange`）生成命令消息，编号 `cmd:<条目 id>`，与网页实时运行时一致（以前是 `<任务>:cmd:<条目>`），文字由 `native_sessions.codex_command()` 统一生成。217 上 61 个会话补回 3659 条；没有 `item_completed` 的旧格式会话（21 个）仍无命令。
+- 已归档的线程：续聊前先发 `thread/unarchive`。
+- VS Code 开着的线程：Codex 打开线程时持有 `~/.codex/thread-writer-locks/<id>.lock`。有锁且不是本桥接的任务时标 `local_open`，网页提示需先在电脑上关掉；`submit()` 直接拒绝并说明原因；运行中遇到 `active writer` 错误也显示同样的中文说明。
+- IDE 包装的「## My request for Codex:」写法。
+
+验证：新增 2 项 native、3 项桥接测试和一项浏览器检查，均先确认修改前失败；Python 测试 137 项、浏览器测试通过。`scripts/test_mobile_scroll_position.cjs` 在机器高负载（load 43）时偶发失败（差 26px），在未改动的 main 上同样 3 次失败 1 次，与本次无关。
+
+已部署（2026-12-06）：218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T072718-codex-fixes`）；217 由 `deploy-bridge-when-idle.sh 7a00b98 codex-fixes` 在空闲时替换。网页发布前确认线上文件都与 `0fc8c47` 一致，云端备份 `jonty-20261206T072741-042afa`。
+
+第二批待做：子代理汇报（`agent_message`，无 role）显示为最终回复；旧会话最终回复带 `<oai-mem-citation>` 显示两遍；线程在 rollout 写出前就标为可续接；标题不用 `name`、可跨多行；停止的轮次无「已中断」、`<turn_aborted>` 显示为用户消息；网页任务刚结束约 4 秒误显示为电脑上运行中。
+
+## 2026-12-06 工具切换按钮上显示各工具的新回复和运行中
+
+CLI 工作区的工具切换（Codex / Gemini / Claude Code）每个按钮右上角显示角标：蓝色数字是这台机器上该工具有新回复、尚未查看的会话数，绿色闪烁圆点表示该工具有任务在运行；规则与「已结束 · 未读」「正在运行」分区相同（`completionUnread`、`isRunning`），当前工具也显示。悬停和读屏文字如「Claude Code · 1 条新回复 · 1 个运行中」。`renderToolBadges()` 在每次 `renderSidebar()` 末尾更新；角标绝对定位在按钮角上，不挤占工具名（第一版放在文字后面，1280 宽度下工具名被截成「C…」，改为角标）。其他机器的情况仍在机器按钮上。
+
+验证：新增 `scripts/test_mobile_tool_badges.cjs`（修改前失败），全部浏览器测试和 Python 测试 137 项通过；亮色、暗色 390 与 1280 宽度截图检查。`scripts/test_mobile_scroll_position.cjs` 在高负载下偶发失败（差 26px），改动前的 `3acb712` 跑 4 次全过、改动后 4 次失败 1 次，与此前在 `0fc8c47` 上看到的同一失败一致，本改动不涉及聊天区滚动。
+
+已部署（2026-12-06）：main（`f2fd6ea`）用 `publish_cloud.py --deploy --from-head` 发布，发布前确认线上文件都与 `3acb712` 一致，云端备份 `jonty-20261206T073907-1f620b`。只改网页，桥接不变。
+
+## 2026-12-06 Codex 第二批修复
+
+- 子代理消息：rollout 里 Codex 与子代理之间的 `agent_message`（无 role，内容以「Message Type: NEW_TASK / FINAL_ANSWER Task name: …」开头）以前显示为助手回复，现在显示为「派出子代理：<名字>」「子代理完成：<名字>」一行提示（217 上 707 条）；完整读取和实时追踪规则相同。
+- 旧版 Codex 在回复末尾附的 `<oai-mem-citation>` 块去掉（298 条）。审查中说的「显示两遍」在真实数据里没有出现，实际问题只是回复末尾多出这段标记。
+- 中断的轮次：`event_msg/turn_aborted` 显示「本轮已中断」（10 条）；`<turn_aborted>` 说明加入 `CODEX_CONTEXT_TAGS` 隐藏。
+- 标题：`threads` 表有 `name` 列（VS Code 侧栏名称）时优先用它，且只取第一行、100 字以内（33 个标题变化，多行标题清零）。
+- 续接：线程在 `turn/start` 成功后才标为可续接（Codex 此时才写 rollout）；`thread/resume` 报「no rollout found」时改为新开线程。
+- `refresh_native()` 记录扫描开始时间，扫描期间结束的网页任务不会被这次扫描标为「电脑上运行中」；之后的扫描仍按 Codex 报告的状态判断（另一个客户端在运行时照样显示）。
+
+验证：新增 2 项 native、2 项桥接测试，均先确认修改前失败；Python 测试 141 项通过；对 217 全部 Codex 会话比对新旧读取，无重复编号。
+
+已部署（2026-12-06）：main（`a77c30b`）。218 替换 `claude_bridge.py`、`native_sessions.py` 并重启（备份 `backup-20261206T074646-codex-fixes-2`）；217 上 07:27 排队的 `7a00b98` 任务因 217 一直有任务在跑尚未执行，已停止，改为 `deploy-bridge-when-idle.sh a77c30b codex-fixes-2`（包含前一批）。网页不变。
+
+## 2026-12-06 Gemini 系统检查后的第一批修复
+
+用 4 个子代理只读检查了 Gemini 接入（任务执行与实时输出、历史与会话发现、模型额度与登录、网页交互），找到的问题按「内容正确性」和「体验」分两批，这里是第一批。改完后又让一个新子代理独立审查，它发现的一个回退问题（下面第 1 条的「没有回复的轮次」）也一并修了。
+
+1. **历史整段重复**：原来只有当 bridge 存的网页轮次正好是记录最后几轮时才替换；一旦有一轮没进 agy 的记录（发送失败、刚发就停、失败后重发），或同一会话在终端和网页间交替，整段就会显示两遍。现在 `_merge_bridge_turns` 从最新往前逐轮配对：
+   - 有回复的网页轮次，配同一提示的最近一轮；
+   - 没有回复、还在运行的，配最新一轮；
+   - 没有回复、已结束（失败或停止）的，只配同样没有回复的记录轮次，不会顶掉终端里同一提示、已经有回复的那一轮；
+   - 配不上的放在前后网页轮次旁边；桌面版会话（网页本来就跑不了）里配不上的失败尝试不显示。
+   - 实测：217 上「Creating MATARIA-GYM」底部那 3 次失败的网页尝试不再显示。
+2. **多段回复多出拼接气泡**：agy 的 `result.response` 是本轮所有回复拼在一起。现在只要它以最后一条流式回复结尾，就不再追加 `:final`，最后一条回复标为最终回答。读历史时，以前存下的、恰好等于同轮回复拼接的 `:final` 会被去掉（217 上「gym 环境搭建」1 条）；单独存在的 `:final`（早期 agy 不流式输出回复）保留。
+3. **接续说明当成用户消息**：显示时只取 `HANDOFF_SEPARATOR` 之后用户打的字（`_visible_prompt` / `visible_messages`），配对仍用完整文本；停止排队中的接续任务，以及排队中的任务列表，都用 `draft_text`。实测 218「接续：开放世界扩容校准」那条从 6489 字变为 26 字。
+4. **停止后的残留**：
+   - bridge 在停止或出错时，把还没结束的那一步（回复或命令）按流里的 id 存下；
+   - 页面收到 `clear` 时也把缓存里仍标着 streaming 的条目收尾；
+   - 重新打开会话时，只有会话还在运行，缓存里的流式内容才画成「进行中」。
+   - 新增 `scripts/test_mobile_stream_leftovers.cjs`，两处页面改动各自撤掉，测试都会失败。
+5. **Gemini 提问**：`ask_question` 显示为一条说明「Gemini 提问：…」加选项列表，注明网页上无法作答。实时流里它是没有名字的 `unknown` 步骤，bridge 到本轮记录里找这次的 `ask_question`（`gemini_pending_question`，只看当前轮）。查找失败不影响这一轮。
+6. **重试报错**：后面还有回复或命令的 `ERROR_MESSAGE` 改为普通提示，只有一轮最后的报错才画成失败分隔线。217 上 4 条 API 503 重试受影响。
+
+另外：历史接口解析出错时，不再一直报错，而是退回 bridge 自己的记录；`GEMINI_HISTORY_REV` 提到 4。
+
+验证：
+- 测试：`test_native_sessions.py`、`test_claude_bridge.py` 新增 15 项；Python 154 项、浏览器 30 个、`test_web_login.py` 通过。
+- 真实数据：两台机器 17 个会话新旧对比，只有上面预期的变化，没有重复 id，内部 `prompt` 字段不外泄，最大会话 81ms。
+- `test_mobile_scroll_position.cjs` 时过时不过（约一半，差 26px，就是模型提示条那一行）：查明是测试的问题，不是页面的。无头 Chromium 只在需要时出帧，ResizeObserver 回调随帧执行；整个测试约 600ms，`settle()` 只隔 50ms 读两次距离，读数可能早于回调。失败时 `stickToBottom` 仍为 true、页面没有重新加载，手动触发一次尺寸变化，回调立即执行并滚到底。现在 `settle()` 每次读数前先等两帧：连续 10 次通过；去掉页面里的 `bottomPin.observe` 后，仍然 3 次都失败。真实浏览器持续出帧，没有这个问题。
+
+第二批（体验）未做：登录过期和额度的提示、额度刷新频率、后台通知显示成一行提示、工具行补充参数、页面上的小问题、模型列表从 `agy models` 读取。
+
+已部署（2026-12-06 07:50）：main（`a60e95d`，同时包含另一会话的 Codex 第二批修复 `a77c30b`）。
+- 网页：发布前线上与上一版 main（`0ff3df3`）一致，只有 `apps/mobile/index.html` 变化，返回的 8 个哈希与该提交一致，云端备份 `jonty-20261206T074947-5dec33`。
+- 218：替换 `claude_bridge.py`、`native_sessions.py` 并重启，备份 `backup-20261206T074957-gemini-batch1`。
+- 217：另一会话排着的 `workanywhere-deploy-codex-fixes-2`（`a77c30b`）已停止，因为 `a60e95d` 包含它，并在它的 `deploy-20261206-074658.log` 里写明；改为 `deploy-bridge-when-idle.sh a60e95d gemini-batch1`，空闲时替换并重启。
+
+## 模型菜单总是显示「5 小时额度」（2026-12-06，`9083b59`）
+
+Jonty 发现模型菜单里只有周额度。原因：Codex 的 `account/rateLimits/read` 只返回一个周窗口（`windowDurationMins: 10080`），没有 5 小时窗口；Claude 的 5 小时窗口刚重置时 `utilization` 为 null，也被跳过。
+- 网页：只要这个工具有任一额度窗口，两行都显示；没有的那一行写「无此限制」（灰色，无进度条）。完全读不到额度时仍隐藏。
+- 桥接 `claude_account.py`：`five_hour`/`seven_day`（及 `session`/`weekly_all`）的 null 记为 0%。
+- 测试：`test_mobile_usage.cjs`、`test_claude_account.py` 各补一项；Python 159 项、API、浏览器（除单独运行必失败的 `test_web_login.cjs`）通过。
+
+部署：
+- 218：替换 `claude_account.py` 并重启，备份 `backup-20261206-221723-usage-5h`。
+- 217：`deploy-bridge-when-idle.sh 9083b59 usage-5h`，用 `at` 任务（不受用户 systemd 重启影响），22:18 空闲时替换并重启，备份 `backup-20261206-221734-usage-5h`。
+- 网页未发布：线上 `index.html`（`8ff26df5…`）和 `app.py`（`c4edb3d2…`）与上次发布的 main（`ed9e9aa`）不同，也不在任何本地提交或工作区里，应是别处发布的，先问 Jonty 再覆盖。Jonty 说是管理员发布的，可以覆盖；但查下来他发布的是网页登录：线上 Nginx 是他自己的配置（`/` 返回 302 而不是 303，`/api/health` 未登录返回 nginx 的 HTML 401，`/_workanywhere_session` 不是 internal，登录 realm 为 "Work Anywhere login"），与 `deploy/996.nginx` 不同；`/login` 页面与 `login_page.py` 一致。发布闸门只能看哈希、读不到文件，且部署时会把 Nginx 换回模板，覆盖可能让两位用户都登录不了，所以暂不发布，等管理员把改动提交过来再合并。
+
+## 2026-12-07 Gemini 第二批修复（体验）
+
+Jonty 2026-12-06 确认的 15 项全部完成。由 4 个后台进程分组做（额度/登录/模型、历史、页面、执行），合并后再由一个独立审查进程检查；它找到的 4 个问题（下面标「审查」）也修了。
+
+1. **登录与额度**（`claude_account.py`、bridge、页面）：
+   - 读额度失败时保留 agy 的原因，并区分未登录（`signedOut`）。页面在额度区显示一行原因；有旧数字时保留数字，加「（未能刷新）」。
+   - 未登录时 Gemini 列为 `ready: false, status: 'signed_out'`，工具按钮显示「· 待登录」（未配置仍是「· 未接入」）。页面暂用别的工具，Gemini 恢复后切回去。审查：只在页面自己离开时切回；用户换过工具、正打开着会话、或另一个标签页改了选择，都不会切回。点一下当前高亮的工具，就把它存成选择。
+   - 运行时没登录：显示「Gemini 未登录，请在这台电脑上运行 agy 登录后重试」。审查：只看 agy 自己的 `error`，以及 stderr 里的「Run 'agy' to log in」「Please sign in」；不看模型回复，避免把 git push 认证失败当成未登录。
+   - 刷新频率：Gemini 额度每 5 分钟读一次，每个 Gemini 任务结束后再读，失败 5 分钟后重试；Claude/Codex 仍每小时。重置时间已过的窗口显示「待更新」。
+   - agy 日志：每次运行 agy 都会在 `~/.gemini/antigravity-cli/log` 留一个约 13KB 的日志，所以读额度和读模型都用 `--log-file` 写到临时文件（审查）。
+   - 额度分组按名字取，Gemini 组在前。「Claude and GPT models」组用过时（重置时间不是 1970 占位），显示「Claude/GPT 5 小时额度」和「Claude/GPT 周额度」。
+   - 模型列表从 `agy models` 读，每小时一次，失败退回配置的 `gemini_models`。共 20 个（含 6 个 Claude），顺序和名字与 agy 相同；Claude 的 id 原样传给 `agy --model`。`agy models` 要 5–9 秒，在账号线程里跑。
+   - 默认模型显示为「Gemini 默认 · Gemini 4 Neon (High)」，取自 agy 日志里 `Propagating selected model override to backend: label="…"` 这一行。这是 agy 的内部日志，以后版本可能没有；取不到或不在列表里，就只显示「Gemini 默认」。
+2. **历史**（`native_sessions.py`，`GEMINI_HISTORY_REV` 提到 5）：
+   - 通知显示成一行提示：后台任务完成、失败、取消、仍在运行，定时检查，子代理消息，服务重启，空闲通知。后台任务用启动它的命令来称呼。压缩显示「对话较长，已自动压缩上下文」。
+   - 一条通知开始新的一段，通知之后的回复算这一段的最终回答。
+   - agy 自己的工具（`manage_task`、`schedule`、`invoke_subagent`、`manage_subagents`、`send_message`）写成中文说明，如「▶ 后台任务 · 查看状态 · task-89」。`update_focus`、`update_steps` 在历史、实时流和 bridge 存档里都隐藏；实时流的说明是合并后补的。
+   - 2026-12-06 前的网页轮次里只有工具名的命令行，用记录里同一轮的命令补全，id 不变。
+   - 网页运行的轮次（审查）：bridge 存的副本会替换记录里的那一轮，原来跳过了 `system_message` 步骤，所以通知不显示。现在每个这样的步骤存一个占位（`<job>:note:<step>`），历史用记录里的通知填上，数量对不上时不显示。真实记录里 351 条 SYSTEM_MESSAGE 都是带 `[Message]` 头的通知，其中 28 条紧跟在用户消息后（空闲时到的通知，下一轮开头才交给模型）。网页轮次里的压缩提示仍不显示（217 上 3 次，218 上 5 次）。
+   - 桌面或终端会话记录超过 2 小时没变化（同 `CODEX_TURN_SILENCE_LIMIT`），就不再显示为运行中。实际轮次中最长的停顿是 48 分钟。
+   - 真实数据对比，新旧版本逐条比较：
+     - 217（10 个会话）：用户消息不变，无重复 id；补全 463 条只有工具名的行，新增 259 条提示；最慢 98ms。
+     - 218（8 个会话）：用户消息不变，无重复 id；补全 555 条，新增 194 条提示；最慢 64ms。
+3. **页面与接续**：
+   - 新建对话框里换了工具再取消，不再改变当前工具。
+   - 桌面版会话在列表里带「桌面版」标签。
+   - 已经在网页接续过的桌面版会话，提供「打开接续的会话」，也可以「另开接续」；bridge 在新会话上记 `continued_from`。
+   - 桌面端正在运行时，「在网页继续」变灰并写明原因；bridge 也拒绝这种 `continue_from`。
+4. **执行**：
+   - 续接前确认 `~/.gemini/antigravity-cli/conversations/<id>.db` 存在；不存在就开新会话，并提示「原 Gemini 会话记录已不存在，已开新会话继续」。
+   - 强制停止时，先对任务进程下的所有子孙进程（按 `/proc/*/stat` 的父进程）发 SIGKILL，再杀进程组。agy 把命令放在独立的 session 里，原来杀不到。
+   - 停止请求在 CLI 启动前到达时，不再启动。
+
+**事故：一个测试让整个账号的进程被结束了 6 次。**
+- 时间：2026-12-06 的 08:07、08:10、08:21、19:01、20:00、21:58。jghuang 的所有进程都收到 SIGTERM：用户 systemd 管理器、bridge、网页里的会话、`at` 任务，还有其他项目。
+- 原因：一个测试用裸 `MagicMock` 替换 `Popen`，并让 `execute()` 去停止它。MagicMock 当整数用是 1，而 `os.killpg(1, sig)` 就是 `kill(-1, sig)`。每次都发生在后台进程跑这个测试的同一秒。
+- 修复：`interrupt_job` 和 `execute()` 的 `finally` 只对大于 1 的整数 pid 发信号，有测试覆盖。测试里的假进程改用 `2 ** 22 + 1`（本机 pid_max 是 2**22，这个 pid 不可能存在）。可能发信号的 Python 测试，改在 `unshare -Ufp --map-root-user --mount-proc` 里跑，即使误发 `kill(-1)` 也只影响隔离环境内的进程；全部测试在里面都能通过。
+- 波及：127.0.0.1:5433 上 StockSummarizer 的 Postgres（`stockdb`）08:07 后没再起来，`stock-analysis-x` 和 Victor research 定时任务因此报错。不属于本项目，未处理，已告诉 Jonty。
+- 后台进程从此用 `at now` 启动，加 `--no-session-persistence`（不出现在网页的会话列表里），过程写进 `~/.cache/wa-b2/<组>.jsonl`。
+
+验证：
+- 测试：Python 190 项、API 17 项、runner 1 项都在隔离环境里通过；页面测试 34 个通过（`test_web_login.cjs` 照例单独跑）。
+- 审查进程的两个复现脚本（两个标签页互相拉扯、Gemini 恢复时打开着 Codex 会话）在修复后都不再出现问题。
+- 两台机器实测读额度和模型：都读到 Gemini 组，模型 20 个，默认是 Gemini 4 Neon (High)。
+
+部署：main（`b8a021f`）。
+- 218：替换 `claude_bridge.py`、`native_sessions.py`、`claude_account.py` 并重启，备份 `backup-20261207-023654-gemini-batch2`。
+- 217：`deploy-bridge-when-idle.sh`，用 `at` 任务，空闲时替换并重启。
+- 网页未发布：原因同上一节，线上是管理员单独发布的网页登录版本。以下页面改动等管理员把他的修改提交过来、合并后再发布：额度区的原因和「待更新」、Claude/GPT 额度行、「待登录」、桌面版标签、打开接续、禁用在网页继续、新建对话框取消。新 bridge 只增加字段，和现在的线上网页兼容；模型列表、历史里的提示和命令说明、登录失败的中文原因，都由 bridge 提供，不用等网页。
+
+## 只发布网页，管理员的登录配置被发布闸门换回旧版（2026-12-07 08:49）
+
+Jonty 要求直接发布。为了不动管理员的 `app.py`，只发布了 `apps/mobile/index.html`（main `b254ffa`：5 小时额度行、Gemini 第二批的页面部分，以及任何 401 都回到 `/login`，兼容管理员 Nginx 的 HTML 401）。返回哈希 `43dce218…` 与 `b254ffa` 一致，`app.py` 仍是管理员的 `c4edb3d2…`，云端备份 `jonty-20261207T084930-809e0e`。
+
+但发布闸门每次部署都会在线上 Nginx 与模板 `/usr/local/share/workanywhere-publisher/996.nginx` 不同时用模板覆盖线上配置。管理员只改了线上配置，模板还是旧的 Basic 版，于是网站回到 `Basic realm="996 private preview"`（`/login` 也是 401）。他的配置在备份里的 `nginx.conf`。恢复（root）：
+
+    B=/opt/voice-ide-backups/jonty-20261207T084930-809e0e
+    cp $B/nginx.conf /etc/nginx/sites-available/voiceide-996
+    cp $B/nginx.conf /usr/local/share/workanywhere-publisher/996.nginx   # 以后发布不会再被换回
+    nginx -t && systemctl reload nginx
+
+他原来的网页在同一备份的 `apps/mobile/index.html`。`publish-baseline.json` 未更新，下次整套 `--deploy` 会因 `app.py` 不同而拒绝，需先合并管理员的 `app.py`。
+
+## 以后的发布方式（2026-12-07）
+
+`scripts/publish_cloud.py` 新增 `--only PATH ...`：只发布列出的文件，其余线上文件不动，基线只更新发布的那几个；发布前后各读一次 `/login`（匿名），登录方式变了就报警并给出云端备份名。
+
+- 只改网页：`publish_cloud.py --deploy --from-head --only apps/mobile/index.html`。
+- 线上 `services/api/app.py` 是管理员的版本（`c4edb3d2…`，不在 git 里），`publish-baseline.json` 里的 `app.py` 故意保持旧值，所以不带 `--only` 的整套发布会被拒绝；改后端前先拿到并合并他的 `app.py`，再 `--prepare` 后整套发布。
+- 管理员把他的 Nginx 同时放进 `/usr/local/share/workanywhere-publisher/996.nginx` 之前，任何发布都会把线上 Nginx 换回模板；脚本会在发布后报警。
+- 基线里的 `apps/mobile/index.html` 已改为线上 `b254ffa` 的哈希（`43dce218…`）。
+
+## 输入框里的额度（2026-12-07，`853cb59`）
+
+设计见 `docs/superpowers/specs/2026-12-07-quota-chip-design.md`。模型按钮右边显示「5h 15% · 周 70%」，≥80% 的一项变橙色，点它打开模型菜单；行内放不下时先去掉标签、再隐藏，模型名不截断。去掉模型按钮上的额度橙点。新增 `test_mobile_quota_chip.cjs`，浏览器测试全部通过（除单独运行必失败的 `test_web_login.cjs`）。
+
+已部署（2026-12-07 09:31）：管理员此前已恢复他的 Nginx 和网页（线上 `index.html` 又是 `8ff26df5…`）。Jonty 要求直接发布，`publish_cloud.py --deploy --from-head --only apps/mobile/index.html`，返回哈希 `a0955043…` 与 `853cb59` 一致，云端备份 `jonty-20261207T093155-5cee9e`（含管理员的网页）。发布后 `/login` 仍为 200、`/` 仍 302，说明管理员已把配置放进发布模板，Nginx 没有被换回。发布脚本的登录检查原来用 HEAD，API 对 HEAD 返回 501，改为 GET。
+
+## 2026-12-07 会话「待继续」判定（jev，云端功能，未部署）
+
+Jonty 要求：一轮跑完后，用 hop-base 的 jev 模型判断会话是否还需要他接着处理。需要的会话即使看过也留在列表顶部，并且做成整个平台的功能，放在云端。设计见 `docs/superpowers/specs/2026-12-07-followup-judge-design.md`。
+
+- jev 不是对话接口。它用 `POST /v1/systemone`，请求体只有 `model`、`state`、`questions`；这里用 `choice` 题，分 5 类：question / confirm / blocked / unfinished / done。
+- 云端 `services/api/followup.py`：
+  - 列表请求时，把 7 天内、已经停下的会话排进后台队列，单线程逐个判定。
+  - 从 bridge 取这一轮的用户消息和最后回复。失败的轮次直接算「出错了」，用户停掉的算完成，这两种都不调用模型。
+  - 判定结果和「完成」都存在 `/var/lib/voiceide/followups/`，「完成」按登录用户存。
+  - rev 用这一轮内容的哈希，不用 `updated_at`，因为会话改名也会改变 `updated_at`。
+  - 没有 `/etc/voiceide-judge.json` 就整个功能关闭。
+- app.py 接入是单独一个提交（`1b4e442`），以后要手工合到管理员的 app.py 上。
+- 页面：
+  - 顶部分组顺序：正在运行 → 已结束 · 未读 → 待继续 · N → 各项目。
+  - 待继续里的行带标签：等你回答 / 等你确认 / 出错了 / 还没做完。
+  - 「完成」先在页面上移走，接口失败就恢复。
+- 测试：Python scripts 193 项、api 60 项（新增 43 项）、runner 1 项，页面测试全部通过（新增 `test_mobile_followup.cjs`；`test_mobile_jobs.cjs` 补了 `querySelector`，它在 853cb59 后就坏了）。
+- 真实数据：217 和 218 最近 7 天 83 个会话。jev 判了 80 个，每个 1.2–2.5 秒；明显判错 3 个，有争议 7 个。约 40% 会进待继续（217 上 23/58，218 上 11/25）。
+- 未部署：需要管理员先把他线上的 app.py 和 index.html 提交进仓库，并在云端建 `/etc/voiceide-judge.json`（Jonty 的 key，权限 600）。217 上的 `~/.config/workanywhere/judge.json` 只用于测试，上线后删除。

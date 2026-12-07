@@ -108,7 +108,7 @@
     .thread-meta{grid-column:2;display:flex;align-items:center;gap:6px;font-size:12px;line-height:1.4;color:var(--muted);white-space:nowrap}
     .thread.active .thread-meta,.thread.active .thread-project,.thread.active .thread-provider{color:inherit}
     .thread.active .thread-title{font-weight:500}
-    .thread-archived{padding:0 7px;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:11px;line-height:18px}
+    .thread-archived,.thread-desktop{padding:0 7px;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:11px;line-height:18px}
     .thread.archived .thread-title{color:var(--muted)}
     .thread-project{grid-column:1/-1;display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;color:var(--muted);letter-spacing:.01em}
     .thread-provider{display:inline-flex;align-items:center;gap:4px;flex:none;color:var(--ink-2)}
@@ -116,6 +116,7 @@
     .thread-provider[data-provider="gemini"] svg{color:var(--prov-gemini)}
     .thread-provider[data-provider="claude"] svg{color:var(--prov-claude)}
     .thread-project-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .thread-project .thread-desktop{flex:none;line-height:16px}
     .thread.running .thread-title{font-weight:500}
     .task-label{display:inline-flex;align-items:center;gap:5px;padding:0 8px 0 7px;border-radius:999px;background:var(--ok-soft);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap;flex:none;color:var(--ok)}
     .task-label:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok-dot);animation:stream-pulse 1.2s ease-in-out infinite}
@@ -124,6 +125,13 @@
     .activity-section{margin-bottom:14px}
     #completedTasks .thread{background:var(--surface)}
     #completedTasks .thread:hover{background:var(--surface-hover)}
+    .followup-row{display:flex;align-items:center;gap:2px;padding-right:6px}
+    .followup-row .thread{flex:1;min-width:0}
+    .followup-label{padding:0 7px;border-radius:999px;background:var(--accent-soft);color:var(--on-accent-soft);font-size:11px;font-weight:600;line-height:18px;white-space:nowrap;flex:none}
+    .thread-project .followup-label{line-height:16px;letter-spacing:0}
+    .followup-label[data-kind="blocked"]{background:var(--warn-soft);color:var(--warn)}
+    .followup-done{flex:none;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
+    @media(hover:hover){.followup-done:hover{background:var(--surface-hover);color:var(--ink)}}
     .sidebar-bottom{flex:none;padding:8px 16px max(12px,env(safe-area-inset-bottom))}
     .settings-button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 12px;font-size:14px}
     .settings-button svg{width:20px;height:20px;flex:none}
@@ -229,6 +237,7 @@
     #confirmText:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
     .model-status{font-size:12px;color:var(--warn);margin:0 12px 8px;line-height:1.5}
     .handoff-note{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}
+    .handoff-note button{display:block;min-height:36px;margin:8px 0 2px;padding:6px 16px;border:1px solid var(--warn-line);border-radius:999px;background:var(--card);color:var(--ink);font-size:13px;font-weight:500}
     .running-summary{flex:none;display:flex;align-items:center;gap:6px;white-space:nowrap;border:0;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-size:12px;font-weight:500;padding:7px 12px;min-height:34px}
     .running-summary:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
     .running-summary:disabled{color:var(--muted);background:transparent;border-color:transparent;opacity:1;font-weight:400}
@@ -370,9 +379,12 @@
     .usage-label{font-weight:500}
     .usage-reset{overflow:hidden;text-overflow:ellipsis;text-align:right;color:var(--muted)}
     .usage-row.warning>span{color:var(--warn);font-weight:500}
+    .usage-row.unlimited .usage-used{color:var(--muted)}
     .usage-bar{grid-column:1/-1;height:6px;margin-top:7px;border-radius:999px;background:var(--surface-strong);overflow:hidden}
     .usage-bar span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s}
     .usage-row.warning .usage-bar span{background:var(--warn)}
+    .usage-note{grid-column:1/-1;overflow-wrap:anywhere}
+    .usage-row+.usage-note{margin-top:10px}
     .model-menu-title{padding:8px 12px 6px;font-size:12px;font-weight:600;color:var(--muted)}
     .model-options{display:flex;flex-direction:column;gap:2px}
     .model-options [role="menuitemradio"]{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:14px;background:transparent;color:var(--ink);font-size:14px;text-align:left;overflow-wrap:anywhere}
@@ -562,9 +574,9 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     <button id="jumpBottom" class="jump-bottom hidden" type="button" aria-label="回到底部查看最新消息">↓ 回到最新</button>
     <div id="composerWrap" class="composer-wrap hidden">
       <div id="modelStatus" class="model-status hidden" role="status"></div>
-      <div id="handoffNote" class="handoff-note hidden" role="note">这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。</div>
+      <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
-      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div>
+      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -760,7 +772,8 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     const stale=()=>own&&controller&&epoch!==machineEpoch?Object.assign(new Error('已切换机器'),{stale:true}):null;
     try{
       const response=await fetch(machineUrl(path,own?currentMachine:machine),{cache:'no-store',...init,...(controller?{signal:controller.signal}:{})});
-      if(response.status===401&&response.headers.get('X-WorkAnywhere-Login-Page')==='/login'&&!authRedirecting){authRedirecting=true;eventStream?.close();location.replace('/login')}
+      // Any 401 means the login is gone: our Nginx adds X-WorkAnywhere-Login-Page, the admin's answers with plain HTML.
+      if(response.status===401&&!authRedirecting){authRedirecting=true;eventStream?.close();location.replace('/login')}
       const data=await response.json(),dropped=stale();if(dropped)throw dropped;
       if(!response.ok){const error=new Error(data.error||'请求失败');error.status=response.status;error.data=data;throw error}return data;
     }catch(error){if(error.stale)throw error;const dropped=stale();if(dropped)throw dropped;if(controller?.signal.aborted)throw new Error('请求超时，请检查网络后重试');throw error}
@@ -772,7 +785,7 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     try{field.select();field.setSelectionRange(0,text.length);if(!document.execCommand('copy'))throw new Error('copy failed')}finally{field.remove();focus?.focus({preventScroll:true})}
   }
   const copyIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',copySuccessIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>',copyErrorIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v7m0 3v2"/></svg>';
-  let agentName='Codex',workspaceProvider='codex',activeProvider='claude',usageData=null;
+  let agentName='Codex',workspaceProvider='codex',activeProvider='claude',providerFallback=null,usageData=null;
   try{activeProvider=localStorage.getItem('workanywhere-provider')||'claude'}catch{}
   // The 217 workspace runs CLI tools through claude_bridge.py ('multi'); the Windows workspace runs Codex Desktop.
   // Only the CLI workspace gets the simplified flows; the Codex Desktop page stays as it was.
@@ -791,7 +804,7 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
   }
   function renderNewTools(){
     const bar=$('newTool');bar.replaceChildren();
-    for(const id of workspaceTools){const button=document.createElement('button');button.type='button';button.dataset.provider=id;button.setAttribute('aria-pressed',String(id===newTool));button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[id];button.append(label);button.onclick=()=>{if(newTool===id)return;newTool=id;activeProvider=id;try{localStorage.setItem('workanywhere-provider',id)}catch{}newError('');fillNewDialog()};bar.append(button)}
+    for(const id of workspaceTools){const button=document.createElement('button');button.type='button';button.dataset.provider=id;button.setAttribute('aria-pressed',String(id===newTool));button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[id];button.append(label);button.onclick=()=>{if(newTool===id)return;newTool=id;newError('');fillNewDialog()};bar.append(button)}
   }
   // Opening the dialog or picking a tool applies the default; a background refresh (keep) leaves the chosen project alone.
   function fillNewDialog(keep=false){
@@ -815,11 +828,16 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     setWorkspaceMode(data.provider||'codex');
     const bar=$('providerSwitch');bar.classList.remove('hidden');
     const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
-    if(!available.some(p=>p.id===activeProvider&&p.ready))activeProvider=available.find(p=>p.ready)?.id||'codex';
-    const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready])]);
+    // A tool that is out (e.g. Gemini signed out) hands over to another for now and comes back once ready, unless the
+    // user picks a tool meanwhile or has a session open. Not read from storage, so another tab's choice never pulls this one over.
+    const previous=activeProvider;
+    if(providerFallback&&!selectedThread&&available.some(p=>p.id===providerFallback&&p.ready)){activeProvider=providerFallback;providerFallback=null}
+    if(!available.some(p=>p.id===activeProvider&&p.ready)){providerFallback=providerFallback||activeProvider;activeProvider=available.find(p=>p.ready)?.id||'codex'}
+    if(activeProvider!==previous)projectFingerprint='';
+    const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready,p.status])]);
     if(nextFingerprint!==workspaceFingerprint){
       workspaceFingerprint=nextFingerprint;
-      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.title=provider.ready?providerNames[provider.id]:providerNames[provider.id]+' · 未接入';button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id)return;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
+      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.dataset.offline=provider.status==='signed_out'?' · 待登录':' · 未接入';button.title=providerNames[provider.id]+(provider.ready?'':button.dataset.offline);button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id){if(providerFallback){providerFallback=null;try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}}return}providerFallback=null;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
     }
     configureProvider({provider:selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)});
   }
@@ -1243,6 +1261,8 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
   $('connection').addEventListener('click',()=>{if($('connection').classList.contains('retry'))loadProjects(false)});
   $('connection').addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&$('connection').classList.contains('retry')){event.preventDefault();loadProjects(false)}});
   function findThread(id){for(const project of projects)for(const thread of project.threads||[])if(thread.id===id)return{project,thread};return null}
+  // The newest web session that carries on a desktop-app conversation.
+  function latestContinuation(id){let found=null;for(const project of projects)for(const thread of project.threads||[])if(thread.continued_from===id&&(!found||activityTime(thread)>activityTime(found.thread)))found={project,thread};return found}
   // Machines of this login, as the cloud last listed them. Each machine keeps its own caches and unread marks;
   // the first machine keeps the old key names, so nothing is lost when a second machine is added.
   let machines=[],currentMachine='',machineEpoch=0;const machineRequests=new Set(),machineNotes=new Map();
@@ -1370,9 +1390,15 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
   // agy cannot resume a conversation saved by the Antigravity desktop app, so the composer
   // starts a new web session that carries it on instead of replying in place.
   // A session running in a terminal or editor on the computer takes nothing from the web, not even a queued reply.
+  const desktopBusyReason='桌面端正在运行，等它结束后再在网页继续';
   function refreshComposerMode(){
     const handoff=Boolean(selectedThread?.desktop_only),terminal=!handoff&&cliMode()&&Boolean(selectedThread?.external_active);
+    // While the desktop app works on it, a web session would be a second agent in the same folder.
+    const desktopBusy=handoff&&Boolean(selectedThread.external_active),continuation=handoff?latestContinuation(selectedThread.id):null;
     $('handoffNote').classList.toggle('hidden',!handoff);
+    const origin='这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。';
+    $('handoffText').textContent=desktopBusy?desktopBusyReason+'。'+origin+'输入框里的内容会保留。':origin+(continuation?'它已在网页接续过，可以打开接续的会话接着聊；写下要做的事点「另开接续」，会再开一个新的网页会话。':'写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。');
+    $('openContinuation').classList.toggle('hidden',!continuation);
     $('terminalNote').classList.toggle('hidden',!terminal);
     // An idle window on the computer keeps the conversation as it last saw it, so it needs reopening to see the web's turns.
     $('localNote').classList.toggle('hidden',handoff||terminal||!cliMode()||!selectedThread?.local_open);
@@ -1380,9 +1406,10 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     $('localNote').textContent=selectedThread?.provider==='codex'?'这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。':'这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。';
     // Like the official apps: while a web task runs, an empty box's button stops it; with text it queues, and a small stop button stays beside it.
     const busy=!handoff&&!terminal&&cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count),stop=busy&&!$('reply').value.trim();
-    $('send').disabled=terminal||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
+    $('send').disabled=terminal||desktopBusy||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
+    $('send').title=desktopBusy?desktopBusyReason:'';
     $('stop').classList.toggle('hidden',!busy||stop);$('stop').disabled=stopBusy;
-    $('send').textContent=handoff?'在网页继续':terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
+    $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   function highlightActiveThread(id){
@@ -1403,10 +1430,14 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     const meta=document.createElement('span'),time=activityTime(thread);meta.className='thread-meta';let state='';
     if(time){const stamp=document.createElement('span');stamp.className='thread-time';stamp.dataset.time=String(time);stamp.textContent=relativeTime(time);meta.append(stamp)}
     if(archived){const tag=document.createElement('span');tag.className='thread-archived';tag.textContent='已归档';meta.append(tag)}
+    // Made in the Antigravity desktop app: opening it offers a web continuation rather than a reply.
+    // A row that names its project has room on that line, which leaves the title its width.
+    if(thread.desktop_only){const tag=document.createElement('span');tag.className='thread-desktop';tag.textContent='桌面版';tag.title='在 Antigravity 桌面版中创建';(showProject?name.firstChild:meta).append(tag)}
     if(isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent=thread.runtime_phase==='waiting'?'等待执行':'运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');meta.append(label);state='，'+label.textContent}
+    const followup=followupOf(thread);if(followup){const label=document.createElement('span');label.className='followup-label';label.dataset.kind=followup.kind;label.textContent=followupLabels[followup.kind];(showProject?name.firstChild:meta).append(label);state='，'+label.textContent}
     if(meta.childNodes.length)name.append(meta);button.append(name);button.title=thread.title;
-    if(!isRunning(thread)&&completionUnread[thread.id]){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title='任务已结束，尚未查看';button.append(dot);state='，任务已结束，尚未查看'}
-    button.setAttribute('aria-label',thread.title+state);
+    if(!isRunning(thread)&&completionUnread[thread.id]){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title='任务已结束，尚未查看';button.append(dot);state+='，任务已结束，尚未查看'}
+    button.setAttribute('aria-label',thread.title+(thread.desktop_only?'，桌面版':'')+state);
     let hoverTimer=null;
     button.addEventListener('pointerenter',()=>{if(!threadCache.has(thread.id))hoverTimer=setTimeout(()=>prefetchThread(thread.id),70)});
     button.addEventListener('pointerleave',()=>{if(hoverTimer){clearTimeout(hoverTimer);hoverTimer=null}});
@@ -1424,8 +1455,14 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
   setInterval(()=>{for(const node of document.querySelectorAll('[data-time]'))node.textContent=relativeTime(Number(node.dataset.time))},60000);
   function byRecent(a,b){return activityTime(b)-activityTime(a)}
   function latestActivity(project){return project.threads.reduce((latest,thread)=>Math.max(latest,activityTime(thread)),0)}
-  // Running and finished-but-unread tasks have their own sections above the projects; list them only there.
-  function listedAbove(thread){return isRunning(thread)||Boolean(completionUnread[thread.id])}
+  // The cloud's judgement of a finished session that still needs the user, {kind, rev}; 完成 on this page hides it
+  // at once (dismissedFollowups, by session: the rev it was given for) while the cloud stores it.
+  const followupLabels={question:'等你回答',confirm:'等你确认',blocked:'出错了',unfinished:'还没做完'},dismissedFollowups=new Map();
+  function followupOf(thread){const followup=thread.followup;return followup&&followupLabels[followup.kind]&&!isRunning(thread)&&dismissedFollowups.get(thread.id)!==followup.rev?followup:null}
+  // 待继续: read sessions that still need the user. Unlike unread ones they stay until 完成 or the next turn.
+  function waitsForUser(thread){return Boolean(followupOf(thread))&&!completionUnread[thread.id]}
+  // Running, finished-but-unread and 待继续 tasks have their own sections above the projects; list them only there.
+  function listedAbove(thread){return isRunning(thread)||Boolean(completionUnread[thread.id])||waitsForUser(thread)}
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
   const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
@@ -1519,7 +1556,7 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
       if(!flags){flags=document.createElement('span');flags.className='tool-flags';flags.setAttribute('aria-hidden','true');flags.innerHTML='<span class="tool-running hidden"></span><span class="tool-unread hidden"></span>';button.append(flags)}
       const dot=flags.querySelector('.tool-running'),count=flags.querySelector('.tool-unread');
       dot.classList.toggle('hidden',!running);count.classList.toggle('hidden',!unread);count.textContent=unread>99?'99+':String(unread);
-      button.title=providerNames[tool]+(button.disabled?' · 未接入':'')+(unread?' · '+unread+' 条新回复':'')+(running?' · '+running+' 个运行中':'');
+      button.title=providerNames[tool]+(button.disabled?button.dataset.offline||' · 未接入':'')+(unread?' · '+unread+' 条新回复':'')+(running?' · '+running+' 个运行中':'');
       button.setAttribute('aria-label',button.title);
     }
   }
@@ -1527,14 +1564,14 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
     const entries=visibleThreadEntries();
-    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>completionUnread[thread.id]);
+    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>completionUnread[thread.id]),waiting=entries.filter(({thread})=>waitsForUser(thread)).sort((a,b)=>byRecent(a.thread,b.thread));
     $('runningLabel').textContent='运行中 '+running.length;
     $('runningSummary').setAttribute('aria-label','共 '+running.length+' 个任务正在运行，查看最近会话'+(done.length?'，'+done.length+' 个会话有新消息':''));
     $('notificationCount').textContent=done.length>99?'99+':String(done.length);$('notificationCount').classList.toggle('hidden',!done.length);$('runningSummary').classList.toggle('has-unread',done.length>0);
     if(query)renderSearchResults(fragment,query);
-    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['已结束 · 未读',done,'completedTasks']]){
+    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['已结束 · 未读',done,'completedTasks'],['待继续',waiting,'followupTasks']]){
       if(!items.length&&id!=='runningTasks')continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=(id==='runningTasks'?'运行中':title)+' · '+items.length;section.append(head);
-      for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
+      for(const {project,thread} of items)section.append(items===waiting?followupRow(project,thread):threadButton(project,thread,true));fragment.append(section);
     }
     const {listed,archived}=query?{listed:[],archived:[]}:splitProjects(cliMode()?folderProjects(visibleProjects()):visibleProjects());
     fragment.append(...listed.map(projectGroup));
@@ -1546,8 +1583,19 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     if($('activityDialog').open)renderActivityPopup();
     renderToolBadges();
   }
-  
-$('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').scrollTop=0});
+  $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').scrollTop=0});
+  // A 待继续 row: the session, and 完成 beside it (a button cannot hold another).
+  function followupRow(project,thread){
+    const row=document.createElement('div'),done=document.createElement('button');row.className='followup-row';
+    done.type='button';done.className='followup-done';done.textContent='完成';done.title='移出待继续';done.setAttribute('aria-label','完成：'+thread.title);
+    done.onclick=()=>void finishFollowup(thread);row.append(threadButton(project,thread,true),done);return row;
+  }
+  // 完成 takes the session off 待继续 first and then tells the cloud; a failed request puts it back.
+  async function finishFollowup(thread){
+    const {rev}=thread.followup,machine=currentMachine;dismissedFollowups.set(thread.id,rev);projectFingerprint='';renderSidebar();
+    try{await api('/api/codex/threads/'+thread.id+'/followup',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rev}),signal:AbortSignal.timeout?.(15000)})}
+    catch{if(dismissedFollowups.get(thread.id)===rev){dismissedFollowups.delete(thread.id);projectFingerprint='';renderSidebar()}showArchiveFailure('标记完成失败，请重试')}
+  }
   // Archiving changes the page first and then tells the cloud; a failed request puts the group back.
   // Only the user's last change to a group settles it: an earlier answer still brings the cloud's other groups.
   let archiveTurn=0,archiveFailureTimer=null;const archiveTurns=new Map();
@@ -1641,22 +1689,40 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
   function renderUsage(payload,provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)){
     const data=payload.usageByProvider?(payload.usageByProvider[provider]||{}):payload,limits=Object.values(data.rateLimitsByLimitId||{});
       if(!limits.length&&data.rateLimits)limits.push(data.rateLimits);
-    // Display only the first account-wide weekly window as remaining quota.
-    const windows=limits.flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
+    // The first 5-hour and weekly windows with a number win; scoped weekly limits (e.g. Claude · Fable) come later and are left out.
+    // An extra group (agy's Claude/GPT models) is not a scope but a quota of its own: its pair follows, under its name.
+    const numbered=list=>list.flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
     const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+'月'+at.getDate()+'日 ')+two(at.getHours())+':'+two(at.getMinutes())+' 重置'};
-    const week=windows.find(window=>window.windowDurationMins===10080&&Number.isFinite(window.usedPercent));
-    const rows=[];
+    // Past its reset time the window was refilled: its old percent would mislead until the next read.
+    const reading=win=>{const refilled=!!(win.resetsAt&&win.resetsAt*1000<=Date.now());return {refilled,used:refilled?0:win.usedPercent}};
+    const pair=(windows,prefix='')=>[[300,'5 小时额度'],[10080,'周额度']].flatMap(([minutes,name])=>{
+      const win=windows.find(window=>window.windowDurationMins===minutes),label=prefix+name;
+      // A tool that reports one window but not the other (Codex has no 5-hour limit) still gets both rows.
+      if(!win){if(!windows.length)return [];const row=document.createElement('div');row.className='usage-row unlimited';row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">无此限制</span> <span class="usage-reset"></span>';return [row]}
+      const {refilled,used}=reading(win);
+      const row=document.createElement('div'),value=Math.max(0,Math.min(100,used));row.className='usage-row'+(used>=80?' warning':'');
+      row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">'+(refilled?'待更新':'已用 '+used+'%')+'</span> <span class="usage-reset">'+(win.resetsAt&&!refilled?resetText(win.resetsAt):'')+'</span><div class="usage-bar" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+value+'"><span></span></div>';
+      row.querySelector('.usage-bar span').style.width=value+'%';return [row];
+    });
+    const rows=[...pair(numbered(limits.filter(limit=>!limit.extra))),...limits.filter(limit=>limit.extra).flatMap(limit=>pair(numbered([limit]),limit.limitName+' '))];
+    // Gemini says a failed or signed-out read in a visible line, even before any number was read; old numbers get a short hint.
+    if(provider==='gemini'&&data.error&&(data.stale||!rows.length)){const note=document.createElement('div');note.className='usage-note';note.textContent=(rows.length?'（未能刷新）':'')+data.error;rows.push(note)}
+    $('usageDetail').replaceChildren(...rows);
+    // Next to the model: the account-wide weekly window as what is left. An extra group never stands in for it,
+    // and a window past its reset shows as refilled until the next read.
+    const week=numbered(limits.filter(limit=>!limit.extra)).find(window=>window.windowDurationMins===10080),indicator=[];
     if(week){
-      const remaining=Math.max(0,Math.min(100,100-week.usedPercent)),display=Math.round(remaining);
+      const {refilled,used}=reading(week),remaining=Math.max(0,Math.min(100,100-used)),display=Math.round(remaining);
       const row=document.createElement('div');row.className='usage-week'+(remaining<=20?' warning':'');
       row.innerHTML='<div class="weekly-ring" role="progressbar" aria-label="本周剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+remaining+'"></div><span class="weekly-number" aria-hidden="true">'+display+'%</span><div class="weekly-copy"><span class="weekly-label">本周剩余</span><span class="weekly-reset"></span></div>';
       row.querySelector('.weekly-ring').style.setProperty('--remaining',remaining+'%');
-      row.querySelector('.weekly-reset').textContent=week.resetsAt?resetText(week.resetsAt):'';
-      rows.push(row);
+      row.querySelector('.weekly-reset').textContent=refilled?'已重置，待更新':week.resetsAt?resetText(week.resetsAt):'';
+      indicator.push(row);
     }
-    $('usage').replaceChildren(...rows);
-    $('usage').title=data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'';
-    $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
+    $('usage').replaceChildren(...indicator);
+    $('usage').title=$('usageDetail').title=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
+    // The model button's dot points at a window running low in the menu, the 5-hour one included.
+    $('modelButton').classList.toggle('quota-warning',[...indicator,...rows].some(row=>row.classList.contains('warning')));
   }
 
   let usageCheckedAt=0,usageBusy=false;
@@ -1713,7 +1779,7 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
     projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
     // The old machine's prefetch round and reopened session end here; stored sessions of every machine come back into memory, keyed by their UUIDs.
     prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;threadDbLoaded=loadStoredThreads();
-    usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';
+    usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';$('usageDetail').textContent='';$('usageDetail').title='';
   }
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.
@@ -1783,7 +1849,7 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
       // The order among groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
       // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id],t.followup?.kind,t.followup?.rev])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=multiMachine()?machineLabel():data.device;setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
@@ -1975,7 +2041,8 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
   function leaveThread(){selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
   $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
   $('newCancel').onclick=()=>$('newDialog').close();
-  $('newReview').onclick=()=>{if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value=''});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
+  // A tool picked in the dialog becomes the page's tool only once its task starts, as if picked in the top bar.
+  $('newReview').onclick=()=>{if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value='';if(project.provider!==activeProvider)$('providerSwitch').querySelector('[data-provider="'+project.provider+'"]').click()});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   // Draft editing is independent of task submission and never queues a command.
   function rewriteError(text){$('rewriteError').textContent=text;$('rewriteError').classList.toggle('hidden',!text)}
   function setRewriteText(text){$('confirmText').value=text;$('confirmText').oninput();resizeReply();refreshComposerMode()}
@@ -2043,6 +2110,7 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
     finally{stopBusy=false;refreshComposerMode()}
   }
   $('stop').onclick=()=>void stopTask();
+  $('openContinuation').onclick=()=>{const found=selectedThread&&latestContinuation(selectedThread.id);if(found)void openThread(found.project,found.thread)};
   $('send').onclick=()=>{cancelRewrite();if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};showConfirmation()};
   function showConfirmation(){cancelRewrite();rewriteError('');$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(cliMode()||isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{cancelRewrite();rewriteError('');

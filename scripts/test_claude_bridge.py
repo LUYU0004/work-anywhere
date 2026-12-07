@@ -114,7 +114,12 @@ class BridgeTests(unittest.TestCase):
     def test_execution_and_resume(self):
         b = self.bridge
         new = self.submit()
+        home = Path(self.tmp.name) / 'home'
         def process(*args, **kwargs):
+            # Like Claude Code, the first run writes the session file that later runs resume.
+            session = home / '.claude/projects/-tmp' / (args[0][-1] + '.jsonl')
+            session.parent.mkdir(parents=True, exist_ok=True)
+            session.touch()
             class Process:
                 stdin = io.StringIO()
                 stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
@@ -123,7 +128,7 @@ class BridgeTests(unittest.TestCase):
                     {'type': 'result', 'result': 'ok', 'is_error': False}]))
                 def wait(self): return 0
             return Process()
-        with patch.object(b.subprocess, 'Popen', side_effect=process) as run:
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process) as run:
             b.execute(b.STATE['jobs'][new['job_id']])
             self.assertIn('--session-id', run.call_args.args[0])
             self.assertEqual(run.call_args.kwargs['cwd'], b.ROOT)
@@ -149,7 +154,12 @@ class BridgeTests(unittest.TestCase):
         b.CONFIG['gemini'] = 'agy'
         with b.LOCK:
             new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        home = Path(self.tmp.name) / 'home'
         def process(*args, **kwargs):
+            # Like agy, the first run writes the conversation that later runs resume.
+            conversation = home / '.gemini/antigravity-cli/conversations/native-gemini-id.db'
+            conversation.parent.mkdir(parents=True, exist_ok=True)
+            conversation.touch()
             class Process:
                 stdin = io.StringIO()
                 stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
@@ -157,7 +167,7 @@ class BridgeTests(unittest.TestCase):
                     {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok\n'}}]))
                 def wait(self): return 0
             return Process()
-        with patch.object(b.subprocess, 'Popen', side_effect=process) as run:
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process) as run:
             b.execute(b.STATE['jobs'][new['job_id']])
             self.assertNotIn('--conversation', run.call_args.args[0])
             again = self.submit(new['thread_id'])
@@ -165,6 +175,218 @@ class BridgeTests(unittest.TestCase):
             self.assertIn('native-gemini-id', run.call_args.args[0])
         self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-2]['text'], 'ok')
+
+    def test_gemini_conversation_that_is_gone_goes_on_in_a_new_one(self):
+        # agy fails every turn on a conversation it no longer has ("conversation … not found").
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        tid = new['thread_id']
+        b.STATE['threads'][tid].update(native_id='gone-id', resumable=True)
+        home = Path(self.tmp.name) / 'home'
+        runs = []
+        def process(command, **kwargs):
+            runs.append(command)
+            started = len(runs) > 1  # the first run fails before agy starts a conversation
+            if started:
+                conversation = home / '.gemini/antigravity-cli/conversations/fresh-id.db'
+                conversation.parent.mkdir(parents=True, exist_ok=True)
+                conversation.touch()
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in ([
+                    {'event': 'init', 'conversation_id': 'fresh-id'},
+                    {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}] if started else [])))
+                def wait(self): return 0 if started else 1
+            return Process()
+        note = '原 Gemini 会话记录已不存在，已开新会话继续'
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process):
+            b.execute(b.STATE['jobs'][new['job_id']])
+            self.assertNotIn('--conversation', runs[-1])
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
+            self.assertFalse(b.STATE['threads'][tid]['resumable'], 'a later turn does not try the gone conversation again')
+            messages = b.STATE['threads'][tid]['messages']
+            self.assertEqual([(m['role'], m['text']) for m in messages[:2]], [('user', 'hello'), ('system', note)])
+            self.assertFalse(str(messages[1].get('phase') or '').startswith('turn_'), 'the note does not end the turn')
+            second = self.submit(tid)
+            b.execute(b.STATE['jobs'][second['job_id']])
+            self.assertNotIn('--conversation', runs[-1])
+            third = self.submit(tid)
+            b.execute(b.STATE['jobs'][third['job_id']])
+            self.assertEqual(runs[-1][runs[-1].index('--conversation') + 1], 'fresh-id')
+        self.assertEqual(b.STATE['jobs'][third['job_id']]['status'], 'completed')
+        self.assertEqual([m['text'] for m in b.STATE['threads'][tid]['messages']].count(note), 1)
+
+    def _run_gemini(self, events, cancel=False):
+        """Run one Gemini web turn whose agy prints the given events; returns (job, thread messages)."""
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        job = b.STATE['jobs'][new['job_id']]
+        def process(*args, **kwargs):
+            if cancel:
+                job['cancel_requested'] = True  # the user stops the turn once agy has started
+            class Process:
+                pid = 2 ** 22 + 1  # no such process: a stop request finds nothing to signal
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e, ensure_ascii=False) for e in events))
+                def wait(self): return 1 if cancel else 0
+                def poll(self): return 1 if cancel else 0
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=process):
+            b.execute(job)
+        return job, b.STATE['threads'][new['thread_id']]['messages']
+
+    @staticmethod
+    def _gemini_step(index, step_type, state='DONE', **extra):
+        return {'event': 'step_update', 'step_update': {'conversation_id': 'g', 'step_index': index, 'step_type': step_type, 'state': state, **extra}}
+
+    def test_gemini_turn_with_several_replies_ends_on_its_last_reply(self):
+        # agy's result.response joins every reply of the turn; it must not come back as one more bubble.
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'agent_response', text_delta='Starting.'),
+            step(2, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'true'}, 'output': ''}),
+            step(3, 'agent_response', text_delta='DONE'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'Starting.\nDONE\n'}}])
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual([(m['phase'], m['text']) for m in messages if m['role'] == 'assistant'],
+                         [('commentary', 'Starting.'), ('final_answer', 'DONE')])
+
+    def test_gemini_own_tools_stream_as_readable_rows_and_bookkeeping_is_hidden(self):
+        # The live rows must read like the history rows of the same steps.
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'tool', tool_name='update_focus', tool_info={'parameters': {'Focus': 'Checking'}}),
+            step(2, 'tool', tool_name='manage_task', tool_info={'parameters': {'Action': 'status', 'TaskId': 'g/task-89'}}),
+            step(3, 'tool', tool_name='update_steps', tool_info={'parameters': {'Steps': []}}),
+            step(4, 'agent_response', text_delta='DONE'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'DONE'}}])
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'], ['▶ 后台任务 · 查看状态 · task-89'])
+
+    def test_gemini_notice_steps_leave_a_slot_the_history_fills(self):
+        # The saved copy of a web turn replaces the transcript's, so it keeps a slot where agy handed over a
+        # notice (filed under the step that started the task); gemini_history puts the notice's text there.
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'sleep 8'}, 'output': ''}),
+            step(1, 'system_message', text_delta='Task finished'),
+            step(2, 'agent_response', text_delta='DONE'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'DONE'}}])
+        self.assertEqual([(m['id'].split(':', 1)[1], m['text']) for m in messages if m['role'] == 'command'],
+                         [('cmd:1', '$ sleep 8'), ('note:1', '▶ system_message')])
+        self.assertEqual(len({m['id'] for m in messages}), len(messages))
+
+    def test_gemini_answer_that_was_not_streamed_still_shows(self):
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'agent_response', text_delta='我先看一下'),
+            step(2, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'ls'}, 'output': 'a'}),
+            step(2, 'tool', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'ls'}, 'output': 'a'}),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': '我先看一下\n答案是 a'}}])
+        self.assertEqual([(m['phase'], m['text']) for m in messages if m['role'] == 'assistant'],
+                         [('commentary', '我先看一下'), ('final_answer', '我先看一下\n答案是 a')])
+        self.assertEqual(len([m for m in messages if m['role'] == 'command']), 1, 'a repeated DONE saves the command once')
+
+    def test_stopping_a_gemini_turn_keeps_the_step_in_progress(self):
+        step = self._gemini_step
+        job, messages = self._run_gemini([
+            {'event': 'init', 'conversation_id': 'g'},
+            step(1, 'agent_response', 'ACTIVE', text_delta='我先跑一下'),
+            step(2, 'tool', 'ACTIVE', tool_name='run_command', tool_info={'parameters': {'CommandLine': 'sleep 30'}}),
+            {'event': 'result', 'result': {'status': 'ERROR', 'error': 'interrupted'}}], cancel=True)
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertEqual([(m['id'].split(':', 1)[1], m['role'], m['text']) for m in messages], [
+            ('user', 'user', 'hello'), ('step:1', 'assistant', '我先跑一下'), ('cmd:2', 'command', '$ sleep 30'), ('end', 'system', '已停止')])
+
+    def test_a_turn_stopped_before_it_starts_runs_nothing(self):
+        b = self.bridge
+        new = self.submit()
+        job = b.STATE['jobs'][new['job_id']]
+        job['cancel_requested'] = True  # the stop came between claiming the turn and starting the CLI
+        with patch.object(b.subprocess, 'Popen') as run, patch.object(b.os, 'killpg') as killpg:
+            run.return_value.pid = 2 ** 22 + 1  # never a MagicMock pid: it reads as 1, and killpg(1) signals everything
+            b.execute(job)
+        run.assert_not_called()
+        killpg.assert_not_called()
+        self.assertEqual(job['status'], 'cancelled')
+        last = b.STATE['threads'][new['thread_id']]['messages'][-1]
+        self.assertEqual((last['role'], last['phase'], last['text']), ('system', 'turn_interrupted', '已停止'))
+
+    def test_gemini_question_streamed_without_a_name_is_shown_from_the_transcript(self):
+        b = self.bridge
+        step = self._gemini_step
+        question = {'id': 'x', 'role': 'assistant', 'phase': 'commentary', 'text': 'Gemini 提问：红还是蓝？\n- 红\n- 蓝'}
+        with patch.object(b.native_sessions, 'gemini_pending_question', return_value=question) as lookup:
+            job, messages = self._run_gemini([
+                {'event': 'init', 'conversation_id': 'g'},
+                step(1, 'unknown', 'ACTIVE'),
+                step(1, 'unknown'),
+                step(2, 'agent_response', text_delta='没有选，我选红'),
+                {'event': 'result', 'result': {'status': 'SUCCESS', 'response': '没有选，我选红'}}])
+        lookup.assert_called_once_with('g')
+        self.assertEqual([(m['role'], m['text']) for m in messages if m['role'] != 'system'],
+                         [('user', 'hello'), ('assistant', 'Gemini 提问：红还是蓝？\n- 红\n- 蓝'), ('assistant', '没有选，我选红')])
+        self.assertNotIn('▶ unknown', [m['text'] for m in messages])
+
+    def test_stopping_a_queued_handoff_gives_back_what_the_user_typed(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        with b.LOCK:
+            new = b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertTrue(b.STATE['jobs'][new['job_id']]['input_text'].startswith('【接续说明】'))
+        self.assertEqual(b.stop_thread(new['thread_id'])['cancelled'], ['再采一批数据'])
+
+    def test_gemini_turn_keeps_real_tool_calls_with_their_commands(self):
+        # Events as agy 2026-12 sends them: the command and its output sit in tool_info, and the
+        # user_input / system_message steps are the prompt and notes, not actions.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        with b.LOCK:
+            new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        def step(index, step_type, state='DONE', **extra):
+            return {'event': 'step_update', 'step_update': {'conversation_id': 'g', 'step_index': index, 'step_type': step_type, 'state': state, **extra}}
+        events = [
+            {'event': 'init', 'conversation_id': 'g'},
+            step(0, 'user_input'),
+            step(1, 'system_message'),
+            step(2, 'agent_response', 'ACTIVE', text_delta='先看一下'),
+            step(2, 'agent_response'),
+            step(3, 'tool', 'ACTIVE', tool_name='run_command', tool_info={'name': 'run_command', 'parameters': {'CommandLine': 'echo raw-test'}}),
+            step(3, 'tool', tool_name='run_command', tool_info={'name': 'run_command', 'parameters': {'CommandLine': 'echo raw-test'},
+                                                                'output': 'Command exited with code 0.\n\nCommand output:\nraw-test\r\n'}),
+            step(4, 'tool', 'ACTIVE', tool_name='read_file', tool_info={'name': 'read_file', 'parameters': {'Path': '/etc/hostname'}}),
+            step(4, 'tool', tool_name='read_file', tool_info={'name': 'read_file', 'parameters': {'Path': '/etc/hostname'}, 'output': '1 lines, 13 bytes'}),
+            step(5, 'agent_response', 'ACTIVE', text_delta='done'),
+            step(5, 'agent_response'),
+            {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'done'}},
+        ]
+        def process(*args, **kwargs):
+            class Process:
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e, ensure_ascii=False) for e in events))
+                def wait(self): return 0
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=process):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        messages = b.STATE['threads'][new['thread_id']]['messages']
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command' and ':note:' not in m['id']],
+                         ['$ echo raw-test\nCommand exited with code 0.\n\nCommand output:\nraw-test', '▶ read_file · hostname'])
+        # The notice handed over with the prompt only keeps a slot, which gemini_history fills from the transcript.
+        self.assertEqual([m['text'] for m in messages if ':note:' in m['id']], ['▶ system_message'])
+        self.assertEqual([(m['role'], m['text']) for m in messages if m['role'] == 'assistant'], [('assistant', '先看一下'), ('assistant', 'done')])
 
     def _desktop_gemini_thread(self):
         b = self.bridge
@@ -181,6 +403,15 @@ class BridgeTests(unittest.TestCase):
                                         'resumable': True, 'imported': True, 'desktop_only': True, 'messages': [],
                                         'native_path': str(native_path), 'archived': False, 'external_active': False}
         return log_dir / 'transcript.jsonl'
+
+    def test_gemini_threads_carry_the_history_format(self):
+        # The page replaces its saved copy of a session when the bridge reads that history differently.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        listed = {t['id']: t for p in b.snapshot()['projects'] for t in p['threads']}
+        self.assertEqual(listed['desk-1']['history_rev'], b.native_sessions.GEMINI_HISTORY_REV)
 
     def test_desktop_gemini_conversation_is_read_only_and_continues_in_a_new_session(self):
         b = self.bridge
@@ -206,6 +437,35 @@ class BridgeTests(unittest.TestCase):
             for source, root in [('missing', str(b.ROOT)), (new['thread_id'], str(b.ROOT)), ('desk-1', str(Path(self.tmp.name) / 'other'))]:
                 with self.assertRaises(ValueError):
                     b.submit(None, {'text': 'x', 'confirmed': True, 'continue_from': source}, {'provider': 'gemini', 'root': root})
+
+    def test_a_web_continuation_lists_the_desktop_conversation_it_carries_on(self):
+        # The page opens the existing continuation instead of starting yet another one.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        project = {'provider': 'gemini', 'root': str(b.ROOT)}
+        with b.LOCK:
+            new = b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, project)
+            plain = b.submit(None, {'text': '别的事', 'confirmed': True}, project)
+        listed = {t['id']: t for p in b.snapshot()['projects'] for t in p['threads']}
+        self.assertEqual(listed[new['thread_id']]['continued_from'], 'desk-1')
+        self.assertNotIn('continued_from', listed[plain['thread_id']])
+        self.assertNotIn('continued_from', listed['desk-1'])
+
+    def test_a_desktop_gemini_conversation_running_in_the_app_is_not_continued_on_the_web(self):
+        # Two agents must not work in the same folder at once.
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        b.STATE['threads']['desk-1']['external_active'] = True
+        before = set(b.STATE['threads'])
+        with b.LOCK:
+            with self.assertRaisesRegex(RuntimeError, '^桌面端正在运行，等它结束后再在网页继续$'):
+                b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertEqual(set(b.STATE['threads']), before, 'no session is created')
+        self.assertFalse(b.STATE['jobs'], 'no job is queued')
 
     def test_refresh_marks_existing_desktop_gemini_threads_read_only(self):
         b = self.bridge
@@ -559,6 +819,508 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
         self.assertTrue(any(m.get('id') == 99 and m.get('error', {}).get('code') == -32601 for m in sent_messages))
 
+    def _blocking_process(self, signals, ends_on=(15,)):
+        """A CLI process that prints nothing until one of the signals in ends_on reaches it."""
+        import queue as queue_module
+        out = queue_module.Queue()
+        class Process:
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
+            stdin = io.StringIO()
+            stderr = io.StringIO('')
+            returncode = None
+            def __init__(self): self.stdout = iter(out.get, None)
+            def wait(self, timeout=None): return self.returncode or 0
+            def poll(self): return self.returncode
+        process = Process()
+        def killpg(pid, sig):
+            signals.append(sig)
+            if sig in ends_on and process.returncode is None:
+                process.returncode = -sig
+                out.put(None)
+        return process, killpg
+
+    def _run_in_thread(self, job):
+        worker = threading.Thread(target=self.bridge.execute, args=(job,), daemon=True)
+        worker.start()
+        for _ in range(200):
+            if job['id'] in self.bridge.RUNNING:
+                break
+            time.sleep(0.01)
+        self.assertIn(job['id'], self.bridge.RUNNING)
+        return worker
+
+    def test_stop_ends_the_running_task_and_hands_back_queued_messages(self):
+        b = self.bridge
+        first = self.submit(text='first')
+        tid = first['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        self.submit(tid, text='second', mode='queue')
+        self.submit(tid, text='third', mode='queue')
+        signals = []
+        process, killpg = self._blocking_process(signals)
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg):
+            worker = self._run_in_thread(job)
+            self.assertEqual(b.stop_thread(tid), {'stopped': first['job_id'], 'cancelled': ['second', 'third']})
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(signals[0], b.signal.SIGTERM)
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertEqual([j['status'] for j in b.STATE['jobs'].values() if j['thread_id'] == tid], ['cancelled'] * 3)
+        with b.LOCK:
+            self.assertIsNone(b.claim_job(), 'cancelled messages never run')
+        last = b.STATE['threads'][tid]['messages'][-1]
+        self.assertEqual((last['role'], last['phase'], last['text']), ('system', 'turn_interrupted', '已停止'))
+        self.assertNotIn(job['id'], b.RUNNING)
+        # Nothing left to stop: the call succeeds and stops nothing.
+        self.assertEqual(b.stop_thread(tid), {'stopped': None, 'cancelled': []})
+        self.assertIsNone(b.stop_thread('00000000-0000-4000-8000-000000000999'))
+
+    def test_stop_kills_a_task_that_ignores_the_first_signal(self):
+        b = self.bridge
+        new = self.submit()
+        with b.LOCK:
+            job = b.claim_job()
+        signals, killed, searched = [], [], []
+        process, killpg = self._blocking_process(signals, ends_on=(b.signal.SIGKILL,))
+        def descendants(pid):
+            searched.append(pid)
+            signals.append('descendants found')
+            return [5001, 5002]  # commands that left the task's process group
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            signals.append('descendant killed')
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg), \
+             patch.object(b, 'descendants', side_effect=descendants), patch.object(b.os, 'kill', side_effect=kill), \
+             patch.object(b, 'STOP_GRACE', 0.05):
+            worker = self._run_in_thread(job)
+            b.stop_thread(new['thread_id'])
+            worker.join(5)
+        self.assertEqual(signals[:5], [b.signal.SIGTERM, 'descendants found', 'descendant killed', 'descendant killed', b.signal.SIGKILL])
+        self.assertEqual(searched, [process.pid])
+        self.assertEqual(killed, [(5001, b.signal.SIGKILL), (5002, b.signal.SIGKILL)])
+        self.assertEqual(job['status'], 'cancelled')
+
+    def test_forced_stop_reaches_commands_that_left_the_process_group(self):
+        # agy runs each command in a session of its own. When agy hangs and is killed, a command that ignores
+        # the hangup must not survive it. Only processes this test starts are signalled.
+        import subprocess
+        import sys
+        b = self.bridge
+        marker = 'workanywhere-test-' + os.urandom(8).hex()
+        command = 'import signal, time; signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'
+        agent_code = ('import signal, subprocess, sys, time\n'
+                      'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'  # a hung agent: only SIGKILL ends it
+                      f'child = subprocess.Popen([sys.executable, "-c", {command!r}, sys.argv[1]], start_new_session=True)\n'
+                      'print(child.pid, flush=True)\n'
+                      'time.sleep(60)\n')
+        agent = subprocess.Popen([sys.executable, '-c', agent_code, marker], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        def running(pid):
+            # A killed process stays a zombie until its new parent reaps it.
+            try:
+                return Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[1].split()[0] != b'Z'
+            except OSError:
+                return False
+        command_pid = None
+        try:
+            command_pid = int(agent.stdout.readline())
+            self.assertNotEqual(os.getpgid(command_pid), agent.pid)
+            with patch.object(b, 'STOP_GRACE', 0.05):
+                b.interrupt_job({'process': agent, 'interrupt': None})
+                agent.wait(5)
+            for _ in range(100):
+                if not running(command_pid):
+                    break
+                time.sleep(0.05)
+            self.assertFalse(running(command_pid), 'the command outlived the killed agent')
+        finally:
+            if agent.poll() is None:
+                agent.kill()
+                agent.wait(5)
+            agent.stdout.close()
+            try:  # only our own command, which carries the marker, never a process that took over its pid
+                if command_pid and marker.encode() in Path(f'/proc/{command_pid}/cmdline').read_bytes():
+                    os.kill(command_pid, 9)
+            except OSError:
+                pass
+
+    def test_descendants_are_the_whole_tree_below_a_process(self):
+        import subprocess
+        import sys
+        b = self.bridge
+        code = ('import subprocess, sys, time\n'
+                'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+                'print(child.pid, flush=True)\n'
+                'time.sleep(60)\n')
+        parent = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            grandchild = int(parent.stdout.readline())
+            self.assertEqual(b.descendants(parent.pid), [grandchild])
+            self.assertIn(grandchild, b.descendants(os.getpid()), 'children of children count too')
+            self.assertEqual(b.descendants(grandchild), [])
+        finally:
+            os.killpg(parent.pid, 9)  # the group this test started: the parent and its child
+            parent.wait(5)
+            parent.stdout.close()
+
+    def test_stop_never_signals_a_pid_that_means_every_process(self):
+        # os.killpg(1, …) is kill(-1, …), which reaches every process of the account; a MagicMock pid reads as 1.
+        from unittest.mock import MagicMock
+        b = self.bridge
+        for pid in (MagicMock(), 1, 0):
+            with patch.object(b.os, 'killpg') as killpg, patch.object(b, 'STOP_GRACE', 0.01):
+                b.interrupt_job({'process': MagicMock(pid=pid), 'interrupt': None})
+                time.sleep(0.05)
+            killpg.assert_not_called()
+
+    def test_ending_a_turn_never_signals_a_pid_that_means_every_process(self):
+        # A CLI still running when its turn ends gets SIGTERM; killpg(0) is the bridge's own group, killpg(1) everything.
+        from unittest.mock import MagicMock
+        b = self.bridge
+        for pid in (MagicMock(), 1, 0):
+            new = self.submit()
+            class Process:
+                def __init__(self):
+                    self.pid, self.stdin, self.stdout, self.stderr = pid, io.StringIO(), io.StringIO(''), io.StringIO('')
+                def wait(self): return 1
+                def poll(self): return None  # still running
+                def terminate(self): pass
+            with patch.object(b.subprocess, 'Popen', return_value=Process()), patch.object(b.os, 'killpg') as killpg:
+                b.execute(b.STATE['jobs'][new['job_id']])
+            killpg.assert_not_called()
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
+
+    def test_stop_interrupts_a_codex_turn_like_the_official_client(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'long job', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            job = b.claim_job()
+        import queue as queue_module
+        out, sent = queue_module.Queue(), []
+        class FakeCodex:
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
+            stderr = io.StringIO('')
+            def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
+            def write(self, data):
+                for raw in data.splitlines():
+                    msg = json.loads(raw); sent.append(msg)
+                    method = msg.get('method')
+                    if method == 'initialize': out.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method == 'thread/start': out.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-t'}}}))
+                    elif method == 'turn/start': out.put(json.dumps({'id': 3, 'result': {'turn': {'id': 'turn-9'}}}))
+                    elif method == 'turn/interrupt':
+                        out.put(json.dumps({'id': msg['id'], 'result': {}}))
+                        out.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 'turn-9', 'status': 'interrupted'}}}))
+                        out.put(None)
+            def flush(self): pass
+            def close(self): self.done = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.done else None
+        signals = []
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=FakeCodex()), \
+             patch.object(b.os, 'killpg', side_effect=lambda pid, sig: signals.append(sig)):
+            worker = self._run_in_thread(job)
+            for _ in range(200):
+                if b.RUNNING.get(job['id'], {}).get('interrupt'):
+                    break
+                time.sleep(0.01)
+            b.stop_thread(new['thread_id'])
+            worker.join(5)
+        interrupts = [m for m in sent if m.get('method') == 'turn/interrupt']
+        self.assertEqual([m['params'] for m in interrupts], [{'threadId': 'codex-t', 'turnId': 'turn-9'}])
+        self.assertNotIn(b.signal.SIGTERM, signals[:1], 'a Codex turn is interrupted, not killed')
+        self.assertEqual(job['status'], 'cancelled')
+
+    def test_stop_route_and_stopped_note_on_a_native_history(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        path = Path(self.tmp.name) / 'native.jsonl'
+        path.write_text(json.dumps({'uuid': 'u1', 'type': 'user', 'message': {'content': 'hello'}}) + '\n')
+        b.STATE['threads'][tid].update(native_path=str(path), provider='claude')
+        signals = []
+        process, killpg = self._blocking_process(signals)
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        def call(path_, data=None):
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}{path_}', data=data,
+                                         headers={'X-Voiceide-Bridge-Token': 'test-token', 'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return json.loads(response.read())
+        try:
+            with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg):
+                worker = self._run_in_thread(job)
+                self.assertEqual(call(f'/threads/{tid}/stop', b'{}'), {'stopped': job['id'], 'cancelled': []})
+                worker.join(5)
+            messages = call(f'/threads/{tid}')['messages']
+            self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages][-1], ('system', 'turn_interrupted', '已停止'))
+            self.assertEqual(messages[0]['text'], 'hello')
+            # The note belongs to the latest web turn only: a new message moves past it.
+            self.submit(tid, text='next')
+            self.assertNotIn('已停止', [m['text'] for m in call(f'/threads/{tid}')['messages']])
+        finally:
+            server.shutdown(); server.server_close()
+
+    def _claude_run(self, lines, code=0):
+        """Popen stand-in for one `claude -p` run printing the given stream-json events."""
+        def run(*args, **kwargs):
+            class Process:
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
+                stdin = io.StringIO()
+                stdout = io.StringIO(''.join(json.dumps(line) + '\n' for line in lines))
+                stderr = io.StringIO('')
+                def wait(self, timeout=None): return code
+                def poll(self): return code
+            return Process()
+        return run
+
+    def test_claude_failure_shows_claude_own_reason_and_stays_in_history(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        limit = "You've hit your 5-hour limit · resets 3am"
+        run = self._claude_run([{'type': 'system', 'subtype': 'init'},
+                                {'type': 'result', 'subtype': 'success', 'is_error': True, 'result': limit}], code=1)
+        with patch.object(b.subprocess, 'Popen', side_effect=run):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        job = b.STATE['jobs'][new['job_id']]
+        self.assertEqual((job['status'], job['error']), ('failed', 'AI 执行未成功：' + limit))
+        self.assertTrue(job.get('started_at'), 'the page tells a run that started from one that never did')
+        errors = self._claude_run([{'type': 'result', 'subtype': 'error_during_execution', 'is_error': True, 'errors': ['Not logged in']}], code=1)
+        again = self.submit(tid)
+        with patch.object(b.subprocess, 'Popen', side_effect=errors):
+            b.execute(b.STATE['jobs'][again['job_id']])
+        self.assertEqual(b.STATE['jobs'][again['job_id']]['error'], 'AI 执行未成功：Not logged in')
+        # A session file has no record of the failure, so the latest failed turn ends with its reason.
+        path = Path(self.tmp.name) / 'native.jsonl'
+        path.write_text(json.dumps({'uuid': 'u1', 'type': 'user', 'message': {'content': 'hello'}}) + '\n')
+        b.STATE['threads'][tid].update(native_path=str(path), provider='claude')
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/threads/{tid}', headers={'X-Voiceide-Bridge-Token': 'test-token'})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                last = json.loads(response.read())['messages'][-1]
+        finally:
+            server.shutdown(); server.server_close()
+        self.assertEqual((last['role'], last['phase'], last['text']), ('system', 'turn_failed', 'AI 执行未成功：Not logged in'))
+
+    def test_claude_resumes_only_a_session_whose_file_exists(self):
+        # init arrives before the session file is written, so a run stopped at once leaves no file to resume.
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        home = Path(self.tmp.name) / 'home'
+        b.STATE['threads'][tid]['resumable'] = True
+        native_id = b.STATE['threads'][tid].get('native_id', tid)
+        commands = []
+        run = self._claude_run([{'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'ok'}])
+        def record(command, **kwargs):
+            commands.append(command)
+            return run()
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=record):
+            b.execute(b.STATE['jobs'][new['job_id']])
+            session = home / '.claude/projects/-home-u-mat-llm' / f'{native_id}.jsonl'
+            session.parent.mkdir(parents=True)
+            session.write_text('')
+            b.STATE['threads'][tid]['resumable'] = False
+            again = self.submit(tid)
+            b.execute(b.STATE['jobs'][again['job_id']])
+        self.assertIn('--session-id', commands[0])
+        self.assertIn('--resume', commands[1])
+
+    def test_subagent_messages_are_not_stored_as_replies(self):
+        b = self.bridge
+        new = self.submit()
+        tid = new['thread_id']
+        def assistant(text, parent=None, stop='end_turn'):
+            return {'type': 'assistant', 'parent_tool_use_id': parent, 'uuid': 'u-' + text,
+                    'message': {'content': [{'type': 'text', 'text': text}], 'stop_reason': stop}}
+        run = self._claude_run([assistant('Agent working', 'toolu_1', None), assistant('Main answer'),
+                                assistant('Agent done', 'toolu_1'),
+                                {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'Main answer'}])
+        with patch.object(b.subprocess, 'Popen', side_effect=run):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        replies = [m['text'] for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'assistant']
+        self.assertEqual(replies, ['Main answer'])
+
+    def _codex_app_server(self, after_turn, sent):
+        """A codex app-server stand-in: answers the handshake, then prints after_turn's events once a turn starts."""
+        import queue as queue_module
+        out = queue_module.Queue()
+        class FakeCodex:
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
+            stderr = io.StringIO('')
+            def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
+            def write(self, data):
+                for raw in data.splitlines():
+                    msg = json.loads(raw); sent.append(msg)
+                    method = msg.get('method')
+                    if method == 'initialize': out.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method in ('thread/start', 'thread/resume'):
+                        out.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-t'}}}))
+                    elif method == 'thread/unarchive': out.put(json.dumps({'id': msg['id'], 'result': {}}))
+                    elif method == 'turn/start':
+                        out.put(json.dumps({'id': 3, 'result': {'turn': {'id': 'turn-main'}}}))
+                        for event in after_turn:
+                            out.put(json.dumps(event))
+                        out.put(None)
+            def flush(self): pass
+            def close(self): self.done = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.done else None
+        return FakeCodex
+
+    def _codex_thread(self, **fields):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'task', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            b.STATE['threads'][new['thread_id']].update(fields)
+        return new
+
+    def test_codex_subagent_events_do_not_end_or_answer_the_turn(self):
+        # The app-server sends a subagent's events on the same connection under the subagent's thread id.
+        b = self.bridge
+        new = self._codex_thread()
+        done = lambda thread, turn, status='completed': {'method': 'turn/completed', 'params': {'threadId': thread, 'turn': {'id': turn, 'status': status}}}
+        said = lambda thread, text, iid: {'method': 'item/completed', 'params': {'threadId': thread, 'item': {'type': 'agentMessage', 'id': iid, 'text': text}}}
+        run = {'method': 'item/completed', 'params': {'threadId': 'codex-t', 'item': {
+            'type': 'commandExecution', 'id': 'exec-1', 'command': 'pytest', 'aggregatedOutput': 'ok', 'exitCode': 0}}}
+        events = [said('sub-1', 'subagent report', 'm1'), done('sub-1', 'turn-sub'),
+                  {'method': 'error', 'params': {'threadId': 'sub-1', 'error': {'message': 'sub failed'}, 'willRetry': False}},
+                  run, said('codex-t', 'Main answer', 'm2'), done('codex-t', 'turn-main')]
+        sent = []
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_app_server(events, sent)()):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+        messages = b.STATE['threads'][new['thread_id']]['messages']
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'assistant'], ['Main answer'])
+        self.assertEqual([(m['id'], m['text']) for m in messages if m['role'] == 'command'], [('cmd:exec-1', '$ pytest\nok')])
+
+    def test_an_archived_codex_thread_is_unarchived_before_it_resumes(self):
+        b = self.bridge
+        new = self._codex_thread(resumable=True, archived=True, native_id='codex-old')
+        sent = []
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_app_server(
+                 [{'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-main', 'status': 'completed'}}}], sent)()):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        methods = [m.get('method') for m in sent if m.get('method')]
+        self.assertLess(methods.index('thread/unarchive'), methods.index('thread/resume'))
+        self.assertEqual([m['params'] for m in sent if m.get('method') == 'thread/unarchive'], [{'threadId': 'codex-old'}])
+        self.assertFalse(b.STATE['threads'][new['thread_id']]['archived'])
+
+    def test_a_codex_thread_open_in_vs_code_is_refused_with_a_clear_reason(self):
+        # Codex will not open a thread another window holds; say so instead of failing with its English error.
+        b = self.bridge
+        new = self._codex_thread(native_id='codex-busy')
+        b.STATE['jobs'][new['job_id']]['status'] = 'completed'
+        home = Path(self.tmp.name) / 'home'
+        (home / '.codex/thread-writer-locks').mkdir(parents=True)
+        (home / '.codex/thread-writer-locks/codex-busy.lock').write_text('')
+        with patch.object(b.native_sessions, 'HOME', home):
+            with self.assertRaises(RuntimeError) as caught:
+                self.submit(new['thread_id'])
+            self.assertIn('VS Code', str(caught.exception))
+            # While this bridge's own task holds the lock, a queued message is fine.
+            b.STATE['jobs'][new['job_id']]['status'] = 'running'
+            self.submit(new['thread_id'], mode='queue')
+        self.assertEqual(b.codex_error('thread codex-busy already has an active writer'), b.CODEX_OPEN_ELSEWHERE)
+
+    def _codex_scripted(self, answers, sent):
+        """An app-server stand-in that answers each method from `answers` (a dict of method -> list of replies)."""
+        import queue as queue_module
+        out = queue_module.Queue()
+        class FakeCodex:
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
+            stderr = io.StringIO('')
+            def __init__(self): self.stdin, self.stdout, self.done = self, iter(out.get, None), False
+            def write(self, data):
+                for raw in data.splitlines():
+                    msg = json.loads(raw); sent.append(msg)
+                    for reply in answers.get(msg.get('method'), [])[:1]:
+                        answers[msg['method']] = answers[msg['method']][1:]
+                        for event in reply:
+                            out.put(None if event is None else json.dumps({**event, 'id': msg['id']} if 'id' in event else event))
+            def flush(self): pass
+            def close(self): self.done = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.done else None
+        return FakeCodex
+
+    def test_a_codex_thread_resumes_only_once_its_first_turn_started(self):
+        # Codex writes a thread's rollout when its first turn starts; resuming before that finds nothing.
+        b = self.bridge
+        new = self._codex_thread()
+        sent = []
+        answers = {'initialize': [[{'id': 0, 'result': {}}]], 'thread/start': [[{'id': 0, 'result': {'thread': {'id': 'codex-new'}}}]],
+                   'turn/start': [[{'id': 0, 'error': {'message': 'model overloaded'}}, None]]}
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_scripted(answers, sent)()):
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertFalse(b.STATE['threads'][new['thread_id']]['resumable'])
+        # A thread already marked resumable whose rollout is missing starts over instead of failing for good.
+        b.STATE['threads'][new['thread_id']].update(resumable=True, native_id='codex-new')
+        again = self.submit(new['thread_id'])
+        sent.clear()
+        answers = {'initialize': [[{'id': 0, 'result': {}}]],
+                   'thread/resume': [[{'id': 0, 'error': {'message': 'no rollout found for thread id codex-new'}}]],
+                   'thread/start': [[{'id': 0, 'result': {'thread': {'id': 'codex-fresh'}}}]],
+                   'turn/start': [[{'id': 0, 'result': {'turn': {'id': 'turn-1'}}},
+                                   {'method': 'turn/completed', 'params': {'threadId': 'codex-fresh', 'turn': {'id': 'turn-1', 'status': 'completed'}}}, None]]}
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **k: self._codex_scripted(answers, sent)()):
+            b.execute(b.STATE['jobs'][again['job_id']])
+        self.assertEqual([m['method'] for m in sent if m.get('method') in ('thread/resume', 'thread/start')], ['thread/resume', 'thread/start'])
+        self.assertEqual(b.STATE['jobs'][again['job_id']]['status'], 'completed')
+        self.assertEqual(b.STATE['threads'][new['thread_id']]['native_id'], 'codex-fresh')
+        self.assertTrue(b.STATE['threads'][new['thread_id']]['resumable'])
+
+    def test_a_scan_from_before_a_web_turn_ended_does_not_mark_it_busy(self):
+        # Discovery reads Codex's turn status while the web turn still runs; applied after the turn ended it is stale.
+        b = self.bridge
+        b.MULTI = True
+        new = self._codex_thread(native_id='codex-native')
+        item = b.STATE['threads'][new['thread_id']]
+        b.STATE['jobs'][new['job_id']]['status'] = 'completed'
+        source = {'id': 'codex-native', 'native_id': 'codex-native', 'provider': 'codex', 'cwd': str(b.ROOT), 'title': 'task',
+                  'updated_at': time.time(), 'model': 'default', 'resumable': True, 'archived': False, 'native_path': '',
+                  'external_active': True}
+        def scan_while_the_turn_ends():
+            item['bridge_finished_at'] = time.time() + 0.01
+            return [source]
+        with patch.object(b.native_sessions, 'discover', side_effect=scan_while_the_turn_ends):
+            b.refresh_native()
+        self.assertFalse(item.get('external_active'))
+        with patch.object(b.native_sessions, 'discover', return_value=[source]):
+            time.sleep(0.02)
+            b.refresh_native()
+        self.assertTrue(item.get('external_active'), 'a later scan still sees another client running it')
+
+    def test_a_job_has_no_time_limit(self):
+        # Tasks can run for hours or days; the bridge never stops one on a timer.
+        b = self.bridge
+        new = self.submit()
+        def finishing_process(*args, **kwargs):
+            class Process:
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
+                stdin = io.StringIO()
+                stdout = io.StringIO(json.dumps({'type': 'result', 'result': 'done'}) + '\n')
+                stderr = io.StringIO('')
+                def wait(self, timeout=None): return 0
+                def poll(self): return 0
+            return Process()
+        with patch.object(b.subprocess, 'Popen', side_effect=finishing_process), patch.object(b.threading, 'Timer') as timer:
+            b.execute(b.STATE['jobs'][new['job_id']])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+        timer.assert_not_called()
+
     def test_failed_job_surfaces_stderr_detail_and_prunes_old_jobs(self):
         b = self.bridge
         new = self.submit()
@@ -677,6 +1439,15 @@ class BridgeTests(unittest.TestCase):
         self.assertIs(self._thread_status(local).get('external_active'), True)
         self.assertEqual(self._thread_status(web['thread_id'])['runtime_phase'], 'running')
         self.assertNotIn('external_active', self._thread_status(web['thread_id']))
+        # Open in VS Code but idle: the web may send, and the page says the open window won't see it.
+        idle = {**self._native_claude(local, time.time() - 600, False), 'local_open': True}
+        with patch.object(b.native_sessions, 'discover', return_value=[idle]):
+            b.refresh_native()
+        self.assertIs(self._thread_status(local).get('local_open'), True)
+        self.assertNotIn('external_active', self._thread_status(local))
+        with patch.object(b.native_sessions, 'discover', return_value=[{**idle, 'local_open': False}]):
+            b.refresh_native()
+        self.assertNotIn('local_open', self._thread_status(local))
 
     def test_explicit_codex_in_progress_status_is_never_suppressed(self):
         b = self.bridge
@@ -722,6 +1493,112 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual([json.loads(line) for line in sent[0].splitlines()],
                          [{'event': 'user', 'message': {'role': 'user', 'content': prompt}}])
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+
+    def test_gemini_run_that_fails_on_sign_in_says_so_in_chinese(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        failed = {'event': 'result', 'result': {'status': 'ERROR', 'error': 'authentication failed or timed out'}}
+        cases = [([failed], "authentication required. Run 'agy' to log in, then retry.\n", 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
+                 ([], 'Error: Please sign in to continue.\n', 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'),
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'model overloaded'}}], '', 'AI 执行未成功：model overloaded'),
+                 # Only agy's own error and its sign-in hint count, not what the model or a command said.
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'response': 'git push 失败：Authentication failed for origin'}}], '',
+                  'AI 执行未成功：git push 失败：Authentication failed for origin'),
+                 ([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'RESOURCE_EXHAUSTED'}}], 'curl: 401 authentication required\n',
+                  'AI 执行未成功：RESOURCE_EXHAUSTED')]
+        for events, stderr, expected in cases:
+            with b.LOCK:
+                new = b.submit(None, {'text': 'hello', 'confirmed': True}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            def process(*args, **kwargs):
+                class Process:
+                    pid = 2 ** 22 + 1  # no such process: nothing real is ever signalled
+                    stdin = io.StringIO()
+                    stdout = io.StringIO('\n'.join(json.dumps(e) for e in events))
+                    def wait(self, timeout=None): return 1
+                    def poll(self): return 1
+                Process.stderr = io.StringIO(stderr)
+                return Process()
+            with patch.object(b.subprocess, 'Popen', side_effect=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            job = b.STATE['jobs'][new['job_id']]
+            self.assertEqual((job['status'], job['error']), ('failed', expected))
+            self.assertEqual(b.STATE['threads'][new['thread_id']]['messages'][-1]['text'], expected)
+
+    def test_gemini_quota_is_read_again_after_each_gemini_task(self):
+        b = self.bridge
+        calls = []
+        class Account:
+            usage = {'rateLimitsByLimitId': {}}
+            models = []
+            def refresh_soon(self):
+                calls.append('soon')
+        done = [{'event': 'init', 'conversation_id': 'g'}, {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}]
+        with patch.object(b, 'GEMINI_ACCOUNT', Account()), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            job, _ = self._run_gemini(done)
+            self.assertEqual((job['status'], calls), ('completed', ['soon']))
+            job, _ = self._run_gemini([{'event': 'result', 'result': {'status': 'ERROR', 'error': 'boom'}}])
+            self.assertEqual((job['status'], calls), ('failed', ['soon', 'soon']))
+            new = self.submit()
+            with patch.object(b.subprocess, 'Popen', side_effect=OSError('cannot launch')):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            self.assertEqual(calls, ['soon', 'soon'], 'a Claude task leaves the Gemini quota alone')
+
+    def test_gemini_models_are_agy_own_list_with_its_default_first(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        b.CONFIG['gemini_models'] = [{'id': 'gemini-configured', 'name': 'Configured', 'provider': 'gemini'}]
+        class Account:
+            usage = {'rateLimitsByLimitId': {}}
+            models = [{'id': 'gemini-4-neon-high', 'name': 'Gemini 4 Neon (High)', 'provider': 'gemini'},
+                      {'id': 'claude-opus-5-5-high', 'name': 'Claude Opus 5.5 (High)', 'provider': 'gemini'}]
+            default_model = 'Gemini 4 Neon (High)'
+            def refresh_soon(self):
+                pass
+        def listed():
+            return [(m['id'], m['name']) for m in b.model_catalog() if m['provider'] == 'gemini']
+        account = Account()
+        with patch.object(b, 'GEMINI_ACCOUNT', account):
+            self.assertEqual(listed(), [('default', 'Gemini 默认 · Gemini 4 Neon (High)'), ('gemini-4-neon-high', 'Gemini 4 Neon (High)'),
+                                        ('claude-opus-5-5-high', 'Claude Opus 5.5 (High)')])
+            # A Claude model that agy offers is accepted for a Gemini task and handed to agy unchanged.
+            with b.LOCK:
+                new = b.submit(None, {'text': 'hello', 'confirmed': True, 'model': 'claude-opus-5-5-high'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            def process(*args, **kwargs):
+                class Process:
+                    pid = 2 ** 22 + 1  # no such process: nothing real is ever signalled
+                    stdin = io.StringIO()
+                    stdout = io.StringIO(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}))
+                    def wait(self, timeout=None): return 0
+                    def poll(self): return 0
+                return Process()
+            with patch.object(b.subprocess, 'Popen', side_effect=process) as run, patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[argv.index('--model') + 1], 'claude-opus-5-5-high')
+            with self.assertRaises(ValueError), b.LOCK:
+                b.submit(None, {'text': 'hello', 'confirmed': True, 'model': 'gemini-configured'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+            account.models, account.default_model = [], None  # agy could not list its models yet
+            self.assertEqual(listed(), [('default', 'Gemini 默认'), ('gemini-configured', 'Configured')])
+        self.assertEqual(listed(), [('default', 'Gemini 默认'), ('gemini-configured', 'Configured')], 'no agy account: the configured list')
+
+    def test_gemini_is_not_ready_while_signed_out(self):
+        b = self.bridge
+        class Account:
+            usage = {'rateLimitsByLimitId': {}, 'stale': True, 'signedOut': True, 'error': 'Gemini 未登录，请在设备上运行 agy 登录'}
+            models = []
+        def gemini():
+            return next(p for p in b.snapshot()['providers'] if p['id'] == 'gemini')
+        b.GEMINI = True
+        with patch.object(b, 'GEMINI_ACCOUNT', Account()):
+            self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini · 待登录', 'ready': False, 'status': 'signed_out'})
+            Account.usage = {'rateLimitsByLimitId': {}, 'checkedAt': 1, 'stale': False}
+            self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini', 'ready': True})
+            Account.usage = {'rateLimitsByLimitId': {}, 'stale': True, 'signedOut': False, 'error': 'Gemini 额度刷新失败：timeout'}
+            self.assertEqual(gemini()['ready'], True, 'a failed read that is not about signing in keeps Gemini usable')
+        b.GEMINI = False
+        self.assertEqual(gemini(), {'id': 'gemini', 'name': 'Gemini', 'ready': False}, 'not set up on this machine: not ready, no sign-in hint')
 
     def test_account_monitor_keeps_running_after_a_refresh_error(self):
         b = self.bridge

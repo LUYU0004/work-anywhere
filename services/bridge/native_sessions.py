@@ -1,6 +1,6 @@
 """Read the Linux user's native Claude/Codex sessions without modifying their stores."""
 import json
-from collections import ChainMap, OrderedDict
+from collections import ChainMap, OrderedDict, defaultdict
 from contextlib import closing
 import os
 from pathlib import Path
@@ -25,8 +25,8 @@ READ_CHUNK = 2 * 1024 * 1024
 # state (and its lock) even after the cache has evicted it.
 CLAUDE_STATES = weakref.WeakValueDictionary()
 USER_REQUEST_RE = re.compile(r'<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>', re.DOTALL)
-# An unfinished Codex turn whose transcript has been silent this long is taken to
-# have died. The longest silence measured inside a live turn was ~36 minutes.
+# An unfinished Codex turn, or a Gemini conversation marked running, whose transcript has been
+# silent this long is taken to have died. The longest silence measured inside a live Codex turn was ~36 minutes.
 CODEX_TURN_SILENCE_LIMIT = 2 * 3600
 
 
@@ -69,59 +69,205 @@ def antigravity_transcript_path(item):
     return base / 'brain' / str(native_id) / '.system_generated' / 'logs' / 'transcript.jsonl'
 
 
-def _lookup_full_transcript_content(transcript_path, step_index):
+def _is_truncated(row):
+    """transcript.jsonl shortens long prompts, replies and tool arguments; transcript_full.jsonl keeps them whole."""
+    return (row.get('type') in ('USER_INPUT', 'PLANNER_RESPONSE')
+            and bool({'content', 'tool_calls'} & set(row.get('truncated_fields') or [])))
+
+
+def _full_transcript_rows(transcript_path, wanted):
+    """The rows of transcript_full.jsonl at {line: step} of transcript.jsonl.
+
+    Antigravity writes the two files line for line; the step check guards against a pair that is not.
+    """
+    found = {}
     full_path = transcript_path.with_name('transcript_full.jsonl')
-    if not full_path.is_file():
-        return None
+    if not wanted or not full_path.is_file():
+        return found
+    last = max(wanted)
     try:
         with full_path.open(encoding='utf-8', errors='replace') as handle:
-            for line in handle:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if row.get('step_index') == step_index and row.get('content'):
-                    return str(row['content'])
+            for index, text in enumerate(handle):
+                if index in wanted:
+                    try:
+                        row = json.loads(text)
+                    except ValueError:
+                        row = None
+                    if isinstance(row, dict) and row.get('step_index') == wanted[index]:
+                        found[index] = row
+                if index >= last:
+                    break
     except OSError:
         pass
-    return None
+    return found
 
 
-def _parse_antigravity_transcript_row(row, thread_id, transcript_path=None):
+def _unquote_tool_args(args):
+    """transcript.jsonl stores each tool argument JSON-encoded: "\\"/etc/hostname\\"", or "[{...}]" for a list."""
+    if not isinstance(args, dict):
+        return args
+    decoded = {}
+    for name, value in args.items():
+        if isinstance(value, str) and value[:1] in ('"', '[', '{'):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, (str, list, dict)):
+                value = parsed
+        decoded[name] = value
+    return decoded
+
+
+def _ask_question_text(args):
+    """What Gemini asked with ask_question. The web cannot answer it; agy then goes on by itself."""
+    questions = args.get('questions') if isinstance(args, dict) else None
+    lines = []
+    for question in questions if isinstance(questions, list) else []:
+        if isinstance(question, dict) and str(question.get('question') or '').strip():
+            options = question.get('options')
+            lines.append(str(question['question']).strip())
+            lines += ['- ' + str(option).strip() for option in (options if isinstance(options, list) else []) if str(option).strip()]
+    return 'Gemini 提问：' + '\n'.join(lines) + '\n（网页上无法作答，Gemini 会自行继续）' if lines else None
+
+
+GEMINI_NOTICE = re.compile(r'\[Message\] timestamp=\S* sender=(\S*) priority=\S* content=')
+GEMINI_TASK = re.compile(r'background task with task id: (\S+)\nTask Description: ([^\n]*)')
+
+
+def _first_line(text, limit=120):
+    """The first line with text in it, cut to limit characters."""
+    line = str(text or '').lstrip().partition('\n')[0].strip()
+    return line if len(line) <= limit else line[:limit] + '…'
+
+
+def _gemini_notices(content):
+    """(sender, content) of each notice in a SYSTEM_MESSAGE row."""
+    heads = list(GEMINI_NOTICE.finditer(content))
+    ends = [head.start() for head in heads[1:]] + [len(content)]
+    return [(head.group(1), content[head.end():end].partition('</SYSTEM_MESSAGE>')[0].strip()) for head, end in zip(heads, ends)]
+
+
+def _gemini_notice(sender, content, tasks):
+    """A one-line note for a notice agy hands Gemini: from a background task or a timer (sender <conv>/task-N),
+    from agy itself (system), or from another conversation, which is a subagent. tasks: {task id: command}."""
+    if sender == 'system':
+        if 'stopped due to server restart' in content:
+            return '服务重启，后台任务已停止'
+        idle = re.match(r'\[Notice\] The conversation has been idle for (\S+)', content)
+        if idle:
+            return f'对话空闲 {idle.group(1)}，仍有后台任务或子代理在运行'
+        return '系统通知：' + _first_line(re.sub(r'^\[Notice\]\s*', '', content))
+    if '/task-' not in sender:
+        return '子代理消息：' + _first_line(content)
+    task = tasks.get(sender) or sender.rsplit('/', 1)[-1]
+    if re.match(r'Task id "[^"]*" finished', content):
+        code = re.search(r'Command exited with code (\d+)', content)
+        return f'后台任务失败（退出码 {code.group(1)}）：{task}' if code and code.group(1) != '0' else '后台任务完成：' + task
+    if re.match(r'Task id "[^"]*" was canceled', content):
+        return '后台任务已取消：' + task
+    running = re.match(r'Background command is still running after (\S+?):(.*)', content, re.S)
+    if running:
+        return f'后台任务仍在运行（{running.group(1)}）：{_first_line(running.group(2)) or task}'
+    # What a timer set with the schedule tool hands back is the prompt it was given.
+    return '定时检查：' + _first_line(content)
+
+
+# Gemini's own progress bookkeeping (the focus line and step list agy shows): not shown as commands.
+GEMINI_HIDDEN_TOOLS = ('update_focus', 'update_steps')
+GEMINI_ACTIONS = {'status': '查看状态', 'kill': '停止', 'list': '列表'}
+
+
+def gemini_tool_summary(name, args):
+    """A command row for an agy tool call: what agy's own tools (background tasks, timers, subagents) do,
+    and the shared summary for the rest."""
+    fields = args if isinstance(args, dict) else {}
+    if name in ('manage_task', 'manage_subagents'):
+        action = str(fields.get('Action') or '')
+        target = next((str(value).rsplit('/', 1)[-1] for key, value in fields.items() if key.endswith('Id') and value), '')
+        parts = ['后台任务' if name == 'manage_task' else '子代理', GEMINI_ACTIONS.get(action, action), _first_line(target, 60)]
+    elif name == 'schedule':
+        try:
+            seconds = int(float(fields.get('DurationSeconds')))
+        except (TypeError, ValueError):
+            seconds = None
+        when = None if seconds is None else f'{seconds // 60} 分钟后' if seconds >= 600 and seconds % 60 == 0 else f'{seconds} 秒后'
+        parts = ['定时检查', when, _first_line(fields.get('Prompt'))]
+    elif name == 'invoke_subagent':
+        kind = fields.get('Role') or (fields.get('TypeName') if fields.get('TypeName') != 'self' else '')
+        parts = ['派出子代理', _first_line(kind, 60), _first_line(fields.get('Prompt'))]
+    elif name == 'send_message':
+        parts = ['发送消息', _first_line(fields.get('Message'))]
+    else:
+        return format_tool_summary(name, args)
+    return '▶ ' + ' · '.join(part for part in parts if part)
+
+
+def _gemini_tool_record(name, args, key, order):
+    """A tool call as a page message: a question Gemini asks is shown to the user, other tools fold as commands."""
+    question = _ask_question_text(args) if name == 'ask_question' else None
+    if question:
+        return {'id': key, 'role': 'assistant', 'phase': 'commentary', 'text': question, '_order': order, '_tool': name}
+    return {'id': key, 'role': 'command', 'phase': 'command', 'text': gemini_tool_summary(name, args), '_order': order, '_tool': name}
+
+
+def _parse_antigravity_transcript_row(row, thread_id, line, full, tasks):
+    """Page messages for one transcript.jsonl row. Step numbers repeat (a background task's notice is
+    filed under the step that started it), so ids and order follow the row's line in the file."""
     records = []
-    step = row.get('step_index')
-    if step is None:
+    if row.get('step_index') is None:
         return records
+    key = f'{thread_id}:line:{line}'
+    whole = full.get(line) or {}
+    content = whole.get('content') or row.get('content')
+    # transcript.jsonl JSON-encodes each tool argument and may cut it; the full file keeps them as they are.
+    tool_calls = whole.get('tool_calls') or [{**tc, 'args': _unquote_tool_args(tc.get('args'))}
+                                             for tc in row.get('tool_calls') or [] if isinstance(tc, dict)]
     typ = row.get('type')
     if typ == 'USER_INPUT':
-        text = extract_antigravity_user_text(row.get('content'))
+        text = extract_antigravity_user_text(content)
         if text:
-            records.append({'id': f'{thread_id}:step:{step}', 'role': 'user',
-                            'text': text[:30000], 'phase': None, '_step': step})
+            records.append({'id': key, 'role': 'user', 'text': text[:30000], 'phase': None, '_order': line})
     elif typ == 'PLANNER_RESPONSE':
-        content = row.get('content')
-        if content and 'content' in (row.get('truncated_fields') or []) and transcript_path is not None:
-            full = _lookup_full_transcript_content(transcript_path, step)
-            if full:
-                content = full
         if isinstance(content, str) and content.strip():
-            has_tools = bool(row.get('tool_calls'))
-            records.append({'id': f'{thread_id}:step:{step}', 'role': 'assistant',
-                            'text': content.strip()[:30000],
-                            'phase': 'commentary' if has_tools else 'final_answer',
-                            '_step': step})
-        for idx, tc in enumerate(row.get('tool_calls') or []):
-            if not isinstance(tc, dict):
+            has_tools = bool(tool_calls)
+            records.append({'id': key, 'role': 'assistant', 'text': content.strip()[:30000],
+                            'phase': 'commentary' if has_tools else 'final_answer', '_order': line})
+        for idx, tc in enumerate(tool_calls):
+            if not isinstance(tc, dict) or tc.get('name') in GEMINI_HIDDEN_TOOLS:
                 continue
-            summary = format_tool_summary(tc.get('name'), tc.get('args'))
-            records.append({'id': f'{thread_id}:step:{step}:tool:{idx}', 'role': 'command',
-                            'text': summary, 'phase': 'command', '_step': step + 0.001 * (idx + 1)})
+            records.append(_gemini_tool_record(tc.get('name'), tc.get('args'), f'{key}:tool:{idx}', line + 0.001 * (idx + 1)))
     elif typ == 'ERROR_MESSAGE':
         err = row.get('content') or row.get('error') or ''
         if isinstance(err, str) and err.strip():
-            records.append({'id': f'{thread_id}:step:{step}:err', 'role': 'system',
-                            'text': err.strip()[:1000], 'phase': 'turn_failed', '_step': step})
+            records.append({'id': f'{key}:err', 'role': 'system', 'text': err.strip()[:1000], 'phase': 'turn_failed', '_order': line})
+    elif typ == 'SYSTEM_MESSAGE':
+        # Background tasks, timers and subagents report back this way; Gemini goes on without a prompt.
+        notes = [_gemini_notice(sender, body, tasks) for sender, body in _gemini_notices(str(row.get('content') or ''))]
+        if notes:
+            records.append({'id': key, 'role': 'system', 'text': '；'.join(notes), 'phase': None, '_order': line, '_notice': True})
+    elif typ == 'CHECKPOINT' and str(row.get('content') or '').startswith('# Resuming from a compaction'):
+        records.append({'id': key, 'role': 'system', 'text': COMPACTED, 'phase': None, '_order': line})
     return records
+
+
+def _parse_antigravity_lines(lines, thread_id, transcript_path, tasks=None):
+    """Messages for (line number, text) pairs of transcript.jsonl, with shortened content restored.
+    tasks collects {task id: command} of the background tasks started, which their notices name."""
+    rows = []
+    tasks = {} if tasks is None else tasks
+    for line, text in lines:
+        try:
+            row = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append((line, row))
+            started = GEMINI_TASK.search(str(row.get('content') or '')) if row.get('type') == 'GENERIC' else None
+            if started:
+                tasks[started.group(1)] = _first_line(started.group(2))
+    full = _full_transcript_rows(transcript_path, {line: row.get('step_index') for line, row in rows if _is_truncated(row)})
+    return [rec for line, row in rows for rec in _parse_antigravity_transcript_row(row, thread_id, line, full, tasks)]
 
 
 def timestamp(value):
@@ -155,29 +301,175 @@ def text_parts(content):
     return ''
 
 
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+COMMAND_TOOLS = ('Bash', 'bash', 'run_command')
+
+
+def tool_output(part):
+    """(output, is_error) of a tool_result part, as the command row shows it."""
+    return ANSI.sub('', text_parts(part.get('content'))).strip()[-2000:], bool(part.get('is_error'))
+
+
+def command_text(summary, name, result=None):
+    """A tool call's command row: its summary, plus the output for shell commands and failures."""
+    out, error = result or ('', False)
+    return (summary + '\n' + out)[:4000] if out and (name in COMMAND_TOOLS or error) else summary
+
+
+def codex_command(item):
+    """The command row of a Codex command or file change: an app-server item in a live run, or the item of a
+    rollout item_completed record. Both give the same text, shown under the id cmd:<item id>."""
+    kind = str(item.get('type') or '').lower()
+    if kind == 'commandexecution':
+        cmd = item.get('command') or ''
+        if isinstance(cmd, list):
+            cmd = ' '.join(str(x) for x in cmd)
+        out = ANSI.sub('', item.get('aggregatedOutput') or item.get('aggregated_output') or '').strip()
+        code = item.get('exitCode', item.get('exit_code'))
+        parts = (['$ ' + str(cmd).strip()[:1000]] if cmd else []) + ([out[-3000:]] if out else []) + (
+            [f'[exit {code}]'] if code not in (None, 0) else [])
+        return '\n'.join(parts)[:4000] or None
+    if kind == 'filechange':
+        return format_tool_summary('fileChange', item)
+    return None
+
+
+def codex_thread_open(thread_id):
+    """Whether a Codex window holds this thread open: Codex keeps a writer lock file meanwhile, and refuses to open
+    the thread anywhere else."""
+    return bool(thread_id) and (HOME / '.codex/thread-writer-locks' / f'{thread_id}.lock').exists()
+
+
+IDE_CONTEXT = re.compile(r'<(ide_opened_file|ide_selection)>.*</\1>', re.S)
+
+
+def claude_text(row):
+    """The text a Claude user or assistant row shows. The VS Code extension sends the open file or selection as its
+    own text part before what the user typed, and --resume adds a synthetic 'No response requested.' reply."""
+    message = row.get('message') if isinstance(row.get('message'), dict) else {}
+    content = message.get('content')
+    if row.get('type') == 'user' and isinstance(content, list):
+        content = [p for p in content if not (isinstance(p, dict) and IDE_CONTEXT.fullmatch((p.get('text') or '').strip()))]
+    text = text_parts(content)
+    if row.get('type') == 'assistant' and message.get('model') == '<synthetic>' and text.strip() == 'No response requested.':
+        return ''
+    return text
+
+
+TASK_STATUS = {'completed': '后台任务已完成', 'stopped': '后台任务已停止', 'failed': '后台任务失败'}
+COMPACTED = '对话较长，已自动压缩上下文'
+
+
+def claude_notice(row, text):
+    """A one-line note for a user row Claude Code wrote itself, '' to hide it, None for what the user typed."""
+    if row.get('isCompactSummary'):
+        return COMPACTED
+    if (row.get('origin') or {}).get('kind') == 'task-notification' or text.startswith('<task-notification>'):
+        status = re.search(r'<status>\s*(\w+)', text)
+        note = TASK_STATUS.get(status.group(1) if status else '', '后台任务有更新')
+        count = text.count('<task-id>')
+        name = re.search(r'<summary>[^<"]*"([^"<]{1,80})"', text)
+        return note + (f' · {count} 个' if count > 1 else '：' + name.group(1) if name else '')
+    if text.startswith(('<local-command', '<command-name', '<system-reminder')):
+        return ''
+    return None
+
+
+SUBAGENT_MESSAGE = re.compile(r'Message Type:\s*(\w+)\s+Task name:\s*(\S+)')
+CITATION = re.compile(r'\s*<oai-mem-citation>.*?</oai-mem-citation>\s*', re.S)
+
+
+def codex_subagent_note(text):
+    """A one-line note for a message between Codex and one of its subagents, None for anything else."""
+    match = SUBAGENT_MESSAGE.search(text or '')
+    if not match:
+        return None
+    name = match.group(2).rstrip('/').rsplit('/', 1)[-1]
+    return {'NEW_TASK': '派出子代理：', 'FINAL_ANSWER': '子代理完成：'}.get(match.group(1), '子代理消息：') + name
+
+
+def codex_answer(text):
+    """An answer as shown: older Codex versions append a memory citation block to the stored copy."""
+    return CITATION.sub('\n', text).strip() if '<oai-mem-citation>' in text else text
+
+
+IDE_REQUEST = re.compile(r'^## My request[^\n]*:[ \t]*$', re.M)
+CODEX_CONTEXT_TAGS = ('environment_context', 'recommended_plugins', 'external_codex_apps_open_page', 'user_instructions', 'turn_aborted')
+
+
+def codex_user_text(content):
+    """What the user typed in a Codex user message, without the context Codex and its IDE plugins add to it."""
+    parts = [content] if isinstance(content, str) else [
+        p.get('text', '') for p in content if isinstance(p, dict) and p.get('type') in ('text', 'input_text', 'output_text')
+    ] if isinstance(content, list) else []
+    kept = []
+    for part in parts:
+        text = part.strip()
+        tag = re.match(r'<([a-z_]+)>', text)
+        name = tag.group(1) if tag and text.endswith(f'</{tag.group(1)}>') else None
+        if name in CODEX_CONTEXT_TAGS or text.startswith('# AGENTS.md instructions'):
+            continue
+        if name == 'send_user_message_question_reply':
+            try:
+                answers = json.loads(text[len(tag.group(0)):-len(f'</{name}>')])
+                part = '\n'.join('、'.join(map(str, a)) if isinstance(a, list) else str(a)
+                                 for a in (item.get('answer') for item in answers) if a not in (None, '', []))
+            except (ValueError, TypeError, AttributeError):
+                part = ''
+            part = part or '已回答问题'
+        elif text.startswith('# Context from my IDE setup:') and IDE_REQUEST.search(text):
+            part = text[[m.end() for m in IDE_REQUEST.finditer(text)][-1]:].strip()
+        kept.append(part)
+    return '\n'.join(kept)
+
+
+PASTED = re.compile(r'</?pasted_content[^>]*>')
+CLAUDE_META = {}  # path -> what has been read of a session file so far, see claude_metadata()
+
+
 def claude_metadata(path):
     stat = path.stat()
     signature = (stat.st_mtime_ns, stat.st_size)
     cached = CACHE.get(str(path))
     if cached and cached[0] == signature:
-        return dict(cached[1])
-    cwd = None
-    title = None
-    with path.open(encoding='utf-8') as handle:
-        for line in handle:
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if row.get('isSidechain'):
-                continue
-            cwd = cwd or allowed_root(row.get('cwd'))
-            if row.get('type') == 'user' and not row.get('isMeta'):
-                text = text_parts(row.get('message', {}).get('content'))
-                if text and not text.startswith(('<local-command', '<command-name', '<system-reminder')):
-                    title = title or text.strip().splitlines()[0][:100]
-            if cwd and title:
-                break
+        value, first = dict(cached[1]), CLAUDE_META.get(str(path), {}).get('cwd')
+        if first and value['cwd'] != first and not Path(value['cwd']).is_dir():
+            value['cwd'] = first  # the worktree it moved into is gone
+        return value
+    # /rename appends a custom-title row and moving into a worktree a relocated row, anywhere in the file, so the
+    # whole file counts; only what was appended since the last call is read, and once the first folder and question
+    # are known only lines that can carry those two rows are parsed.
+    state = CLAUDE_META.get(str(path))
+    if not state or state['file'] != (stat.st_dev, stat.st_ino) or stat.st_size < state['offset']:
+        state = {'file': (stat.st_dev, stat.st_ino), 'offset': 0, 'cwd': None, 'title': None, 'custom': None, 'relocated': None}
+    with path.open('rb') as handle:
+        handle.seek(state['offset'])
+        data = handle.read()
+    end = data.rfind(b'\n') + 1  # an unfinished last line waits for the next call
+    for raw in data[:end].splitlines():
+        if state['cwd'] and state['title'] and b'"custom-title"' not in raw and b'"relocated"' not in raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        kind = row.get('type')
+        if kind == 'custom-title' and isinstance(row.get('customTitle'), str) and row['customTitle'].strip():
+            state['custom'] = row['customTitle'].strip().splitlines()[0][:100]
+        elif kind == 'relocated':
+            state['relocated'] = allowed_root(row.get('relocatedCwd')) or state['relocated']
+        if row.get('isSidechain'):
+            continue
+        state['cwd'] = state['cwd'] or allowed_root(row.get('cwd'))
+        if kind == 'user' and not row.get('isMeta') and not state['title']:
+            text = claude_text(row)
+            if text and claude_notice(row, text) is None:
+                title = PASTED.sub('', text).strip()
+                state['title'] = title.splitlines()[0][:100] if title else None
+    state['offset'] += end
+    CLAUDE_META[str(path)] = state
+    relocated = state['relocated'] if state['relocated'] and Path(state['relocated']).is_dir() else None
+    cwd, title = relocated or state['cwd'], state['custom'] or state['title']
     if not cwd or not title:
         return None
     value = {'id': path.stem, 'native_id': path.stem, 'provider': 'claude', 'cwd': cwd,
@@ -187,16 +479,44 @@ def claude_metadata(path):
     return dict(value)
 
 
+def local_claude_sessions():
+    """Sessions open on this computer, from Claude Code's own registry (~/.claude/sessions/<pid>.json): session id ->
+    whether it says it is busy. Only live processes count, and not this bridge's own `claude -p` runs (its children).
+    None when this Claude Code keeps no registry."""
+    registry = HOME / '.claude/sessions'
+    if not registry.is_dir():
+        return None
+    found, me = {}, os.getpid()
+    for path in registry.glob('*.json'):
+        try:
+            entry = json.loads(path.read_text())
+            pid, session = int(entry['pid']), str(entry['sessionId'])
+            fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+        if int(fields[1]) == me or str(entry.get('procStart')) != fields[19]:
+            continue  # this bridge's own run, or the pid now belongs to another process
+        found[session] = found.get(session, False) or entry.get('status') == 'busy'
+    return found
+
+
 def discover():
     found = []
     seen_claude = set()
+    local = local_claude_sessions()
     for path in (HOME / '.claude/projects').glob('*/*.jsonl'):
         seen_claude.add(str(path))
         try:
             uuid.UUID(path.stem)
             item = claude_metadata(path)
             if item and project_root(item['cwd']):
-                item['external_active'] = time.time() - item['updated_at'] < 12
+                written = time.time() - item['updated_at'] < 12
+                if local is None:  # no registry: a recent write is all there is to go on
+                    item['external_active'] = written
+                else:
+                    # Open in a terminal or VS Code. Busy if it says so or just wrote (a long command writes nothing).
+                    item['local_open'] = item['native_id'] in local
+                    item['external_active'] = item['local_open'] and (local[item['native_id']] or written)
                 found.append(item)
         except (OSError, ValueError):
             continue
@@ -208,7 +528,9 @@ def discover():
         try:
             with closing(sqlite3.connect(state.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
                 db.row_factory = sqlite3.Row
-                for row in db.execute('SELECT id,cwd,title,updated_at,model,archived,source,rollout_path FROM threads'):
+                named = 'name' in {column[1] for column in db.execute('PRAGMA table_info(threads)')}
+                for row in db.execute('SELECT id,cwd,title,updated_at,model,archived,source,rollout_path'
+                                      + (',name' if named else '') + ' FROM threads'):
                     cwd = project_root(row['cwd'])
                     # Hide spawned helper threads; include all user conversations, including archived ones.
                     if not cwd or 'subagent' in (row['source'] or ''):
@@ -220,10 +542,13 @@ def discover():
                             updated = max(updated, Path(rollout_path).stat().st_mtime)
                         except OSError:
                             pass
+                    # The name the VS Code sidebar shows when there is one, else the first prompt; one line either way.
+                    title = codex_user_text((named and row['name']) or row['title'] or '').strip()
                     found.append({'id': row['id'], 'native_id': row['id'], 'provider': 'codex', 'cwd': cwd,
-                                  'title': row['title'] or 'Codex 会话', 'updated_at': updated,
+                                  'title': title.splitlines()[0][:100] if title else 'Codex 会话', 'updated_at': updated,
                                   'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
-                                  'native_path': rollout_path, 'external_active': False})
+                                  'native_path': rollout_path, 'external_active': False,
+                                  'local_open': codex_thread_open(row['id'])})
         except (OSError, sqlite3.Error):
             pass
         history_db = HOME / '.codex/thread_history_1.sqlite'
@@ -301,7 +626,7 @@ class _ClaudeHistory:
     The file stays open between reads: on 217 an on-access virus scanner makes the
     first open of a large file after each change take about half a second.
     """
-    __slots__ = ('lock', 'ident', 'offset', 'head', 'tail', 'nodes', 'last', 'stamp', 'messages', 'weight',
+    __slots__ = ('lock', 'ident', 'offset', 'head', 'tail', 'nodes', 'outputs', 'last', 'stamp', 'messages', 'weight',
                  'handle', 'closer', '__weakref__')
 
     def __init__(self):
@@ -313,7 +638,7 @@ class _ClaudeHistory:
         if self.closer:
             self.closer()
         self.handle = self.closer = None
-        self.ident, self.offset, self.head, self.tail, self.nodes, self.last = ident, 0, b'', b'', {}, None
+        self.ident, self.offset, self.head, self.tail, self.nodes, self.outputs, self.last = ident, 0, b'', b'', {}, {}, None
         self.stamp, self.messages, self.weight = None, [], 0
 
     def resume(self, path):
@@ -360,30 +685,49 @@ def _claude_history(key, path):
 
 
 def _claude_node(row):
-    """uuid and (parentUuid, type, isMeta, text, stop_reason) of a row _read_history() keeps, else None."""
+    """uuid and (parentUuid, type, isMeta, text, stop_reason, shown role, tool calls, written by the web, timestamp)
+    of a row history keeps, else None. Tool calls are (id, name, summary)."""
     if row.get('isSidechain') or not row.get('uuid'):
         return None
-    role, meta, text, stop = row.get('type'), bool(row.get('isMeta')), '', None
+    role, meta, text, stop, shown, tools = row.get('type'), bool(row.get('isMeta')), '', None, row.get('type'), ()
     if role in ('user', 'assistant') and not meta:
         message = row.get('message', {})
         if isinstance(message, dict):
-            text, stop = text_parts(message.get('content'))[:30000], message.get('stop_reason')
-    return row['uuid'], (row.get('parentUuid'), role, meta, text, stop)
+            text, stop = claude_text(row)[:30000], message.get('stop_reason')
+            note = claude_notice(row, text) if role == 'user' else None
+            if note is not None:
+                text, shown = note, 'system'
+            if role == 'assistant' and isinstance(message.get('content'), list):
+                tools = tuple((part['id'], part.get('name'), format_tool_summary(part.get('name'), part.get('input')))
+                              for part in message['content'] if isinstance(part, dict) and part.get('type') == 'tool_use' and part.get('id'))
+    return row['uuid'], (row.get('parentUuid'), role, meta, text, stop, shown, tools,
+                         row.get('entrypoint') == 'sdk-cli', str(row.get('timestamp') or ''))
 
 
-def _claude_ingest(lines, nodes, last, weights=None):
-    # Text-mode reading splits lines the way bytes.splitlines() does, and decoding
-    # errors are raised outside the JSON try block, exactly as _read_history() does.
+def _claude_ingest(lines, nodes, last, outputs, weights=None):
+    # Decoding errors are raised outside the JSON try block, so a broken UTF-8 line fails the read.
     for raw in lines:
         line = raw.decode('utf-8')
         try:
             row = json.loads(line)
         except ValueError:
             continue
+        content = (row.get('message') or {}).get('content') if isinstance(row.get('message'), dict) else None
+        if row.get('type') == 'user' and isinstance(content, list) and not row.get('isSidechain'):
+            for part in content:
+                if isinstance(part, dict) and part.get('type') == 'tool_result' and part.get('tool_use_id'):
+                    outputs[part['tool_use_id']] = tool_output(part)
+                    if weights is not None:
+                        weights[0] += 4 * len(outputs[part['tool_use_id']][0])
         node = _claude_node(row)
         if node is None:
             continue
         uid, value = node
+        if value[0] is None and row.get('subtype') == 'compact_boundary':
+            # A compaction's boundary row has no parent: the conversation before it hangs off logicalParentUuid,
+            # or off the last message written before the boundary when that row is not in the file.
+            logical = row.get('logicalParentUuid')
+            value = (logical if logical in nodes else last,) + value[1:]
         if weights is not None:
             old = nodes.get(uid)
             weights[0] += _node_weight(value) - (_node_weight(old) if old else 0)
@@ -394,7 +738,7 @@ def _claude_ingest(lines, nodes, last, weights=None):
 
 
 def _node_weight(node):
-    return 4 * len(node[3]) + 400
+    return 4 * (len(node[3]) + sum(len(tool[2]) for tool in node[6])) + 400
 
 
 def _claude_update(state, path, stat):
@@ -416,25 +760,27 @@ def _claude_update(state, path, stat):
         pieces.append(chunk[cut:])
         chunk = state.handle.read(READ_CHUNK)
     partial = b''.join(pieces)
-    nodes, last = state.nodes, state.last
+    nodes, outputs, last = state.nodes, state.outputs, state.last
     if partial:
         # A full read also parses the unfinished last line; it may already be a whole row.
-        overlay = {}
+        overlay, overlay_outputs = {}, {}
         try:
-            last = _claude_ingest(partial.splitlines(), overlay, last)
+            last = _claude_ingest(partial.splitlines(), overlay, last, overlay_outputs)
         except UnicodeDecodeError:
-            overlay = {}
+            overlay, overlay_outputs = {}, {}
             last = state.last
         if overlay:
             nodes = ChainMap(overlay, nodes)
-    state.messages = _claude_messages(nodes, last)
+        if overlay_outputs:
+            outputs = ChainMap(overlay_outputs, outputs)
+    state.messages = _claude_messages(nodes, last, outputs)
     return state.offset + len(partial)
 
 
 def _claude_commit(state, complete):
     """Parse whole lines into the node table and move the offset past them."""
     weights = [state.weight]
-    state.last = _claude_ingest(complete.splitlines(), state.nodes, state.last, weights)
+    state.last = _claude_ingest(complete.splitlines(), state.nodes, state.last, state.outputs, weights)
     state.weight = weights[0]
     state.offset += len(complete)
     if len(state.head) < 64:
@@ -442,7 +788,7 @@ def _claude_commit(state, complete):
     state.tail = (state.tail + complete)[-64:]
 
 
-def _claude_messages(nodes, last):
+def _claude_messages(nodes, last, outputs):
     # Follow the current leaf's parent chain so rewound branches are not duplicated.
     chain = []
     visited = set()
@@ -450,13 +796,40 @@ def _claude_messages(nodes, last):
         visited.add(last)
         chain.append(last)
         last = nodes[last][0]
-    messages = []
-    for uid in reversed(chain):
-        _, role, meta, text, stop = nodes[uid]
-        if role not in ('user', 'assistant') or meta or not text:
+    chain.reverse()
+    # A window left open on the computer continues from what it last saw, so turns the web wrote meanwhile end up on
+    # a side branch. Put those back in by time; side branches written locally were rewound on purpose and stay out.
+    on_chain, extra = set(chain), []
+    for uid, node in nodes.items():
+        if uid in on_chain or not node[7] or node[1] not in ('user', 'assistant') or node[2]:
             continue
-        phase = 'final_answer' if stop == 'end_turn' else 'commentary'
-        messages.append({'id': uid, 'role': role, 'text': text, 'phase': phase if role == 'assistant' else None})
+        parent, seen = node[0], set()
+        while parent and parent in nodes and parent not in on_chain and parent not in seen:
+            seen.add(parent)
+            parent = nodes[parent][0]
+        if parent in on_chain:
+            extra.append(uid)
+    order = chain
+    if extra:
+        extra.sort(key=lambda uid: (nodes[uid][8], uid))
+        order, waiting = [], extra
+        for uid in chain:
+            stamp = nodes[uid][8]
+            while waiting and stamp and nodes[waiting[0]][8] < stamp:
+                order.append(waiting.pop(0))
+            order.append(uid)
+        order += waiting
+    messages = []
+    for uid in order:
+        _, role, meta, text, stop, shown, tools, _, _ = nodes[uid]
+        if role not in ('user', 'assistant') or meta:
+            continue
+        if text:
+            phase = 'final_answer' if stop == 'end_turn' else 'commentary'
+            messages.append({'id': uid, 'role': shown, 'text': text, 'phase': phase if shown == 'assistant' else None})
+        for tool_id, name, summary in tools:
+            messages.append({'id': 'tool:' + tool_id, 'role': 'command', 'text': command_text(summary, name, outputs.get(tool_id)),
+                             'phase': 'command'})
     return messages
 
 
@@ -464,39 +837,12 @@ def _read_history(item):
     if item['provider'] == 'gemini':
         return gemini_history(item)
     if item['provider'] == 'claude':
-        path = Path(item['native_path'])
-        nodes = {}
-        last = None
-        with path.open(encoding='utf-8') as handle:
-            for line in handle:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if row.get('isSidechain') or not row.get('uuid'):
-                    continue
-                nodes[row['uuid']] = row
-                if row.get('type') in ('user', 'assistant'):
-                    last = row['uuid']
-        # Follow the current leaf's parent chain so rewound branches are not duplicated.
-        chain = []
-        visited = set()
-        while last and last in nodes and last not in visited:
-            visited.add(last)
-            row = nodes[last]
-            chain.append(row)
-            last = row.get('parentUuid')
-        messages = []
-        for row in reversed(chain):
-            role = row.get('type')
-            if role not in ('user', 'assistant') or row.get('isMeta'):
-                continue
-            text = text_parts(row.get('message', {}).get('content'))
-            if not text:
-                continue
-            phase = 'final_answer' if row.get('message', {}).get('stop_reason') == 'end_turn' else 'commentary'
-            messages.append({'id': row['uuid'], 'role': role, 'text': text[:30000], 'phase': phase if role == 'assistant' else None})
-        return messages
+        # The whole file at once through the same row rules as history(), which reads only what was appended:
+        # comparing the two checks the incremental reading.
+        nodes, outputs = {}, {}
+        with Path(item['native_path']).open('rb') as handle:
+            last = _claude_ingest(handle.read().splitlines(), nodes, None, outputs)
+        return _claude_messages(nodes, last, outputs)
     rollout = Path(item.get('native_path', ''))
     if rollout.is_file():
         return codex_rollout(rollout, item['native_id'])
@@ -508,7 +854,7 @@ def _read_history(item):
             typ = row.get('type')
             if typ not in ('userMessage', 'agentMessage'):
                 continue
-            text = text_parts(row.get('content')) if typ == 'userMessage' else row.get('text', '')
+            text = codex_user_text(row.get('content')) if typ == 'userMessage' else row.get('text', '')
             if text:
                 items.setdefault(turn, []).append({'id': turn + ':' + row['id'], 'role': 'user' if typ == 'userMessage' else 'assistant',
                                                   'text': text[:30000], 'phase': row.get('phase')})
@@ -535,19 +881,31 @@ def codex_rollout(path, session_id):
             typ = payload.get('type')
             message_id = session_id + ':line:' + str(index)
             if row.get('type') == 'response_item' and typ in ('message', 'agent_message'):
-                role = payload.get('role', 'assistant' if typ == 'agent_message' else '')
-                text = text_parts(payload.get('content'))
-                if role in ('user', 'assistant') and text:
+                role = payload.get('role') or ('assistant' if typ == 'agent_message' else '')
+                text = codex_user_text(payload.get('content')) if role == 'user' else codex_answer(text_parts(payload.get('content')))
+                note = codex_subagent_note(text) if typ == 'agent_message' else None
+                if note:
+                    records.append({'id': message_id, 'role': 'system', 'text': note, 'phase': None})
+                elif role in ('user', 'assistant') and text:
                     records.append({'id': message_id, 'role': role, 'text': text[:30000], '_source': 'response', 'phase': payload.get('phase')})
             elif row.get('type') == 'event_msg' and typ == 'user_message':
                 user_events = True
-                if payload.get('message'):
-                    records.append({'id': message_id, 'role': 'user', 'text': payload['message'][:30000], '_source': 'event'})
+                text = codex_user_text(payload.get('message') or '')
+                if text:
+                    records.append({'id': message_id, 'role': 'user', 'text': text[:30000], '_source': 'event'})
             elif row.get('type') == 'event_msg' and typ == 'agent_message':
-                phases[payload.get('message', '')[:30000]] = payload.get('phase')
+                phases[codex_answer(payload.get('message', ''))[:30000]] = payload.get('phase')
+            elif row.get('type') == 'event_msg' and typ == 'turn_aborted':
+                records.append({'id': message_id + ':end', 'role': 'system', 'text': '本轮已中断', 'phase': 'turn_interrupted'})
+            elif row.get('type') == 'event_msg' and typ == 'item_completed':
+                done = payload.get('item') or {}
+                text = codex_command(done)
+                if text and done.get('id'):
+                    records.append({'id': 'cmd:' + str(done['id']), 'role': 'command', 'text': text, 'phase': 'command'})
             elif row.get('type') == 'event_msg' and typ == 'task_complete':
                 final = payload.get('last_agent_message')
                 if isinstance(final, str) and final:
+                    final = codex_answer(final)
                     last = next((r for r in reversed(records) if r['role'] == 'assistant'), None)
                     if last and last['text'] == final[:30000]:
                         last['phase'] = 'final_answer'
@@ -586,6 +944,26 @@ def codex_binary():
 
 
 GEMINI_CLI_STORE = 'antigravity-cli'
+# Listed with every Gemini thread. Bump it when Gemini history ids or contents change shape:
+# the page then replaces its saved copies instead of mixing them with the new ones.
+GEMINI_HISTORY_REV = 5
+
+
+def _gemini_first_prompt(transcript):
+    """First line of a conversation's first prompt, the way Claude sessions are titled."""
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get('type') == 'USER_INPUT':
+                    text = extract_antigravity_user_text(row.get('content'))
+                    return text.splitlines()[0][:100] if text else None
+    except OSError:
+        pass
+    return None
 
 
 def gemini_discover():
@@ -617,11 +995,16 @@ def gemini_discover():
                             updated = max(updated, transcript.stat().st_mtime)
                     except OSError:
                         pass
+                    # The desktop app or a terminal agy that went away can leave a conversation marked running. agy
+                    # writes the transcript at every step: inside a live turn on 217 and 218 it was silent for up to
+                    # 48 minutes, or longer only while the desktop app waited for the user to allow a command.
+                    running = (row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')
+                               and time.time() - updated < CODEX_TURN_SILENCE_LIMIT)
                     value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
-                             'cwd': cwd, 'title': row['title'] or 'Gemini 会话', 'updated_at': updated,
+                             'cwd': cwd, 'title': row['title'] or _gemini_first_prompt(transcript) or 'Gemini 会话', 'updated_at': updated,
                              'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
                              'desktop_only': directory != GEMINI_CLI_STORE,
-                             'external_active': row['status'] in ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_PENDING')}
+                             'external_active': running}
                     previous = found.get(value['id'])
                     if previous is None or previous['updated_at'] < value['updated_at']:
                         found[value['id']] = value
@@ -630,61 +1013,237 @@ def gemini_discover():
     return list(found.values())
 
 
-def gemini_history(item):
+def _gemini_indexed_records(item):
+    """Each turn's text from Antigravity's search index: no tool calls, and only the reply that ends the turn."""
     path = Path(item['native_path']).parent.parent / 'conversation_summaries.db'
     records = []
-    max_indexed_step = -1
-    if path.exists():
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
-            rows = db.execute('SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)', (item['native_id'],))
-            for user, assistant, user_offsets, assistant_offsets in rows:
-                for role, body, offsets in [('user', user, user_offsets), ('assistant', assistant, assistant_offsets)]:
-                    raw = (body or '').encode('utf-8')
-                    positions = json.loads(offsets or '[]')
-                    for index, (step, start) in enumerate(positions):
-                        end = positions[index + 1][1] if index + 1 < len(positions) else len(raw)
-                        text = raw[start:end].decode('utf-8').strip()
-                        if text:
-                            if step > max_indexed_step:
-                                max_indexed_step = step
-                            records.append({'id': item['id'] + ':step:' + str(step), 'role': role, 'text': text[:30000], 'phase': 'final_answer' if role == 'assistant' else None, '_step': step})
-    # Supplement unindexed live turns from Antigravity's real-time transcript.jsonl.
-    transcript = antigravity_transcript_path(item)
-    if transcript is not None and transcript.is_file():
-        seen_ids = {r['id'] for r in records}
+    if not path.exists():
+        return records
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+        rows = db.execute('SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)', (item['native_id'],))
+        for user, assistant, user_offsets, assistant_offsets in rows:
+            for role, body, offsets in [('user', user, user_offsets), ('assistant', assistant, assistant_offsets)]:
+                raw = (body or '').encode('utf-8')
+                positions = json.loads(offsets or '[]')
+                for index, (step, start) in enumerate(positions):
+                    end = positions[index + 1][1] if index + 1 < len(positions) else len(raw)
+                    text = raw[start:end].decode('utf-8').strip()
+                    if text:
+                        records.append({'id': item['id'] + ':step:' + str(step), 'role': role, 'text': text[:30000], 'phase': 'final_answer' if role == 'assistant' else None, '_step': step})
+    return records
+
+
+def _gemini_transcript_records(item, transcript):
+    """Every row of the live transcript.jsonl in file order, and the first step it holds (None when empty)."""
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as handle:
+            lines = list(enumerate(handle))
+    except OSError:
+        return [], None
+    records = sorted(_parse_antigravity_lines(lines, item['id'], transcript), key=lambda r: r['_order'])
+    # Only the last reply of a turn ends it; the ones before it are notes between steps. An error that
+    # more work follows was retried (agy logs each failed API attempt), so it is a plain note. A notice
+    # wakes Gemini up as a prompt does, so the reply to it ends the notice's part, not the turn before.
+    last, errors = None, []
+    for rec in records:
+        if rec['role'] == 'user' or rec.get('_notice'):
+            last, errors = None, []
+        elif rec['role'] == 'system' and rec.get('phase') == 'turn_failed':
+            errors.append(rec)
+        elif rec['role'] in ('assistant', 'command'):
+            for error in errors:
+                error['phase'] = None
+            errors = []
+            if rec['role'] == 'assistant':
+                if last is not None and last['phase'] == 'final_answer':
+                    last['phase'] = 'commentary'
+                last = rec
+    first = None
+    for _, text in lines:
         try:
-            with transcript.open(encoding='utf-8', errors='replace') as handle:
-                for line in handle:
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    step = row.get('step_index')
-                    if step is None or step <= max_indexed_step:
-                        continue
-                    for rec in _parse_antigravity_transcript_row(row, item['id'], transcript):
-                        if rec['id'] not in seen_ids:
-                            seen_ids.add(rec['id'])
-                            records.append(rec)
-        except OSError:
-            pass
-    records.sort(key=lambda r: r.pop('_step'))
-    # CLI turns are kept by the bridge when its search index has not been populated yet.
-    # Match bridge user prompts against the tail of indexed records so repeating a short
-    # prompt like "继续" never truncates earlier turns in the conversation.
-    own = item.get('messages', [])
-    own_users = [m['text'].strip() for m in own if m['role'] == 'user' and m.get('text')]
-    if own_users and records:
-        record_user_positions = [(i, m['text'].strip()) for i, m in enumerate(records) if m['role'] == 'user']
-        cut = len(records)
-        max_k = min(len(own_users), len(record_user_positions))
-        for k in range(max_k, 0, -1):
-            tail_texts = [t for _, t in record_user_positions[-k:]]
-            if tail_texts == own_users[:k]:
-                cut = record_user_positions[-k][0]
-                break
-        records = records[:cut]
-    return records + own
+            first = json.loads(text).get('step_index')
+        except (ValueError, AttributeError):
+            continue
+        if first is not None:
+            break
+    return records, first
+
+
+HANDOFF_SEPARATOR = '\n\n---\n新消息：\n'
+
+
+def _visible_prompt(message):
+    """A handoff prompt carries a long note for the agent before what the user typed: show the typed part."""
+    text = message.get('text') or ''
+    if message.get('role') == 'user' and text.startswith('【接续说明】') and HANDOFF_SEPARATOR in text:
+        return {**message, 'text': text.rsplit(HANDOFF_SEPARATOR, 1)[1], 'prompt': message.get('prompt') or text}
+    return message
+
+
+def _drop_joined_finals(messages):
+    """Before 2026-12-06 a web turn with several replies also saved agy's response, which joins them all,
+    as one more reply. Drop that copy and let the turn end on its last reply."""
+    messages = list(messages)
+    for final in [m for m in messages if m['role'] == 'assistant' and m['id'].endswith(':final')]:
+        job = final['id'][:-len(':final')]
+        replies = [i for i, m in enumerate(messages) if m is not final and m['role'] == 'assistant' and m['id'].startswith(job + ':')]
+        if replies and '\n'.join(messages[i]['text'].strip() for i in replies).strip() == final['text'].strip():
+            messages[replies[-1]] = {**messages[replies[-1]], 'phase': 'final_answer'}
+            messages.remove(final)
+    return messages
+
+
+def _split_turns(messages):
+    """Messages before the first prompt, and the turns: each one a prompt and what follows it."""
+    head, turns = [], []
+    for message in messages:
+        if message['role'] == 'user':
+            turns.append([message])
+        elif turns:
+            turns[-1].append(message)
+        else:
+            head.append(message)
+    return head, turns
+
+
+def _turn_ran(turn):
+    return any(message['role'] in ('assistant', 'command') for message in turn[1:])
+
+
+def _turn_ended(turn):
+    """The bridge closes each web turn it ran with a note: completed, stopped or failed."""
+    return any(message['role'] == 'system' and str(message.get('phase') or '').startswith('turn_') for message in turn[1:])
+
+
+BARE_ROW = re.compile(r'▶ (\w+)')
+
+
+def _fill_bare_rows(own, turn):
+    """A web turn the bridge saved before 2026-12-06 has its tool steps by name only ("▶ run_command") and
+    agy's notices as slots. When its steps line up with those of the transcript turn it pairs with (same
+    number, and the same tool wherever a row has only a name), they take the transcript's text and keep
+    their ids. Rows with content are left as they are; so is every row of a turn that does not line up."""
+    steps = [m for m in own if m['role'] == 'command' or ':ask:' in m['id']]
+    tools = [m for m in turn if m.get('_tool')]
+    bare = [BARE_ROW.fullmatch(m.get('text') or '') if m['role'] == 'command' else None for m in steps]
+    # agy streamed some steps, such as ask_question, as "unknown".
+    lined_up = len(steps) == len(tools) and all(
+        match is None or match.group(1) in ('unknown', tool['_tool']) for match, tool in zip(bare, tools))
+    filled = {step['id']: {'id': step['id'], 'role': tool['role'], 'phase': tool['phase'], 'text': tool['text']}
+              for step, match, tool in zip(steps, bare, tools) if match and lined_up}
+    slots, notices = [m for m in own if m.get('_slot')], [m for m in turn if m.get('_notice')]
+    if len(slots) == len(notices):
+        filled.update((slot['id'], {'id': slot['id'], 'role': 'system', 'phase': None, 'text': note['text']})
+                      for slot, note in zip(slots, notices))
+    return [filled.get(m['id'], m) for m in own] if filled else own
+
+
+def _merge_bridge_turns(records, own, desktop_only=False):
+    """Put the bridge's copy of each web-run turn (it has the command output) in place of that turn as
+    read from Antigravity.
+
+    Turns pair one by one from the newest back, so terminal turns between web turns stay where they are
+    and a repeated short prompt like "继续" pairs with its latest occurrence. agy records a prompt before
+    answering, so a web turn with no reply pairs too: while it runs, with the newest transcript turn; once
+    it failed or was stopped, only with a transcript turn that has no reply either (never with an earlier
+    answered turn of the same prompt). One with nothing to pair with stays next to the web turns around
+    it, and is left out of a desktop-app session, which the web cannot run at all.
+    """
+    head, turns = _split_turns(records)
+    own_head, own_turns = _split_turns(own)
+    keys = [_prompt_key(turn[0].get('prompt') or turn[0]['text']) for turn in turns]
+    match, limit = [None] * len(own_turns), len(turns)
+    for index in range(len(own_turns) - 1, -1, -1):
+        turn = own_turns[index]
+        ran, ended = _turn_ran(turn), _turn_ended(turn)
+        key = _prompt_key(turn[0].get('prompt') or turn[0]['text'])
+        def fits(i):
+            if keys[i] != key:
+                return False
+            if ran:
+                return True
+            return i == len(turns) - 1 if not ended else not _turn_ran(turns[i])
+        found = next((i for i in range(limit - 1, -1, -1) if fits(i)), None)
+        if found is not None:
+            match[index] = limit = found
+    before, after, tail = defaultdict(list), defaultdict(list), []
+    for index, turn in enumerate(own_turns):
+        if match[index] is not None:
+            continue
+        later = next((match[n] for n in range(index + 1, len(own_turns)) if match[n] is not None), None)
+        earlier = next((match[n] for n in range(index - 1, -1, -1) if match[n] is not None), None)
+        if later is not None:
+            before[later].append(turn)
+        elif earlier is not None:
+            after[earlier].append(turn)
+        elif not (desktop_only and not _turn_ran(turn)):
+            tail.append(turn)
+    replaced = {found: _fill_bare_rows(own_turns[index], turns[found]) for index, found in enumerate(match) if found is not None}
+    merged = list(head)
+    for index, turn in enumerate(turns):
+        for extra in before[index]:
+            merged += extra
+        merged += replaced.get(index, turn)
+        for extra in after[index]:
+            merged += extra
+    for extra in tail:
+        merged += extra
+    return merged + own_head
+
+
+def _prompt_key(text):
+    """Copies of one prompt differ in whitespace, zero-width spaces and where a long one was cut."""
+    return re.sub(r'[\s\u200b-\u200d\ufeff]+', '', text or '')[:2000]
+
+
+def gemini_history(item):
+    # The transcript also has the tool calls and the notes between them, so it is the source from
+    # its first step on; the search index only fills in steps from before the transcript began.
+    transcript = antigravity_transcript_path(item)
+    live, first = _gemini_transcript_records(item, transcript) if transcript is not None and transcript.is_file() else ([], None)
+    earlier = [] if first == 0 else sorted((r for r in _gemini_indexed_records(item) if first is None or r['_step'] < first),
+                                           key=lambda r: r['_step'])
+    records = [_visible_prompt(r) for r in earlier + live]
+    # Before 2026-12-06 the bridge saved agy's prompt and notice steps as commands too: the prompt is left
+    # out, a notice is a slot for _fill_bare_rows. Gemini's progress bookkeeping is left out as in the transcript.
+    dropped = ('▶ user_input',) + tuple('▶ ' + name for name in GEMINI_HIDDEN_TOOLS)
+    slot = lambda m: {'id': m['id'], 'role': 'system', 'phase': None, 'text': '', '_slot': True}
+    own = _drop_joined_finals([slot(m) if m['role'] == 'command' and m.get('text') == '▶ system_message' else _visible_prompt(m)
+                               for m in item.get('messages', []) if not (m['role'] == 'command' and m.get('text') in dropped)])
+    merged = _merge_bridge_turns(records, own, bool(item.get('desktop_only')))
+    return visible_messages([{k: v for k, v in m.items() if not k.startswith('_')} for m in merged if not m.get('_slot')])
+
+
+def visible_messages(messages):
+    """Messages as the page shows them: a handoff prompt as what the user typed, without the agent's copy."""
+    return [{k: v for k, v in m.items() if k != 'prompt'} if 'prompt' in m else m for m in map(_visible_prompt, messages)]
+
+
+def gemini_pending_question(native_id):
+    """The question Gemini asked in the current turn of a CLI conversation, as a page message, or None.
+    agy streams ask_question as step_type 'unknown' with neither name nor arguments; the transcript has them."""
+    transcript = HOME / '.gemini' / GEMINI_CLI_STORE / 'brain' / str(native_id) / '.system_generated' / 'logs' / 'transcript.jsonl'
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as handle:
+            lines = list(enumerate(handle))
+    except OSError:
+        return None
+    for line, text in reversed(lines):
+        try:
+            row = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if row.get('type') == 'USER_INPUT':
+            return None
+        if row.get('type') != 'PLANNER_RESPONSE' or '"ask_question"' not in text:
+            continue
+        questions = [r for r in _parse_antigravity_lines([(line, text)], str(native_id), transcript)
+                     if ':tool:' in r['id'] and r['role'] == 'assistant']
+        if questions:
+            return {k: v for k, v in questions[-1].items() if not k.startswith('_')}
+    return None
 
 
 def gemini_handoff_context(item):
@@ -779,15 +1338,16 @@ def _parse_claude_tail_lines(lines):
         if role not in ('user', 'assistant'):
             continue
         content = (row.get('message') or {}).get('content')
-        text = text_parts(content)
-        if text and not (role == 'user' and text.startswith(('<local-command', '<command-name', '<system-reminder'))):
+        text = claude_text(row)[:30000]
+        note = claude_notice(row, text) if role == 'user' else None
+        if text and note != '':
             phase = ('final_answer' if (row.get('message') or {}).get('stop_reason') == 'end_turn' else 'commentary') if role == 'assistant' else None
-            messages.append({'id': row['uuid'], 'role': role, 'text': text[:30000], 'phase': phase})
+            messages.append({'id': row['uuid'], 'role': 'system' if note else role, 'text': note or text, 'phase': phase})
         if role == 'assistant' and isinstance(content, list):
             for idx, part in enumerate(content):
                 if isinstance(part, dict) and part.get('type') == 'tool_use':
                     tid = part.get('id') or str(idx)
-                    messages.append({'id': f"{row['uuid']}:tool:{tid}", 'role': 'command',
+                    messages.append({'id': 'tool:' + tid, 'role': 'command',
                                      'text': format_tool_summary(part.get('name'), part.get('input')), 'phase': 'command'})
     return messages
 
@@ -805,24 +1365,27 @@ def _parse_codex_tail_lines(lines, session_id):
         msg_id = f'{session_id}:line:{line_idx}'
         rtype = row.get('type')
         if rtype == 'event_msg' and typ == 'user_message':
-            text = (payload.get('message') or '')[:30000]
+            text = codex_user_text(payload.get('message') or '')[:30000]
             if text:
                 seen_user_texts.add(text)
                 messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
         elif rtype == 'response_item' and typ in ('message', 'agent_message'):
-            role = payload.get('role', 'assistant' if typ == 'agent_message' else '')
-            text = text_parts(payload.get('content'))[:30000]
-            if role == 'user' and text and text not in seen_user_texts:
+            role = payload.get('role') or ('assistant' if typ == 'agent_message' else '')
+            text = (codex_user_text(payload.get('content')) if role == 'user' else codex_answer(text_parts(payload.get('content'))))[:30000]
+            note = codex_subagent_note(text) if typ == 'agent_message' else None
+            if note:
+                messages.append({'id': msg_id, 'role': 'system', 'text': note, 'phase': None})
+            elif role == 'user' and text and text not in seen_user_texts:
                 seen_user_texts.add(text)
                 messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
             elif role == 'assistant' and text:
                 messages.append({'id': msg_id, 'role': 'assistant', 'text': text,
                                  'phase': payload.get('phase') or 'final_answer'})
-        elif rtype == 'response_item' and typ in ('function_call', 'custom_tool_call', 'local_shell_call'):
-            name = payload.get('name') or ('shell' if typ == 'local_shell_call' else 'tool')
-            args = payload.get('arguments') or payload.get('action') or payload.get('input')
-            messages.append({'id': msg_id + ':cmd', 'role': 'command',
-                             'text': format_tool_summary(name, args), 'phase': 'command'})
+        elif rtype == 'event_msg' and typ == 'item_completed':
+            done = payload.get('item') or {}
+            text = codex_command(done)
+            if text and done.get('id'):
+                messages.append({'id': 'cmd:' + str(done['id']), 'role': 'command', 'text': text, 'phase': 'command'})
         elif rtype == 'event_msg' and typ == 'task_complete':
             final = payload.get('last_agent_message')
             if isinstance(final, str) and final:
@@ -888,7 +1451,7 @@ def tail_native(item, state):
                     row = json.loads(raw)
                     typ = row.get('type')
                     if typ == 'userMessage':
-                        text = text_parts(row.get('content'))
+                        text = codex_user_text(row.get('content'))
                         if text:
                             new_msgs.append({'id': turn + ':' + row['id'], 'role': 'user', 'text': text[:30000], 'phase': None})
                     elif typ == 'agentMessage':
@@ -913,16 +1476,8 @@ def tail_native(item, state):
                 return [], True
             if not lines:
                 return [], False
-            records = []
-            for _, line in lines:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                for rec in _parse_antigravity_transcript_row(row, item['id'], transcript):
-                    rec.pop('_step', None)
-                    records.append(rec)
-            return records, False
+            records = _parse_antigravity_lines(lines, item['id'], transcript, state.setdefault('tasks', {}))
+            return [{k: v for k, v in rec.items() if not k.startswith('_')} for rec in records], False
         native_path = item.get('native_path')
         if not native_path:
             return [], False

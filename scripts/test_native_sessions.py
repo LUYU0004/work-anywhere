@@ -66,6 +66,130 @@ class NativeTests(unittest.TestCase):
             self.assertEqual([m['text'] for m in messages], ['Question', 'Answer', '本轮已完成'])
             self.assertEqual(messages[-1]['phase'], 'turn_completed')
 
+    def test_codex_context_rows_are_hidden_and_ide_requests_unwrapped(self):
+        # Codex and its IDE plugin store their own context as user messages; only what the user typed is shown.
+        agents = '# AGENTS.md instructions\n\n<INSTRUCTIONS>\nBe a trader.\n</INSTRUCTIONS>'
+        env = '<environment_context>\n  <cwd>/home/u/p</cwd>\n</environment_context>'
+        plugins = '<recommended_plugins>\nHere is a list of plugins.\n- Box\n</recommended_plugins>'
+        ide = '# Context from my IDE setup:\n\n## Open tabs:\n- .env: .env\n\n## My request:\n检查网页的 bug\n'
+        reply = ('<send_user_message_question_reply>\n[{"questionItemId":"q1","question":"上限是多少？","answer":"改成75吧"},'
+                 '{"questionItemId":"q2","question":"要同步吗？","answer":["要","五种语言"]}]\n</send_user_message_question_reply>')
+        user = lambda *texts: {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                                                                   'content': [{'type': 'input_text', 'text': t} for t in texts]}}
+        answer = lambda text: {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
+                                                                   'content': [{'type': 'output_text', 'text': text}]}}
+        rows = [user(agents, env, plugins), user(ide), answer('好的'), user('<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>'),
+                user(reply), answer('已改'), user('普通问题 <b>保留</b>')]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rollout.jsonl'
+            path.write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows[:2]), encoding='utf-8')
+            item = {'id': 'c', 'provider': 'codex', 'native_path': str(path), 'native_id': 'c'}
+            state = {}
+            native.tail_native(item, state)
+            with path.open('a', encoding='utf-8') as handle:
+                handle.write(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows[2:]))
+            messages = native.history(item)
+            self.assertEqual([(m['role'], m['text']) for m in messages], [
+                ('user', '检查网页的 bug'), ('assistant', '好的'), ('user', '改成75吧\n要、五种语言'), ('assistant', '已改'),
+                ('user', '普通问题 <b>保留</b>')])
+            tail, reset = native.tail_native(item, state)
+            self.assertFalse(reset)
+            self.assertEqual([(m['role'], m['text']) for m in tail if m['role'] != 'command'], [
+                ('assistant', '好的'), ('user', '改成75吧\n要、五种语言'), ('assistant', '已改'), ('user', '普通问题 <b>保留</b>')])
+        # The same rule covers the user_message events, the item store and the thread titles.
+        self.assertEqual(native.codex_user_text(ide), '检查网页的 bug')
+        self.assertEqual(native.codex_user_text([{'type': 'text', 'text': env}, {'type': 'text', 'text': ide}]), '检查网页的 bug')
+        self.assertEqual(native.codex_user_text('<send_user_message_question_reply>not json</send_user_message_question_reply>'), '已回答问题')
+        self.assertEqual(native.codex_user_text('  plain\n'), '  plain\n')
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            (Path(directory) / 'proj').mkdir()
+            (Path(directory) / '.codex').mkdir()
+            with closing(sqlite3.connect(Path(directory) / '.codex/state_5.sqlite')) as db, db:
+                db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT)')
+                db.executemany('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)', [
+                    ('t1', str(Path(directory) / 'proj'), ide, 1, 'gpt', 0, 'vscode', None),
+                    ('t2', str(Path(directory) / 'proj'), env, 1, 'gpt', 0, 'vscode', None)])
+            titles = {item['id']: item['title'] for item in native.discover() if item['provider'] == 'codex'}
+            self.assertEqual(titles, {'t1': '检查网页的 bug', 't2': 'Codex 会话'})
+
+    def test_codex_history_and_tail_show_command_rows_like_the_live_run(self):
+        # Commands come from the item_completed records, under the id the live run uses (cmd:<item id>).
+        done = lambda item: {'type': 'event_msg', 'payload': {'type': 'item_completed', 'thread_id': 't', 'item': item}}
+        rows = [{'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': 'Check'}]}},
+                {'type': 'response_item', 'payload': {'type': 'custom_tool_call', 'name': 'exec', 'input': 'ls -la'}},
+                done({'type': 'CommandExecution', 'id': 'exec-1', 'command': ['/bin/bash', '-lc', 'ls -la'],
+                      'aggregated_output': '\x1b[1mout\x1b[0m\n', 'exit_code': 1}),
+                done({'type': 'FileChange', 'id': 'exec-2', 'changes': {'/x/app.py': {}}, 'status': 'completed'}),
+                done({'type': 'Reasoning', 'id': 'r-1'}),
+                {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Done'}]}}]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rollout.jsonl'
+            path.write_text(json.dumps(rows[0]) + '\n')
+            item = {'id': 't', 'provider': 'codex', 'native_path': str(path), 'native_id': 't'}
+            state = {}
+            native.tail_native(item, state)
+            with path.open('a') as handle:
+                handle.write(''.join(json.dumps(r) + '\n' for r in rows[1:]))
+            history = native.history(item)
+            tail, _ = native.tail_native(item, state)
+        expected = [('cmd:exec-1', '$ /bin/bash -lc ls -la\nout\n[exit 1]'), ('cmd:exec-2', native.format_tool_summary('fileChange', rows[3]['payload']['item']))]
+        self.assertEqual([(m['id'], m['text']) for m in history if m['role'] == 'command'], expected)
+        self.assertEqual([(m['id'], m['text']) for m in tail if m['role'] == 'command'], expected)
+        self.assertEqual(native.codex_user_text('# Context from my IDE setup:\n\n## Active file: a.md\n\n## My request for Codex:\n查一下关键词'), '查一下关键词')
+
+    def test_a_codex_thread_open_in_vs_code_is_marked(self):
+        # Codex keeps ~/.codex/thread-writer-locks/<id>.lock while a window has the thread open.
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            (Path(directory) / 'proj').mkdir()
+            (Path(directory) / '.codex' / 'thread-writer-locks').mkdir(parents=True)
+            with closing(sqlite3.connect(Path(directory) / '.codex/state_5.sqlite')) as db, db:
+                db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT)')
+                db.executemany('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)', [(t, str(Path(directory) / 'proj'), t, 1, 'gpt', 0, 'vscode', None) for t in ('open', 'closed')])
+            (Path(directory) / '.codex/thread-writer-locks/open.lock').write_text('')
+            found = {i['id']: i.get('local_open') for i in native.discover() if i['provider'] == 'codex'}
+            self.assertEqual(found, {'open': True, 'closed': False})
+            self.assertTrue(native.codex_thread_open('open'))
+            self.assertFalse(native.codex_thread_open('closed'))
+
+    def test_codex_subagent_messages_citations_and_aborted_turns(self):
+        msg = lambda role, text, kind='message': {'type': 'response_item', 'payload': {'type': kind, **({'role': role} if role else {}),
+                                                  'content': [{'type': 'output_text' if role == 'assistant' else 'input_text', 'text': text}]}}
+        cited = 'Here is the plan.\n<oai-mem-citation>\n<citation_entries>\nMEMORY.md:1-2\n</citation_entries>\n</oai-mem-citation>'
+        rows = [msg('user', 'Review the cache'),
+                msg(None, 'Message Type: NEW_TASK Task name: /root/task3_cache_review Sender: /root Payload: ', 'agent_message'),
+                msg(None, 'Message Type: FINAL_ANSWER Task name: /root/task3_cache_review Sender: /root/task3 Payload: all good', 'agent_message'),
+                msg('assistant', cited),
+                {'type': 'event_msg', 'payload': {'type': 'task_complete', 'last_agent_message': 'Here is the plan.', 'completed_at': 1}},
+                msg('user', 'Go on'),
+                {'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': 't2', 'reason': 'interrupted'}},
+                msg('user', '<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>')]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rollout.jsonl'
+            path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            history = native.history({'provider': 'codex', 'native_path': str(path), 'native_id': 'x'})
+        self.assertEqual([(m['role'], m['text']) for m in history], [
+            ('user', 'Review the cache'), ('system', '派出子代理：task3_cache_review'), ('system', '子代理完成：task3_cache_review'),
+            ('assistant', 'Here is the plan.'), ('system', '本轮已完成'), ('user', 'Go on'), ('system', '本轮已中断')])
+        self.assertEqual(history[3]['phase'], 'final_answer')
+
+    def test_codex_titles_use_the_sidebar_name_and_one_line(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            (Path(directory) / 'proj').mkdir()
+            (Path(directory) / '.codex').mkdir()
+            with closing(sqlite3.connect(Path(directory) / '.codex/state_5.sqlite')) as db, db:
+                db.execute('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, updated_at INTEGER, model TEXT, archived INTEGER, source TEXT, rollout_path TEXT, name TEXT)')
+                db.executemany('INSERT INTO threads VALUES (?,?,?,?,?,?,?,?,?)', [
+                    ('named', str(Path(directory) / 'proj'), 'first prompt', 1, 'gpt', 0, 'vscode', None, '修复缓存'),
+                    ('long', str(Path(directory) / 'proj'), 'line one\nline two ' + 'x' * 300, 1, 'gpt', 0, 'vscode', None, None)])
+            titles = {i['id']: i['title'] for i in native.discover() if i['provider'] == 'codex'}
+        self.assertEqual(titles, {'named': '修复缓存', 'long': 'line one'})
+
     def test_home_scope(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
             self.assertIsNone(native.allowed_root('/tmp/unrelated'))
@@ -125,6 +249,499 @@ class NativeTests(unittest.TestCase):
                 ('assistant', '全部通过'),
             ])
 
+    def _gemini_store(self, directory, conv, indexed, rows, full=None):
+        """A fake Antigravity store: search index rows (step, role, text), the live transcript, and
+        transcript_full.jsonl with the same rows line for line. full {line: value} gives what is not cut
+        there: a string is the whole content, a dict replaces fields (such as raw tool_calls)."""
+        import sqlite3
+        base = Path(directory)
+        (base / 'conversations').mkdir(exist_ok=True)
+        native_path = base / 'conversations' / (conv + '.db')
+        native_path.write_text('')
+        with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS conversations_fts (conversation_id TEXT, chunk_index TEXT, user_body TEXT, agent_body TEXT, user_step_byte_offsets TEXT, agent_step_byte_offsets TEXT)')
+            bodies = {'user': b'', 'assistant': b''}
+            offsets = {'user': [], 'assistant': []}
+            for step, role, text in indexed:
+                offsets[role].append([step, len(bodies[role])])
+                bodies[role] += text.encode()
+            db.execute('INSERT INTO conversations_fts VALUES (?,?,?,?,?,?)', (conv, '0', bodies['user'].decode(), bodies['assistant'].decode(),
+                                                                             json.dumps(offsets['user']), json.dumps(offsets['assistant'])))
+        log_dir = base / 'brain' / conv / '.system_generated' / 'logs'
+        log_dir.mkdir(parents=True)
+        (log_dir / 'transcript.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows), encoding='utf-8')
+        if full:
+            whole = [{**{k: v for k, v in r.items() if k != 'truncated_fields'},
+                      **((full[i] if isinstance(full[i], dict) else {'content': full[i]}) if i in full else {})} for i, r in enumerate(rows)]
+            (log_dir / 'transcript_full.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in whole), encoding='utf-8')
+        return {'id': conv, 'native_id': conv, 'provider': 'gemini', 'native_path': str(native_path), 'messages': []}
+
+    def test_gemini_history_reads_every_step_from_the_transcript(self):
+        # The search index keeps only each turn's text; the transcript also has the tool calls and
+        # the notes Gemini writes between them, so it is the source whenever it exists.
+        def user(step, text):
+            return {'step_index': step, 'type': 'USER_INPUT', 'content': f'<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x'}
+        def plan(step, text=None, tools=(), **extra):
+            return {'step_index': step, 'type': 'PLANNER_RESPONSE', **({'content': text} if text else {}),
+                    **({'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': t}} for t in tools]} if tools else {}), **extra}
+        rows = [
+            user(0, '跑测试'),
+            plan(1, '先看一下目录', tools=['ls']),
+            {'step_index': 2, 'type': 'GENERIC', 'content': 'Command output:\nREADME.md'},
+            plan(3, '再跑测试', tools=['pytest -q', 'git status']),
+            {'step_index': 4, 'type': 'SYSTEM_MESSAGE', 'content': 'not for the page'},
+            plan(5, '我想一下'),
+            plan(6, '全部通过'),
+            user(7, '写个总结'),
+            plan(8, '总结的开头', truncated_fields=['content']),
+            {'step_index': 9, 'type': 'ERROR_MESSAGE', 'content': '额度用完了'},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-full', [(0, 'user', '跑测试'), (6, 'assistant', '全部通过'),
+                                                              (7, 'user', '写个总结'), (8, 'assistant', '总结的开头')], rows,
+                                      {8: '总结的开头……以及完整的结尾'})
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('user', None, '跑测试'),
+            ('assistant', 'commentary', '先看一下目录'),
+            ('command', 'command', '$ ls'),
+            ('assistant', 'commentary', '再跑测试'),
+            ('command', 'command', '$ pytest -q'),
+            ('command', 'command', '$ git status'),
+            ('assistant', 'commentary', '我想一下'),
+            ('assistant', 'final_answer', '全部通过'),
+            ('user', None, '写个总结'),
+            ('assistant', 'final_answer', '总结的开头……以及完整的结尾'),
+            ('system', 'turn_failed', '额度用完了'),
+        ])
+
+    def test_gemini_history_keeps_steps_whose_numbers_repeat(self):
+        # A background task's notice is filed under the step that started the task, so later rows
+        # reuse step numbers. Both rows happened: keep every row in file order with its own id.
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n训练\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '已在后台启动', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': 'sbatch train.sh'}}]},
+                {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '先做别的'},
+                {'step_index': 2, 'type': 'SYSTEM_MESSAGE', 'content': 'task-1 finished'},
+                {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'content': '训练完成了'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-repeat', [], rows)
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['id'], m['phase'], m['text']) for m in messages], [
+            ('gem-repeat:line:0', None, '训练'),
+            ('gem-repeat:line:1', 'commentary', '已在后台启动'),
+            ('gem-repeat:line:1:tool:0', 'command', '$ sbatch train.sh'),
+            ('gem-repeat:line:2', 'commentary', '先做别的'),
+            ('gem-repeat:line:4', 'final_answer', '训练完成了'),
+        ])
+
+    def test_gemini_history_restores_truncated_prompts_and_matches_the_bridge_copy(self):
+        # Long prompts are cut in transcript.jsonl as well; the bridge keeps its own copy of turns it
+        # ran, which must replace that turn even when only whitespace or zero-width spaces differ.
+        prompt = '接续说明\n' + '很长的上下文' * 50 + '​'
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': f'<USER_REQUEST>\n{prompt[:20]}\n<truncated 900 bytes>\n</USER_REQUEST>',
+                 'truncated_fields': ['content']},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '好的'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-long', [], rows,
+                                      {0: f'<USER_REQUEST>\n{prompt.replace(chr(0x200b), "")}  \n</USER_REQUEST>'})
+            self.assertEqual(native.gemini_history(item)[0]['text'], prompt.replace('​', '').strip())
+            item['messages'] = [{'id': 'j:user', 'role': 'user', 'text': prompt},
+                                {'id': 'j:reply', 'role': 'assistant', 'text': '好的', 'phase': 'final_answer'}]
+            self.assertEqual([m['id'] for m in native.gemini_history(item)], ['j:user', 'j:reply'])
+
+    def test_gemini_history_unquotes_tool_arguments(self):
+        # transcript.jsonl stores each tool argument as a JSON-encoded string.
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n看一下\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                    {'name': 'read_file', 'args': {'Path': '"/etc/hostname"'}},
+                    {'name': 'run_command', 'args': {'CommandLine': '"echo \\"hi\\""', 'WaitMsBeforeAsync': '5000'}},
+                    {'name': 'run_command', 'args': {'CommandLine': 'plain text'}}]}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-args', [], rows)
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'],
+                         ['▶ read_file · hostname', '$ echo "hi"', '$ plain text'])
+
+    def test_gemini_history_takes_cut_tool_arguments_whole_from_the_full_transcript(self):
+        # A long argument (a file being written) is cut in transcript.jsonl; transcript_full.jsonl
+        # keeps the tool call whole, with its arguments as they are rather than JSON-encoded.
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n写个脚本\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'truncated_fields': ['tool_calls'], 'tool_calls': [
+                    {'name': 'run_command', 'args': {'CommandLine': '"\\"/venv/bin/python\\" audit.py\n<truncated 900 bytes>'}}]}]
+        whole_calls = [{'name': 'run_command', 'args': {'CommandLine': '"/venv/bin/python" audit.py --all'}}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-cut-args', [], rows, {1: {'tool_calls': whole_calls}})
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'command'], ['$ "/venv/bin/python" audit.py --all'])
+
+    def test_gemini_history_drops_prompt_and_note_steps_the_bridge_once_saved_as_commands(self):
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n跑一下\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '好了'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-old', [], rows)
+            item['messages'] = [{'id': 'j:user', 'role': 'user', 'text': '跑一下'},
+                                {'id': 'j:cmd:0', 'role': 'command', 'phase': 'command', 'text': '▶ user_input'},
+                                {'id': 'j:cmd:1', 'role': 'command', 'phase': 'command', 'text': '▶ system_message'},
+                                {'id': 'j:cmd:2', 'role': 'command', 'phase': 'command', 'text': '▶ read_file'},
+                                # Gemini's own progress bookkeeping, which history leaves out
+                                {'id': 'j:cmd:4', 'role': 'command', 'phase': 'command', 'text': '▶ update_focus'},
+                                {'id': 'j:cmd:5', 'role': 'command', 'phase': 'command', 'text': '▶ update_steps'},
+                                {'id': 'j:step:3', 'role': 'assistant', 'phase': 'final_answer', 'text': '好了'}]
+            self.assertEqual([m['id'] for m in native.gemini_history(item)], ['j:user', 'j:cmd:2', 'j:step:3'])
+
+    def _turn_rows(self, *turns):
+        """Transcript rows for turns given as (prompt, reply)."""
+        rows, step = [], 0
+        for prompt, reply in turns:
+            rows.append({'step_index': step, 'type': 'USER_INPUT', 'content': f'<USER_REQUEST>\n{prompt}\n</USER_REQUEST>'})
+            rows.append({'step_index': step + 1, 'type': 'PLANNER_RESPONSE', 'content': reply})
+            step += 2
+        return rows
+
+    @staticmethod
+    def _web_turn(job, prompt, reply=None, failed=None):
+        turn = [{'id': job + ':user', 'role': 'user', 'text': prompt}]
+        if reply:
+            turn.append({'id': job + ':step:1', 'role': 'assistant', 'phase': 'final_answer', 'text': reply})
+        turn.append({'id': job + ':end', 'role': 'system', 'phase': 'turn_failed' if failed else 'turn_completed', 'text': failed or '本轮已完成'})
+        return turn
+
+    def test_gemini_history_places_each_web_turn_where_it_happened(self):
+        # Web turns replace their transcript turns one by one: terminal turns between them stay in place,
+        # and a web turn agy never recorded (it failed first) sits next to the web turns around it.
+        rows = self._turn_rows(('网页一', '一的回复'), ('终端', '终端回复'), ('网页二', '二的回复'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-mix', [], rows)
+            item['messages'] = (self._web_turn('a', '网页一', '一（桥接）') + self._web_turn('f', '没送到', failed='AI 执行未成功')
+                                + self._web_turn('b', '网页二', '二（桥接）'))
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], [
+            '网页一', '一（桥接）', '本轮已完成', '终端', '终端回复', '没送到', 'AI 执行未成功', '网页二', '二（桥接）', '本轮已完成'])
+
+    def test_gemini_history_keeps_a_failed_try_before_its_resend(self):
+        rows = self._turn_rows(('跑实验', '跑完了'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-resend', [], rows)
+            item['messages'] = self._web_turn('f', '跑实验', failed='AI 执行未成功') + self._web_turn('r', '跑实验', '跑完了（桥接）')
+            messages = native.gemini_history(item)
+        self.assertEqual([m['id'] for m in messages], ['f:user', 'f:end', 'r:user', 'r:step:1', 'r:end'])
+
+    def test_gemini_history_web_turn_then_terminal_turn(self):
+        rows = self._turn_rows(('网页', '网页回复'), ('终端', '终端回复'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-web-term', [], rows)
+            item['messages'] = self._web_turn('a', '网页', '网页回复（桥接）')
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['网页', '网页回复（桥接）', '本轮已完成', '终端', '终端回复'])
+
+    def test_gemini_history_never_pairs_a_failed_web_turn_with_an_older_same_prompt(self):
+        # A failed web "继续" has nothing in the transcript; it must not replace a terminal "继续" from before.
+        rows = self._turn_rows(('继续', '终端的回复'), ('看看结果', '结果'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-again', [], rows)
+            item['messages'] = self._web_turn('f', '继续', failed='AI 执行未成功')
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['继续', '终端的回复', '看看结果', '结果', '继续', 'AI 执行未成功'])
+
+    def test_gemini_history_pairs_web_turns_agy_recorded_before_any_reply(self):
+        # agy writes the prompt before it answers: a turn that failed, was stopped while thinking, or is
+        # still running has a transcript turn too, and must replace it rather than show twice.
+        prompt = lambda text: {'step_index': 0, 'type': 'USER_INPUT', 'content': f'<USER_REQUEST>\n{text}\n</USER_REQUEST>'}
+        first = self._turn_rows(('一', '一回'))
+        cases = {
+            'quota': ([prompt('二'), {'step_index': 1, 'type': 'ERROR_MESSAGE', 'content': '额度用完了'}],
+                      self._web_turn('b', '二', failed='AI 执行未成功：额度用完了')),
+            'stopped': ([prompt('二')], self._web_turn('b', '二')[:1] + [{'id': 'b:end', 'role': 'system', 'phase': 'turn_interrupted', 'text': '已停止'}]),
+            'running': ([prompt('二'), {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"sleep 100"'}}]}],
+                        self._web_turn('b', '二')[:1]),
+        }
+        for name, (rows, web) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                item = self._gemini_store(directory, 'gem-' + name, [], first + rows)
+                item['messages'] = self._web_turn('a', '一', '一回（桥接）') + web
+                users = [m['text'] for m in native.gemini_history(item) if m['role'] == 'user']
+                self.assertEqual(users, ['一', '二'])
+
+    def test_gemini_history_keeps_a_terminal_reply_when_the_same_web_prompt_never_ran(self):
+        rows = self._turn_rows(('看看结果', '结果'), ('继续', '终端的回复'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-again2', [], rows)
+            item['messages'] = self._web_turn('f', '继续', failed='AI 执行未成功')
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['看看结果', '结果', '继续', '终端的回复', '继续', 'AI 执行未成功'])
+
+    def test_gemini_pending_question_is_the_question_of_the_current_turn(self):
+        ask = lambda q: {'name': 'ask_question', 'args': {'questions': json.dumps([{'question': q, 'options': 3}], ensure_ascii=False)}}
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            base.mkdir(parents=True)
+            self._gemini_store(str(base), 'gem-par', [], [
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n一\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [ask('旧问题？')]},
+                {'step_index': 2, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n二\n</USER_REQUEST>'},
+                {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'tool_calls': [ask('现在的问题？'), {'name': 'run_command', 'args': {'CommandLine': '"ls"'}}]}])
+            self._gemini_store(str(base), 'gem-none', [], [
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n一\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [ask('旧问题？')]},
+                {'step_index': 2, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n二\n</USER_REQUEST>'},
+                {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"ls"'}}]}])
+            self.assertEqual(native.gemini_pending_question('gem-par')['text'], 'Gemini 提问：现在的问题？\n（网页上无法作答，Gemini 会自行继续）')
+            self.assertIsNone(native.gemini_pending_question('gem-none'), "an earlier turn's question is not this step's")
+
+    def test_gemini_history_leaves_out_failed_web_tries_on_a_desktop_session(self):
+        rows = self._turn_rows(('桌面', '桌面回复'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-desk', [], rows)
+            item['desktop_only'] = True
+            item['messages'] = self._web_turn('f', '网页试了一下', failed='trajectory not found')
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['桌面', '桌面回复'])
+
+    def test_gemini_history_shows_only_the_typed_part_of_a_handoff_prompt(self):
+        prompt = '【接续说明】这是从 Antigravity（VS Code）会话「旧」接续的新会话。\n原会话最后一条回复：很长\n\n---\n新消息：\n再采一批数据'
+        rows = self._turn_rows((prompt, '好的'), ('后来在终端', '嗯'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-handoff', [], rows)
+            self.assertEqual([m['text'] for m in native.gemini_history(item) if m['role'] == 'user'], ['再采一批数据', '后来在终端'])
+            item['messages'] = self._web_turn('j', prompt, '好的（桥接）')
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['再采一批数据', '好的（桥接）', '本轮已完成', '后来在终端', '嗯'])
+        self.assertTrue(all('prompt' not in m for m in messages))
+
+    def test_gemini_history_drops_a_saved_bubble_that_only_joins_the_turns_replies(self):
+        # Before 2026-12-06 the bridge saved agy's joined response as one more reply; a lone :final stays.
+        rows = self._turn_rows(('跑', '已完成'), ('再跑', '好'))
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-final', [], rows)
+            item['messages'] = [
+                {'id': 'a:user', 'role': 'user', 'text': '跑'},
+                {'id': 'a:step:1', 'role': 'assistant', 'phase': 'commentary', 'text': '开始'},
+                {'id': 'a:step:3', 'role': 'assistant', 'phase': 'commentary', 'text': '已完成'},
+                {'id': 'a:final', 'role': 'assistant', 'phase': 'final_answer', 'text': '开始\n已完成'},
+                {'id': 'b:user', 'role': 'user', 'text': '再跑'},
+                {'id': 'b:final', 'role': 'assistant', 'phase': 'final_answer', 'text': '好'}]
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['id'], m.get('phase')) for m in messages],
+                         [('a:user', None), ('a:step:1', 'commentary'), ('a:step:3', 'final_answer'), ('b:user', None), ('b:final', 'final_answer')])
+
+    def test_gemini_history_marks_only_a_last_error_as_a_failed_turn(self):
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n查一下\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'ERROR_MESSAGE', 'content': 'API error (attempt 1) 503'},
+                {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '查到了'},
+                {'step_index': 3, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n再查\n</USER_REQUEST>'},
+                {'step_index': 4, 'type': 'ERROR_MESSAGE', 'content': '额度用完了'}]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, 'gem-err', [], rows))
+        self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('user', None, '查一下'), ('system', None, 'API error (attempt 1) 503'), ('assistant', 'final_answer', '查到了'),
+            ('user', None, '再查'), ('system', 'turn_failed', '额度用完了')])
+
+    def test_gemini_history_shows_questions_gemini_asks(self):
+        questions = [{'question': '搭建哪部分？', 'options': ['本机环境', '远端沙箱'], 'is_multi_select': False}]
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n搭环境\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'ask_question', 'args': {'questions': json.dumps(questions, ensure_ascii=False)}}]},
+                {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '没有选，我先按本机来'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-ask', [], rows)
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('user', None, '搭环境'),
+            ('assistant', 'commentary', 'Gemini 提问：搭建哪部分？\n- 本机环境\n- 远端沙箱\n（网页上无法作答，Gemini 会自行继续）'),
+            ('assistant', 'final_answer', '没有选，我先按本机来')])
+
+    @staticmethod
+    def _notice(step, sender, content, priority='MESSAGE_PRIORITY_HIGH'):
+        """A SYSTEM_MESSAGE row: agy hands Gemini a background task's, a timer's or its own notice this way."""
+        return {'step_index': step, 'type': 'SYSTEM_MESSAGE', 'content': (
+            'The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important '
+            f'information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T23:01:35Z sender={sender} '
+            f'priority={priority} content={content}\n</SYSTEM_MESSAGE>')}
+
+    def test_gemini_history_shows_background_notices_and_compaction_as_notes(self):
+        # A notice wakes Gemini up without a prompt: it shows as a one-line note, like Claude's, and the reply Gemini
+        # gives to it ends that notice's part rather than being a note within the turn before. A compaction ends nothing.
+        conv = 'gem-notice'
+        rows = [
+            {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n后台跑一下\n</USER_REQUEST>'},
+            {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"sleep 8; echo bg-done"'}}]},
+            {'step_index': 2, 'type': 'GENERIC', 'content': f'Created At: 2026-12-06T07:01:25+08:00\nTool is running as a background task with task id: '
+                                                             f'{conv}/task-2\nTask Description: sleep 8; echo bg-done\nTask logs are available at: file:///x/task-2.log'},
+            {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'content': '已启动'},
+            self._notice(4, f'{conv}/task-2', f'Task id "{conv}/task-2" finished with result:\nDuration: 8s\nCommand exited with code 0.\n\n'
+                                              'Command output:\nbg-done\r\n\nLog: file:///x/task-2.log'),
+            {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'content': '看一下日志', 'tool_calls': [{'name': 'read_file', 'args': {'Path': '"/x/task-2.log"'}}]},
+            {'step_index': 6, 'type': 'PLANNER_RESPONSE', 'content': '后台命令完成了'},
+            self._notice(6, f'{conv}/task-9', 'Check whether the job finished.\nIf not, check again.'),
+            {'step_index': 7, 'type': 'PLANNER_RESPONSE', 'content': '还在跑'},
+            {'step_index': 8, 'type': 'CHECKPOINT', 'content': '# Resuming from a compaction\n\nYou are continuing work on the task described above'},
+            {'step_index': 9, 'type': 'PLANNER_RESPONSE', 'content': '接着检查'},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
+        self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('user', None, '后台跑一下'),
+            ('command', 'command', '$ sleep 8; echo bg-done'),
+            ('assistant', 'final_answer', '已启动'),
+            ('system', None, '后台任务完成：sleep 8; echo bg-done'),
+            ('assistant', 'commentary', '看一下日志'),
+            ('command', 'command', '▶ read_file · task-2.log'),
+            ('assistant', 'final_answer', '后台命令完成了'),
+            ('system', None, '定时检查：Check whether the job finished.'),
+            ('assistant', 'commentary', '还在跑'),
+            ('system', None, '对话较长，已自动压缩上下文'),
+            ('assistant', 'final_answer', '接着检查'),
+        ])
+        self.assertEqual([m['id'] for m in messages if m['role'] == 'system'], [f'{conv}:line:4', f'{conv}:line:7', f'{conv}:line:9'])
+        self.assertTrue(all(not key.startswith('_') for m in messages for key in m))
+
+    def test_gemini_history_notice_texts(self):
+        conv = 'gem-notices'
+        notices = [
+            (f'{conv}/task-7', f'Task id "{conv}/task-7" finished with result:\nDuration: 1m2s\nCommand exited with code 1.\n\nCommand output:\nboom',
+             'MESSAGE_PRIORITY_HIGH', '后台任务失败（退出码 1）：task-7'),
+            (f'{conv}/task-8', f'Task id "{conv}/task-8" finished with result:\nThe tool\'s output was truncated due to being too long.\n\n'
+                               'Here is a preview with the middle of the output truncated:\nDuration: 22s\nCommand exited with code 0.\n',
+             'MESSAGE_PRIORITY_HIGH', '后台任务完成：task-8'),
+            (f'{conv}/task-16', f'Task id "{conv}/task-16" was canceled with result:\nTool execution was canceled\nLog: file:///x/task-16.log',
+             'MESSAGE_PRIORITY_LOW', '后台任务已取消：task-16'),
+            (f'{conv}/task-20', 'Background command is still running after 180s: python train.py --epochs 3\nmore',
+             'MESSAGE_PRIORITY_HIGH', '后台任务仍在运行（180s）：python train.py --epochs 3'),
+            ('system', '[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent '
+                       'to continue working, it needs to be revived by sending it a new message.', 'MESSAGE_PRIORITY_LOW', '服务重启，后台任务已停止'),
+            ('system', '[Notice] All your background tasks have been stopped due to server restart. Interrupted subagents are being '
+                       'resumed automatically and may report back on their own.', 'MESSAGE_PRIORITY_NORMAL', '服务重启，后台任务已停止'),
+            ('system', '[Notice] The conversation has been idle for 30m with background tasks or subagents still running. You can check '
+                       'their status.', 'MESSAGE_PRIORITY_HIGH', '对话空闲 30m，仍有后台任务或子代理在运行'),
+            ('system', '[Notice] Something new happened.\nDetails.', 'MESSAGE_PRIORITY_LOW', '系统通知：Something new happened.'),
+            ('0c22f6ec-1111-2222-3333-444455556666', 'Completed both clean-room task families.\n\n### 1. Files', 'MESSAGE_PRIORITY_HIGH',
+             '子代理消息：Completed both clean-room task families.'),
+            (f'{conv}/task-30', 'Check ' + 'x' * 200, 'MESSAGE_PRIORITY_HIGH', '定时检查：Check ' + 'x' * 114 + '…'),
+        ]
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n跑\n</USER_REQUEST>'}]
+        rows += [self._notice(step, sender, content, priority) for step, (sender, content, priority, _) in enumerate(notices, 1)]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
+        self.assertEqual([m['text'] for m in messages if m['role'] == 'system'], [note for *_, note in notices])
+
+    def test_gemini_history_says_what_agy_tools_do(self):
+        # transcript.jsonl JSON-encodes each argument ("120", "\"status\""); the full transcript keeps them raw.
+        conv = 'gem-tools'
+        calls = [
+            ('manage_task', {'Action': '"status"', 'TaskId': f'"{conv}/task-89"'}, '▶ 后台任务 · 查看状态 · task-89'),
+            ('manage_task', {'Action': '"kill"', 'TaskId': f'"{conv}/task-90"'}, '▶ 后台任务 · 停止 · task-90'),
+            ('manage_task', {'Action': '"list"'}, '▶ 后台任务 · 列表'),
+            ('schedule', {'DurationSeconds': '120', 'Prompt': '"Check whether task-187 finished.\\nThen report."', 'TimerCondition': f'"{conv}/task-187"'},
+             '▶ 定时检查 · 120 秒后 · Check whether task-187 finished.'),
+            ('schedule', {'DurationSeconds': 1200, 'Prompt': 'Check job 3470'}, '▶ 定时检查 · 20 分钟后 · Check job 3470'),
+            ('invoke_subagent', {'Prompt': '"You are an isolated author.\\nRules: none"', 'Role': '"Clean Task Author"', 'TypeName': '"self"'},
+             '▶ 派出子代理 · Clean Task Author · You are an isolated author.'),
+            ('manage_subagents', {'Action': '"list"'}, '▶ 子代理 · 列表'),
+            ('send_message', {'Message': '"Built the harness.\\n### Details"', 'Recipient': '"parent-conv"'}, '▶ 发送消息 · Built the harness.'),
+            ('update_focus', {'focus': '"Cloning the repo"'}, None),
+            ('update_steps', {'steps': '[{"status": "done", "title": "Clone"}]'}, None),
+            ('search_web', {'query': '"sub2api github"'}, '▶ search_web · sub2api github'),
+        ]
+        rows = [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n做事\n</USER_REQUEST>'},
+                {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': name, 'args': args} for name, args, _ in calls]}]
+        with tempfile.TemporaryDirectory() as directory:
+            messages = native.gemini_history(self._gemini_store(directory, conv, [], rows))
+        # Gemini's own progress bookkeeping is left out; the other rows keep the ids of their place in the call list.
+        self.assertEqual([(m['id'], m['text']) for m in messages if m['role'] == 'command'],
+                         [(f'{conv}:line:1:tool:{i}', text) for i, (_, _, text) in enumerate(calls) if text])
+
+    def test_gemini_history_fills_bare_command_rows_of_old_web_turns_from_the_transcript(self):
+        # Before 2026-12-06 the bridge saved each tool step of a web turn by name only ("▶ run_command") and saved agy's
+        # notices as "▶ system_message". The paired transcript turn has the same steps in the same order: fill those rows
+        # in and keep their ids. Rows with content, and turns whose steps do not line up, stay as they are.
+        conv = 'gem-bare'
+        ask = {'name': 'ask_question', 'args': {'questions': json.dumps([{'question': '用哪个？', 'options': ['甲', '乙']}], ensure_ascii=False)}}
+        rows = [
+            {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n看看\n</USER_REQUEST>'},
+            self._notice(1, 'system', '[Notice] All your background tasks have been stopped due to server restart.', 'MESSAGE_PRIORITY_NORMAL'),
+            {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '先看看', 'tool_calls': [
+                {'name': 'update_focus', 'args': {'focus': '"Looking around"'}},
+                {'name': 'run_command', 'args': {'CommandLine': '"ls"'}}, {'name': 'read_file', 'args': {'Path': '"/a/b.txt"'}}]},
+            {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                {'name': 'manage_task', 'args': {'Action': '"status"', 'TaskId': f'"{conv}/task-3"'}}, ask]},
+            {'step_index': 8, 'type': 'PLANNER_RESPONSE', 'content': '看完了'},
+            {'step_index': 9, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n再看\n</USER_REQUEST>'},
+            {'step_index': 10, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"pwd"'}}]},
+            {'step_index': 12, 'type': 'PLANNER_RESPONSE', 'content': '好了'},
+            {'step_index': 13, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n停掉\n</USER_REQUEST>'},
+            {'step_index': 14, 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+                {'name': 'run_command', 'args': {'CommandLine': '"ls -la"'}}, {'name': 'manage_task', 'args': {'Action': '"kill"', 'TaskId': f'"{conv}/task-4"'}}]},
+            {'step_index': 17, 'type': 'PLANNER_RESPONSE', 'content': '停了'},
+        ]
+        def cmd(job, step, text):
+            return {'id': f'{job}:cmd:{step}', 'role': 'command', 'phase': 'command', 'text': text}
+        def reply(job, step, text, phase='final_answer'):
+            return {'id': f'{job}:step:{step}', 'role': 'assistant', 'phase': phase, 'text': text}
+        def end(job):
+            return {'id': f'{job}:end', 'role': 'system', 'phase': 'turn_completed', 'text': '本轮已完成'}
+        own = ([{'id': 'a:user', 'role': 'user', 'text': '看看'}, cmd('a', 0, '▶ user_input'), cmd('a', 1, '▶ system_message'),
+                reply('a', 2, '先看看', 'commentary'), cmd('a', 3, '▶ update_focus'), cmd('a', 4, '▶ run_command'), cmd('a', 5, '▶ read_file'),
+                cmd('a', 6, '▶ manage_task'), cmd('a', 7, '▶ unknown'), reply('a', 8, '看完了'), end('a')]
+               + [{'id': 'b:user', 'role': 'user', 'text': '再看'}, cmd('b', 1, '▶ run_command'), cmd('b', 2, '▶ run_command'),
+                  reply('b', 3, '好了'), end('b')]
+               + [{'id': 'c:user', 'role': 'user', 'text': '停掉'}, cmd('c', 1, '$ ls -la\ntotal 0'), cmd('c', 2, '▶ manage_task'),
+                  reply('c', 3, '停了'), end('c')])
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, conv, [], rows)
+            item['messages'] = own
+            messages = native.gemini_history(item)
+        self.assertEqual([(m['id'], m['role'], m.get('phase'), m['text']) for m in messages], [
+            ('a:user', 'user', None, '看看'),
+            ('a:cmd:1', 'system', None, '服务重启，后台任务已停止'),
+            ('a:step:2', 'assistant', 'commentary', '先看看'),
+            ('a:cmd:4', 'command', 'command', '$ ls'),
+            ('a:cmd:5', 'command', 'command', '▶ read_file · b.txt'),
+            ('a:cmd:6', 'command', 'command', '▶ 后台任务 · 查看状态 · task-3'),
+            ('a:cmd:7', 'assistant', 'commentary', 'Gemini 提问：用哪个？\n- 甲\n- 乙\n（网页上无法作答，Gemini 会自行继续）'),
+            ('a:step:8', 'assistant', 'final_answer', '看完了'),
+            ('a:end', 'system', 'turn_completed', '本轮已完成'),
+            ('b:user', 'user', None, '再看'),
+            ('b:cmd:1', 'command', 'command', '▶ run_command'),
+            ('b:cmd:2', 'command', 'command', '▶ run_command'),
+            ('b:step:3', 'assistant', 'final_answer', '好了'),
+            ('b:end', 'system', 'turn_completed', '本轮已完成'),
+            ('c:user', 'user', None, '停掉'),
+            ('c:cmd:1', 'command', 'command', '$ ls -la\ntotal 0'),
+            ('c:cmd:2', 'command', 'command', '▶ 后台任务 · 停止 · task-4'),
+            ('c:step:3', 'assistant', 'final_answer', '停了'),
+            ('c:end', 'system', 'turn_completed', '本轮已完成'),
+        ])
+        self.assertTrue(all(not key.startswith('_') for m in messages for key in m))
+        self.assertEqual(own[2]['text'], '▶ system_message', 'the thread record itself is not changed')
+
+    def test_gemini_history_takes_steps_before_the_transcript_from_the_index(self):
+        rows = [{'step_index': 4, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n第二轮\n</USER_REQUEST>'},
+                {'step_index': 5, 'type': 'PLANNER_RESPONSE', 'content': '第二轮回复'}]
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, 'gem-cut', [(0, 'user', '第一轮'), (3, 'assistant', '第一轮回复'),
+                                                             (4, 'user', '第二轮'), (5, 'assistant', '第二轮回复')], rows)
+            messages = native.gemini_history(item)
+        self.assertEqual([m['text'] for m in messages], ['第一轮', '第一轮回复', '第二轮', '第二轮回复'])
+
+    def test_gemini_discover_titles_untitled_conversations_with_their_first_prompt(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            project = Path(directory) / 'proj'
+            project.mkdir()
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            (base / 'conversations').mkdir(parents=True)
+            with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+                db.execute('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, status TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)')
+                for conv, title in [('gem-named', 'Named'), ('gem-untitled', ''), ('gem-empty', '')]:
+                    (base / 'conversations' / (conv + '.db')).write_text('')
+                    db.execute('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)',
+                               (conv, title, json.dumps([project.as_uri()]), 'CASCADE_RUN_STATUS_IDLE', '2026-12-05T02:56:12Z', '', 0))
+            log_dir = base / 'brain' / 'gem-untitled' / '.system_generated' / 'logs'
+            log_dir.mkdir(parents=True)
+            (log_dir / 'transcript.jsonl').write_text(json.dumps(
+                {'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n搭建 gym 环境\n第二行\n</USER_REQUEST>'}, ensure_ascii=False) + '\n')
+            found = {item['id']: item['title'] for item in native.gemini_discover()}
+        self.assertEqual(found, {'gem-named': 'Named', 'gem-untitled': '搭建 gym 环境', 'gem-empty': 'Gemini 会话'})
+
     def _codex_discover(self, threads, turns):
         """Run discover() over a fake Codex home. threads: {id: updated_at}."""
         import sqlite3
@@ -181,6 +798,72 @@ class NativeTests(unittest.TestCase):
             # The agy CLI cannot resume conversations saved by the Antigravity desktop app.
             self.assertTrue(found['desk-1']['desktop_only'])
             self.assertFalse(found['cli-1']['desktop_only'])
+
+    def test_gemini_discover_stops_showing_a_long_quiet_conversation_as_running(self):
+        # The desktop app or a terminal agy that went away can leave a conversation marked running. agy writes the
+        # transcript at every step, so one that neither it nor the summary has changed in hours has stopped.
+        import sqlite3
+        now = time.time()
+        conversations = [('recent', 'RUNNING', 30 * 60, None), ('pending', 'PENDING', 60, None), ('stale', 'RUNNING', 3 * 3600, 3 * 3600),
+                         ('writing', 'RUNNING', 3 * 3600, 60), ('idle', 'IDLE', 60, None)]
+        with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+            project = Path(directory) / 'proj'
+            project.mkdir()
+            base = Path(directory) / '.gemini' / 'antigravity-cli'
+            (base / 'conversations').mkdir(parents=True)
+            with closing(sqlite3.connect(base / 'conversation_summaries.db')) as db, db:
+                db.execute('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, status TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)')
+                for conv, status, age, written in conversations:
+                    (base / 'conversations' / (conv + '.db')).write_text('')
+                    db.execute('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?)',
+                               (conv, conv, json.dumps([project.as_uri()]), 'CASCADE_RUN_STATUS_' + status,
+                                time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - age)), '', 0))
+                    if written is not None:
+                        log_dir = base / 'brain' / conv / '.system_generated' / 'logs'
+                        log_dir.mkdir(parents=True)
+                        (log_dir / 'transcript.jsonl').write_text('')
+                        os.utime(log_dir / 'transcript.jsonl', (now - written, now - written))
+            found = {item['id']: item['external_active'] for item in native.gemini_discover()}
+        self.assertEqual(found, {'recent': True, 'pending': True, 'stale': False, 'writing': True, 'idle': False})
+
+    def test_sessions_open_on_the_computer_come_from_claude_codes_own_registry(self):
+        # ~/.claude/sessions/<pid>.json lists the processes that have a session open. A live process other than the
+        # bridge's own `claude -p` runs means the session is open on the computer; busy if it says so or just wrote.
+        import subprocess
+        def start_time(pid):
+            return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+        child = subprocess.Popen(['sleep', '30'])  # stands for a run this bridge started
+        try:
+            with tempfile.TemporaryDirectory() as directory, patch.object(native, 'HOME', Path(directory)):
+                home = Path(directory)
+                (home / 'proj').mkdir()
+                sessions = home / '.claude' / 'projects' / 'p'
+                sessions.mkdir(parents=True)
+                ids = {name: f'{n}{n}{n}{n}{n}{n}{n}{n}-1111-1111-1111-111111111111' for n, name in enumerate(
+                    ['idle', 'busy', 'bridge', 'gone', 'reused', 'closed'], 1)}
+                for sid in ids.values():
+                    (sessions / f'{sid}.jsonl').write_text(json.dumps({'type': 'user', 'cwd': str(home / 'proj'), 'message': {'content': 'hi'}}) + '\n')
+                old = time.time() - 600
+                for name, sid in ids.items():
+                    if name != 'closed':
+                        os.utime(sessions / f'{sid}.jsonl', (old, old))
+                registry = home / '.claude' / 'sessions'
+                registry.mkdir()
+                me = os.getpid()
+                entries = {'idle': (me, start_time(me), 'idle'), 'busy': (me, start_time(me), 'busy'),
+                           'bridge': (child.pid, start_time(child.pid), 'busy'), 'gone': (2 ** 22 + 7, '1', 'busy'),
+                           'reused': (me, '1', 'busy')}
+                for name, (pid, start, status) in entries.items():
+                    (registry / f'{name}.json').write_text(json.dumps({'pid': pid, 'sessionId': ids[name], 'procStart': start, 'status': status}))
+                # The bridge is the parent of its own runs; here that is this test process.
+                found = {item['native_id']: item for item in native.discover() if item['provider'] == 'claude'}
+            flags = {name: (found[sid].get('local_open', False), found[sid]['external_active']) for name, sid in ids.items()}
+            self.assertEqual(flags, {'idle': (True, False), 'busy': (True, True), 'bridge': (False, False),
+                                     'gone': (False, False), 'reused': (False, False),
+                                     'closed': (False, False)})  # written just now, but no process has it open
+        finally:
+            child.kill()
+            child.wait()
 
     def test_discover_skips_claude_and_codex_sessions_whose_project_folder_was_deleted(self):
         import sqlite3
@@ -301,7 +984,28 @@ class NativeTests(unittest.TestCase):
                 handle.write(json.dumps({'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '实时回复'}) + '\n')
             gmsgs, greset = native.tail_native(gitem, gstate)
             self.assertFalse(greset)
-            self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:step:1', 'assistant', '实时回复')])
+            self.assertEqual([(m['id'], m['role'], m['text']) for m in gmsgs], [('g1:line:1', 'assistant', '实时回复')])
+
+    def test_tail_native_shows_gemini_notices_as_history_does(self):
+        conv = 'gem-tail'
+        with tempfile.TemporaryDirectory() as directory:
+            item = self._gemini_store(directory, conv, [], [{'step_index': 0, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\nhi\n</USER_REQUEST>'}])
+            transcript = Path(directory) / 'brain' / conv / '.system_generated' / 'logs' / 'transcript.jsonl'
+            def append(*rows):
+                with transcript.open('a', encoding='utf-8') as handle:
+                    handle.write(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows))
+            state = {}
+            self.assertEqual(native.tail_native(item, state), ([], False))
+            append({'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"make"'}},
+                                                                                 {'name': 'update_focus', 'args': {'focus': '"Building"'}}]},
+                   {'step_index': 2, 'type': 'GENERIC', 'content': f'Tool is running as a background task with task id: {conv}/task-2\nTask Description: make\n'})
+            self.assertEqual([m['text'] for m in native.tail_native(item, state)[0]], ['$ make'])
+            # The task started in an earlier poll: its notice still names the command.
+            append(self._notice(3, f'{conv}/task-2', f'Task id "{conv}/task-2" finished with result:\nCommand exited with code 0.'))
+            messages, reset = native.tail_native(item, state)
+            self.assertFalse(reset)
+            self.assertEqual(messages, [{'id': f'{conv}:line:3', 'role': 'system', 'phase': None, 'text': '后台任务完成：make'}])
+            self.assertEqual(messages, [m for m in native.gemini_history(item) if m['role'] == 'system'])
 
 
 def claude_row(uid, parent, role='assistant', text=None, stop=None, **extra):
@@ -353,6 +1057,167 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         result = native.history(self.item)
         self.assertEqual([m['id'] for m in result], ['u1', 'a1', 'a2', 'u2', 'a3'])
         self.assertEqual([m['phase'] for m in result], [None, 'commentary', 'final_answer', None, 'final_answer'])
+
+    def test_rows_claude_code_writes_itself_show_as_short_system_lines(self):
+        # Background task notices and context compaction summaries are stored as user rows,
+        # but the user never typed them: they become one-line system notes.
+        notice = ('<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n'
+                  '<summary>Agent "Fix the sidebar" finished</summary>\n<result>' + 'report ' * 400 + '</result>\n</task-notification>')
+        stopped = ('<task-notification>\n<task-id>a1</task-id>\n<task-id>a2</task-id>\n<status>stopped</status>\n'
+                   "<summary>2 background agents didn't finish</summary>\n</task-notification>")
+        rows = [claude_row('u1', None, 'user', 'Question'),
+                claude_row('a1', 'u1', text='Working', stop='end_turn'),
+                claude_row('n1', 'a1', 'user', notice, origin={'kind': 'task-notification'}),
+                claude_row('n2', 'n1', 'user', stopped),
+                claude_row('c1', 'n2', 'user', 'This session is being continued from a previous conversation. ' * 300,
+                           isCompactSummary=True, isVisibleInTranscriptOnly=True),
+                claude_row('x1', 'c1', 'user', '<command-name>/compact</command-name>'),
+                claude_row('u2', 'x1', 'user', 'Next question'),
+                claude_row('a2', 'u2', text='Answer', stop='end_turn')]
+        self.path.write_bytes(jsonl(*rows[:3]))
+        self.assertMatchesFullRead()
+        self.append(jsonl(*rows[3:]))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['role'], m['text'], m['phase']) for m in result], [
+            ('u1', 'user', 'Question', None), ('a1', 'assistant', 'Working', 'final_answer'),
+            ('n1', 'system', '后台任务已完成：Fix the sidebar', None),
+            ('n2', 'system', '后台任务已停止 · 2 个', None),
+            ('c1', 'system', '对话较长，已自动压缩上下文', None),
+            ('u2', 'user', 'Next question', None), ('a2', 'assistant', 'Answer', 'final_answer')])
+        # A live tail of the same rows shows the same notes.
+        state = {}
+        self.path.write_bytes(jsonl(rows[0]))
+        native.tail_native({**self.item, 'id': 's'}, state)
+        self.append(jsonl(*rows[1:]))
+        tail, reset = native.tail_native({**self.item, 'id': 's'}, state)
+        self.assertFalse(reset)
+        self.assertEqual([(m['id'], m['role'], m['text']) for m in tail],
+                         [(m['id'], m['role'], m['text']) for m in result[1:]])
+        # A session that starts with a notice takes its title from the first real question.
+        first = Path(self.tmp.name) / '00000000-0000-4000-8000-000000000001.jsonl'
+        first.write_bytes(jsonl(claude_row('n0', None, 'user', notice, origin={'kind': 'task-notification'}, cwd=str(Path.home())),
+                                claude_row('q0', 'n0', 'user', 'Real question', cwd=str(Path.home()))))
+        self.assertEqual(native.claude_metadata(first)['title'], 'Real question')
+
+    def test_history_continues_across_a_context_compaction(self):
+        # A compaction writes a boundary row whose parentUuid is empty; the conversation before it hangs off
+        # logicalParentUuid, or when that row is missing, off the last message written before the boundary.
+        boundary = lambda uid, logical: {'uuid': uid, 'parentUuid': None, 'logicalParentUuid': logical,
+                                         'type': 'system', 'subtype': 'compact_boundary'}
+        summary = lambda uid, parent: claude_row(uid, parent, 'user', 'This session is being continued...', isCompactSummary=True)
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Before'), claude_row('a1', 'u1', text='Old answer', stop='end_turn')))
+        self.assertMatchesFullRead()
+        self.append(jsonl(boundary('b1', 'a1'), summary('s1', 'b1'), claude_row('u2', 's1', 'user', 'After'),
+                          claude_row('a2', 'u2', text='New answer', stop='end_turn')))
+        self.append(jsonl(boundary('b2', 'not-in-file'), summary('s2', 'b2'), claude_row('u3', 's2', 'user', 'Latest'),
+                          claude_row('a3', 'u3', text='Latest answer', stop='end_turn')))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['role']) for m in result], [
+            ('u1', 'user'), ('a1', 'assistant'), ('s1', 'system'), ('u2', 'user'), ('a2', 'assistant'),
+            ('s2', 'system'), ('u3', 'user'), ('a3', 'assistant')])
+
+    def test_placeholder_replies_and_ide_context_are_not_shown(self):
+        # --resume adds a synthetic "No response requested." reply; the VS Code extension sends the open file or
+        # selection as its own text part before what the user typed.
+        synthetic = claude_row('x1', 'u1', text='No response requested.', stop='end_turn')
+        synthetic['message']['model'] = '<synthetic>'
+        api_error = claude_row('x2', 'u2', text='API Error: 529 overloaded', stop='end_turn')
+        api_error['message']['model'] = '<synthetic>'
+        ide = {'uuid': 'u2', 'parentUuid': 'x1', 'type': 'user', 'message': {'content': [
+            {'type': 'text', 'text': '<ide_opened_file>The user opened the file /home/u/.env in the IDE.</ide_opened_file>'},
+            {'type': 'text', 'text': '测试一下最新的接口'}]}}
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Hello'), synthetic, ide, api_error))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['text']) for m in result],
+                         [('u1', 'Hello'), ('u2', '测试一下最新的接口'), ('x2', 'API Error: 529 overloaded')])
+        state = {}
+        self.path.write_bytes(jsonl(claude_row('u0', None, 'user', 'Start')))
+        native.tail_native({**self.item, 'id': 's'}, state)
+        self.append(jsonl(synthetic, ide))
+        tail, _ = native.tail_native({**self.item, 'id': 's'}, state)
+        self.assertEqual([(m['id'], m['text']) for m in tail], [('u2', '测试一下最新的接口')])
+        titled = Path(self.tmp.name) / '00000000-0000-4000-8000-000000000002.jsonl'
+        titled.write_bytes(jsonl({**ide, 'parentUuid': None, 'cwd': str(Path.home())}))
+        self.assertEqual(native.claude_metadata(titled)['title'], '测试一下最新的接口')
+
+    def test_session_title_and_folder_follow_rename_and_relocation(self):
+        # /rename appends a custom-title row and moving into a worktree a relocated row, anywhere in the file.
+        home = Path.home()
+        worktree = home / '.wa-test-worktree'
+        path = Path(self.tmp.name) / '00000000-0000-4000-8000-000000000003.jsonl'
+        pasted = {'uuid': 'p1', 'parentUuid': None, 'type': 'user', 'cwd': str(home),
+                  'message': {'content': '<pasted_content id="4033">Deploy log\nline two</pasted_content>'}}
+        path.write_bytes(jsonl(pasted))
+        meta = native.claude_metadata(path)
+        self.assertEqual((meta['title'], meta['cwd']), ('Deploy log', str(home)))
+        worktree.mkdir(exist_ok=True)
+        try:
+            with path.open('ab') as handle:
+                handle.write(jsonl({'type': 'relocated', 'relocatedCwd': str(worktree), 'sessionId': 's'},
+                                   claude_row('a1', 'p1', text='ok'), {'type': 'custom-title', 'customTitle': '部署检查', 'sessionId': 's'}))
+                handle.write(b'{"type": "custom-title", "customTitle": "half')  # still being written
+            meta = native.claude_metadata(path)
+            self.assertEqual((meta['title'], meta['cwd']), ('部署检查', str(worktree)))
+            with path.open('ab') as handle:
+                handle.write(b' written"}\n')
+            self.assertEqual(native.claude_metadata(path)['title'], 'half written')
+            # Only the appended bytes are read once the beginning has been seen.
+            reads = []
+            real_open = Path.open
+            def counting_open(self_, *args, **kwargs):
+                handle = real_open(self_, *args, **kwargs)
+                original = handle.read
+                handle.read = lambda *a: reads.append(len(chunk := original(*a))) or chunk
+                return handle
+            with path.open('ab') as handle:
+                handle.write(jsonl(claude_row('u2', 'a1', 'user', 'more')))
+            with patch.object(native.Path, 'open', counting_open):
+                native.claude_metadata(path)
+            self.assertLess(sum(reads), 200)
+            # A worktree that is gone again sends the session back to its first folder rather than off the list.
+            worktree.rmdir()
+            self.assertEqual(native.claude_metadata(path)['cwd'], str(home))
+        finally:
+            if worktree.exists():
+                worktree.rmdir()
+
+    def test_history_shows_tool_calls_with_their_output(self):
+        # Reloaded history shows the same command rows the live run did, under the tool call's own id.
+        tool = lambda uid, parent, tid, name, args: {'uuid': uid, 'parentUuid': parent, 'type': 'assistant', 'message': {
+            'content': [{'type': 'tool_use', 'id': tid, 'name': name, 'input': args}], 'stop_reason': 'tool_use'}}
+        result = lambda uid, parent, tid, out, error=False: {'uuid': uid, 'parentUuid': parent, 'type': 'user', 'message': {
+            'content': [{'type': 'tool_result', 'tool_use_id': tid, 'content': out, 'is_error': error}]}}
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Check'), claude_row('a1', 'u1', text='Checking', stop='tool_use'),
+                                    tool('a2', 'a1', 'toolu_1', 'Bash', {'command': 'ls'})))
+        running = self.assertMatchesFullRead()
+        self.assertEqual(running[-1], {'id': 'tool:toolu_1', 'role': 'command', 'text': '$ ls', 'phase': 'command'})
+        self.append(jsonl(result('r1', 'a2', 'toolu_1', '\x1b[1mfile.txt\x1b[0m'),
+                          tool('a3', 'r1', 'toolu_2', 'Read', {'file_path': '/x/app.py'}), result('r2', 'a3', 'toolu_2', 'print(1)'),
+                          tool('a4', 'r2', 'toolu_3', 'Edit', {'file_path': '/x/app.py'}), result('r3', 'a4', 'toolu_3', 'no match', True),
+                          claude_row('a5', 'r3', text='Done', stop='end_turn')))
+        done = self.assertMatchesFullRead()
+        self.assertEqual([(m['id'], m['role'], m['text']) for m in done], [
+            ('u1', 'user', 'Check'), ('a1', 'assistant', 'Checking'), ('tool:toolu_1', 'command', '$ ls\nfile.txt'),
+            ('tool:toolu_2', 'command', '▶ Read · app.py'), ('tool:toolu_3', 'command', '▶ Edit · app.py\nno match'),
+            ('a5', 'assistant', 'Done')])
+
+    def test_web_turns_stay_visible_when_a_stale_window_forks_the_session(self):
+        # A VS Code window that was open while the web carried on continues from what it last saw, so the file forks.
+        # History follows the newest branch, and turns the web wrote on the other one are put back in by time;
+        # a branch the user rewound away locally stays hidden.
+        def row(uid, parent, role, text, ts, entry):
+            r = claude_row(uid, parent, role, text, stop='end_turn' if role == 'assistant' else None)
+            return {**r, 'timestamp': ts, 'entrypoint': entry}
+        self.path.write_bytes(jsonl(row('u1', None, 'user', 'Start', '2026-12-06T01:00:00Z', 'claude-vscode'),
+                                    row('a1', 'u1', 'assistant', 'Hi', '2026-12-06T01:00:05Z', 'claude-vscode'),
+                                    row('x1', 'a1', 'user', 'rewound away', '2026-12-06T01:00:10Z', 'claude-vscode')))
+        self.assertMatchesFullRead()
+        self.append(jsonl(row('w1', 'a1', 'user', 'From the phone', '2026-12-06T02:00:00Z', 'sdk-cli'),
+                          row('w2', 'w1', 'assistant', 'Done on the phone', '2026-12-06T02:00:30Z', 'sdk-cli'),
+                          row('v1', 'a1', 'user', 'Back at the desk', '2026-12-06T03:00:00Z', 'claude-vscode'),
+                          row('v2', 'v1', 'assistant', 'Desk answer', '2026-12-06T03:00:20Z', 'claude-vscode')))
+        result = self.assertMatchesFullRead()
+        self.assertEqual([m['id'] for m in result], ['u1', 'a1', 'w1', 'w2', 'v1', 'v2'])
 
     def test_rewound_branch_and_repeated_uuid_match_a_full_read(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), claude_row('old', 'u1', text='Old branch'),
@@ -458,8 +1323,9 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['w1', 'w2'])
 
     def test_first_read_of_a_large_file_is_parsed_in_chunks(self):
-        # Most of a real session's bytes are tool input and output that the node table does not keep.
-        tool = [{'type': 'tool_use', 'id': 't', 'name': 'Bash', 'input': {'command': 'y' * 2000}}]
+        # Most of a real session's bytes are tool input and output that the node table does not keep
+        # (a file write keeps only '▶ Write · name').
+        tool = [{'type': 'tool_use', 'id': 't', 'name': 'Write', 'input': {'file_path': '/x/a.py', 'content': 'y' * 2000}}]
         rows = [{'uuid': f'n{i}', 'parentUuid': f'n{i - 1}' if i else None, 'type': 'assistant', 'message': {'content': tool}}
                 for i in range(4000)]
         self.path.write_bytes(jsonl(*rows) + jsonl(claude_row('end', 'n3999', text='Done')))

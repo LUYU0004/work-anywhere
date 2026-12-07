@@ -10,7 +10,7 @@ import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
-from claude_account import ClaudeAccount, CodexAccount, GeminiAccount
+from claude_account import ClaudeAccount, CodexAccount, GeminiAccount, gemini_signed_out
 import subprocess
 import threading
 import time
@@ -36,6 +36,11 @@ ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT), state_file=STATE_FILE.with_
 GEMINI_ACCOUNT = GeminiAccount(CONFIG['gemini'], str(ROOT)) if GEMINI and CONFIG.get('gemini') else None
 CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
+CODEX_OPEN_ELSEWHERE = '这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。'
+GEMINI_SIGN_IN = 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'
+GEMINI_LOGIN_HINT = re.compile(r"run 'agy' to log in|please sign in", re.I)
+STOP_GRACE = 10  # seconds a stopped task gets to exit before it is killed
+RUNNING = {}  # job id -> {'process': Popen, 'interrupt': callable or None}, for stopping a task
 MAX_FINISHED_JOBS = 200
 ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 STREAM_LOCK = threading.Lock()
@@ -183,7 +188,7 @@ def live_stream_snapshot(thread_id):
 
 
 def prune_jobs():
-    finished = [j for j in STATE['jobs'].values() if j.get('status') in ('completed', 'failed')]
+    finished = [j for j in STATE['jobs'].values() if j.get('status') in ('completed', 'failed', 'cancelled')]
     if len(finished) <= MAX_FINISHED_JOBS:
         return
     finished.sort(key=lambda j: j.get('created_at', 0))
@@ -224,9 +229,16 @@ def catalog():
             'name': Path(cwd).name, 'threads': []} for provider, cwd in sorted(roots)}
 
 
+def gemini_models():
+    # What `agy models` lists (Claude models included), in its order; the configured list until agy has answered.
+    listed = (GEMINI_ACCOUNT.models if GEMINI_ACCOUNT is not None else None) or CONFIG.get('gemini_models', [])
+    label = GEMINI_ACCOUNT.default_model if GEMINI_ACCOUNT is not None and GEMINI_ACCOUNT.models else None
+    return [{'id': 'default', 'name': 'Gemini 默认' + (' · ' + label if label else ''), 'provider': 'gemini'}] + listed
+
+
 def model_catalog():
     result = ACCOUNT.models or [{**m, 'provider': 'claude'} for m in MODELS]
-    return result + (native_sessions.models() if MULTI else []) + ([{'id': 'default', 'name': 'Gemini 默认', 'provider': 'gemini'}] + CONFIG.get('gemini_models', []) if GEMINI else [])
+    return result + (native_sessions.models() if MULTI else []) + (gemini_models() if GEMINI else [])
 
 
 def snapshot():
@@ -247,18 +259,28 @@ def snapshot():
             thread['title'] += ' · 已归档'
         if item.get('desktop_only'):
             thread['desktop_only'] = True
+        if item.get('continued_from'):
+            thread['continued_from'] = item['continued_from']  # the desktop-app conversation this web session carries on
+        if provider == 'gemini':
+            thread['history_rev'] = native_sessions.GEMINI_HISTORY_REV
         # Running in a terminal or editor on this machine: submit() turns away even a queued reply.
         if item.get('external_active'):
             thread['external_active'] = True
+        elif item.get('local_open'):
+            thread['local_open'] = True  # open on the computer but idle: that window won't see what the web sends
         thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
                       runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
         projects[project_id(provider, cwd)]['threads'].append(thread)
     for project in projects.values():
         project['threads'].sort(key=lambda t: t['updated_at'], reverse=True)
+    # agy's usage read is what tells a signed-out Gemini; its tasks would only fail until someone signs in.
+    signed_out = bool(GEMINI and GEMINI_ACCOUNT is not None and GEMINI_ACCOUNT.usage.get('signedOut'))
+    gemini = {'id': 'gemini', 'name': 'Gemini · 待登录', 'ready': False, 'status': 'signed_out'} if signed_out else \
+        {'id': 'gemini', 'name': 'Gemini', 'ready': GEMINI}
     return {'provider': 'multi' if MULTI else 'claude', 'device': CONFIG['device_name'], 'online': True,
             'providers': [{'id': 'claude', 'name': 'Claude Code', 'ready': True}, {'id': 'codex', 'name': 'Codex', 'ready': MULTI},
-                          {'id': 'gemini', 'name': 'Gemini' if GEMINI else 'Gemini · 待登录', 'ready': GEMINI}], 'projects': list(projects.values())}
+                          gemini], 'projects': list(projects.values())}
 
 
 def thread_gone(item):
@@ -272,6 +294,7 @@ def thread_gone(item):
 def refresh_native():
     if not MULTI:
         return
+    scanned_at = time.time()  # a web turn that ends after this was still running in what the scan saw
     found = native_sessions.discover()
     if GEMINI:
         found += native_sessions.gemini_discover()
@@ -288,15 +311,18 @@ def refresh_native():
             else:
                 active = any(j['thread_id'] == item['id'] and j['status'] == 'running' for j in STATE['jobs'].values())
                 for field in (['native_path', 'cwd', 'archived', 'external_active'] + (['desktop_only'] if source['provider'] == 'gemini' else [])
+                              + (['local_open'] if 'local_open' in source else [])
                               + (['updated_at', 'title', 'model'] if item.get('imported') and not active else [])):
                     value = source[field]
                     # Claude activity is inferred from a recent session-file write, and the
                     # bridge's own turn writes that file. Only a write after the turn ended
                     # means another local process. Codex and Gemini report explicit status.
-                    if field == 'external_active' and value and (active or (
+                    if field == 'external_active' and value and (active or item.get('bridge_finished_at', 0) >= scanned_at or (
                             source['provider'] == 'claude'
                             and source['updated_at'] <= item.get('bridge_finished_at', 0) + 1)):
                         value = False
+                    if field == 'local_open' and value and active:
+                        value = False  # this bridge's own task holds the session
                     if item.get(field) != value:
                         item[field] = value
                         changed_threads.add(item['id'])
@@ -476,6 +502,10 @@ def submit(thread_id, payload, project=None):
         raise RuntimeError('这条会话在 Antigravity（VS Code）中创建，网页无法直接续接，请用「在网页继续」新开会话')
     if thread_id and STATE['threads'][thread_id].get('external_active'):
         raise RuntimeError('这条会话正在本机工具中运行，请等待完成后再续聊')
+    if (thread_id and STATE['threads'][thread_id].get('provider') == 'codex'
+            and not any(j['thread_id'] == thread_id and j['status'] in ('running', 'waiting') for j in STATE['jobs'].values())
+            and native_sessions.codex_thread_open(STATE['threads'][thread_id].get('native_id'))):
+        raise RuntimeError(CODEX_OPEN_ELSEWHERE)
     if thread_id and payload.get('mode', 'immediate') == 'immediate' and any(
         j['thread_id'] == thread_id and j['status'] in ('running', 'waiting') for j in STATE['jobs'].values()
     ):
@@ -490,14 +520,17 @@ def submit(thread_id, payload, project=None):
             source = STATE['threads'].get(source_id) if isinstance(source_id, str) else None
             if not source or not source.get('desktop_only') or source.get('provider') != provider or source.get('cwd') != cwd:
                 raise ValueError('要接续的会话不存在或不属于这个项目')
+            if source.get('external_active'):
+                raise RuntimeError('桌面端正在运行，等它结束后再在网页继续')  # two agents in one folder at once
             draft = text
-            text = native_sessions.gemini_handoff_context(source) + '\n\n---\n新消息：\n' + text
+            text = native_sessions.gemini_handoff_context(source) + native_sessions.HANDOFF_SEPARATOR + text
             title = ('接续：' + (source.get('title') or 'Gemini 会话'))[:80]
         if not Path(cwd).is_dir():
             raise ValueError('项目目录已不存在，只能查看历史')
         thread_id = str(uuid.uuid4())
         STATE['threads'][thread_id] = {'id': thread_id, 'title': title,
-                                     'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd}
+                                     'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
+                                     **({'continued_from': source_id} if source_id is not None else {})}
     job_id = uuid.uuid4().hex
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
                              'input_text': text, 'model': model, 'created_at': time.time(),
@@ -511,19 +544,35 @@ def execute(job):
     with LOCK:
         item = STATE['threads'][thread_id]
         job['status'] = 'running'
-        item['updated_at'] = time.time()
+        job['started_at'] = item['updated_at'] = time.time()
         item['model'] = job['model']
         item['messages'].append({'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']})
         resume = item['resumable']
         save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     provider = item.get('provider', 'claude')
     native_id = item.get('native_id', thread_id)
+    if provider == 'claude':
+        # init arrives before the session file is written, so a run stopped at once leaves nothing to resume;
+        # and --session-id refuses an id whose file exists. The file decides.
+        resume = any((native_sessions.HOME / '.claude/projects').glob(f'*/{native_id}.jsonl'))
+    elif provider == 'gemini' and resume and not (
+            native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE / 'conversations' / f'{native_id}.db').exists():
+        # agy fails every turn on a conversation it no longer has: go on in a new one, and say why the earlier context is gone.
+        resume = False
+        with LOCK:
+            item['resumable'] = False
+            item['messages'].append({'id': job['id'] + ':new-conversation', 'role': 'system', 'phase': None,
+                                     'text': '原 Gemini 会话记录已不存在，已开新会话继续'})
+            save({'history': True}, thread_ids={thread_id})
     cwd = Path(item.get('cwd', str(ROOT)))
     result = None
     process = None
-    timer = None
     last_assistant_id = None
     try:
+        with LOCK:
+            stopped = job.get('cancel_requested')
+        if stopped:
+            raise RuntimeError('已停止')  # stopped before the CLI started: start nothing
         if provider == 'codex':
             command = [native_sessions.codex_binary(), 'app-server', '--stdio']
         elif provider == 'gemini':
@@ -540,6 +589,12 @@ def execute(job):
                 command += ['--model', job['model']]
         process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8', bufsize=1, start_new_session=True)
+        handle = {'process': process, 'interrupt': None}
+        with LOCK:
+            RUNNING[job['id']] = handle
+            stop_now = job.get('cancel_requested')
+        if stop_now:
+            interrupt_job(handle)
         stderr_tail = deque(maxlen=20)
         stderr_thread = None
         if getattr(process, 'stderr', None) is not None:
@@ -553,23 +608,26 @@ def execute(job):
                     pass
             stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
             stderr_thread.start()
-        def expire():
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-        timer = threading.Timer(1800, expire)
-        timer.daemon = True
-        timer.start()
         if provider == 'codex':
+            rpc_lock = threading.Lock()
             def send_rpc(message):
-                process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
-                process.stdin.flush()
+                # The stop request writes from another thread.
+                with rpc_lock:
+                    process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
+                    process.stdin.flush()
             send_rpc({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {
                 'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}})
             send_rpc({'method': 'initialized'})
-            codex_thread_id = native_id
+            codex_thread_id, turn_id = native_id, None
+            def open_thread():
+                params = {'cwd': str(cwd), 'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
+                if job['model'] != 'default':
+                    params['model'] = job['model']
+                if resume:
+                    params['threadId'] = native_id
+                    send_rpc({'id': 2, 'method': 'thread/resume', 'params': params})
+                else:
+                    send_rpc({'id': 2, 'method': 'thread/start', 'params': params})
             for line in process.stdout:
                 try:
                     event = json.loads(line)
@@ -586,23 +644,33 @@ def execute(job):
                     if 'error' in event:
                         result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
-                    params = {'cwd': str(cwd), 'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
-                    if job['model'] != 'default':
-                        params['model'] = job['model']
-                    if resume:
-                        params['threadId'] = native_id
-                        send_rpc({'id': 2, 'method': 'thread/resume', 'params': params})
+                    if resume and item.get('archived'):
+                        # Codex refuses to resume an archived thread; continuing it from the web unarchives it.
+                        send_rpc({'id': 7, 'method': 'thread/unarchive', 'params': {'threadId': native_id}})
                     else:
-                        send_rpc({'id': 2, 'method': 'thread/start', 'params': params})
+                        open_thread()
+                    continue
+                if event.get('id') == 7:
+                    if 'error' in event:
+                        result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
+                        break
+                    with LOCK:
+                        item['archived'] = False
+                    open_thread()
                     continue
                 if event.get('id') == 2:
                     if 'error' in event:
-                        result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
+                        message = str(event['error'].get('message') or event['error'])
+                        if resume and 'no rollout found' in message.lower():
+                            # Its first turn never started, so there is nothing to resume: start the thread over.
+                            resume = False
+                            open_thread()
+                            continue
+                        result = {'is_error': True, 'error': message}
                         break
                     codex_thread_id = event.get('result', {}).get('thread', {}).get('id') or codex_thread_id
                     with LOCK:
                         item['native_id'] = codex_thread_id
-                        item['resumable'] = True
                         save({})
                     turn_params = {
                         'threadId': codex_thread_id,
@@ -619,15 +687,28 @@ def execute(job):
                     if 'error' in event:
                         result = {'is_error': True, 'error': str(event['error'].get('message') or event['error'])}
                         break
+                    turn_id = (event.get('result') or {}).get('turn', {}).get('id')
+                    with LOCK:
+                        item['resumable'] = True  # Codex writes the thread's rollout once its first turn starts
+                        save({})
+                    if turn_id:
+                        interrupt = {'id': 4, 'method': 'turn/interrupt', 'params': {'threadId': codex_thread_id, 'turnId': turn_id}}
+                        with LOCK:
+                            handle['interrupt'] = lambda: send_rpc(interrupt)
+                            stop_now = job.get('cancel_requested')
+                        if stop_now:
+                            handle['interrupt']()
                     continue
                 method = event.get('method')
                 params = event.get('params') or {}
+                if params.get('threadId') not in (None, codex_thread_id):
+                    continue  # a subagent's events come on the same connection under its own thread id
                 if method == 'item/started':
                     sitem = params.get('item') or {}
                     stype = sitem.get('type')
                     if stype == 'commandExecution':
                         item_id = sitem.get('id') or 'cmd'
-                        msg_id = job['id'] + ':cmd:' + item_id
+                        msg_id = 'cmd:' + item_id  # the id its history row has
                         cmd = sitem.get('command') or ''
                         if isinstance(cmd, list):
                             cmd = ' '.join(str(x) for x in cmd)
@@ -635,11 +716,11 @@ def execute(job):
                             emit_stream_delta(thread_id, msg_id, '$ ' + str(cmd).strip()[:1000] + '\n', phase='command', role='command')
                     elif stype == 'fileChange':
                         item_id = sitem.get('id') or 'file'
-                        msg_id = job['id'] + ':cmd:' + item_id
+                        msg_id = 'cmd:' + item_id  # the id its history row has
                         emit_stream_delta(thread_id, msg_id, native_sessions.format_tool_summary('fileChange', sitem), phase='command', role='command')
                 elif method == 'item/commandExecution/outputDelta':
                     item_id = params.get('itemId') or 'cmd'
-                    msg_id = job['id'] + ':cmd:' + item_id
+                    msg_id = 'cmd:' + item_id
                     chunk = ANSI_ESCAPE.sub('', params.get('delta') or '')
                     if chunk:
                         emit_stream_delta(thread_id, msg_id, chunk, phase='command', role='command')
@@ -665,20 +746,8 @@ def execute(job):
                         emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
                     elif ctype == 'commandExecution':
                         item_id = citem.get('id') or 'cmd'
-                        msg_id = job['id'] + ':cmd:' + item_id
-                        cmd = citem.get('command') or ''
-                        if isinstance(cmd, list):
-                            cmd = ' '.join(str(x) for x in cmd)
-                        out = ANSI_ESCAPE.sub('', citem.get('aggregatedOutput') or '').strip()
-                        exit_code = citem.get('exitCode')
-                        parts = []
-                        if cmd:
-                            parts.append('$ ' + str(cmd).strip()[:1000])
-                        if out:
-                            parts.append(out[-3000:])
-                        if exit_code not in (None, 0):
-                            parts.append(f'[exit {exit_code}]')
-                        summary = '\n'.join(parts)[:4000]
+                        msg_id = 'cmd:' + item_id  # the id its history row has
+                        summary = native_sessions.codex_command(citem) or ''
                         if summary:
                             with LOCK:
                                 item['messages'].append({'id': msg_id, 'role': 'command',
@@ -687,11 +756,13 @@ def execute(job):
                         emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
                     elif ctype == 'fileChange':
                         item_id = citem.get('id') or 'file'
-                        msg_id = job['id'] + ':cmd:' + item_id
-                        summary = native_sessions.format_tool_summary('fileChange', citem)
+                        msg_id = 'cmd:' + item_id  # the id its history row has
+                        summary = native_sessions.codex_command(citem)
                         emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
                 elif method == 'turn/completed':
                     turn_info = params.get('turn') or {}
+                    if turn_id and turn_info.get('id') not in (None, turn_id):
+                        continue  # another turn than the one this task started
                     status = turn_info.get('status')
                     err_obj = turn_info.get('error') or {}
                     result = {'is_error': status != 'completed',
@@ -721,6 +792,8 @@ def execute(job):
             process.stdin.close()
             gemini_steps = {}
             gemini_cmd_steps = {}
+            gemini_cmd_streamed = set()
+            gemini_saved = set()
             claude_stream_seq = 0
             claude_stream_id = None
             claude_has_text = False
@@ -759,19 +832,54 @@ def execute(job):
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
                                     emit_stream_done(thread_id, msg_id, phase='commentary')
-                        elif step_type:
+                        # agy streams ask_question with neither name nor arguments; the transcript has the question.
+                        elif step_type == 'unknown' and not su.get('tool_name') and not su.get('tool_info'):
+                            msg_id = f"{job['id']}:ask:{step_index}"
+                            found = None
+                            if su.get('state') == 'DONE' and msg_id not in gemini_saved:
+                                try:
+                                    found = native_sessions.gemini_pending_question(item.get('native_id') or native_id)
+                                except Exception:  # showing the question must never fail the turn
+                                    found = None
+                            if found:
+                                gemini_saved.add(msg_id)
+                                with LOCK:
+                                    item['messages'].append({**found, 'id': msg_id})
+                                    item['updated_at'] = time.time()
+                                emit_stream_done(thread_id, msg_id, final_text=found['text'], phase=found['phase'], role=found['role'])
+                        # A notice agy hands Gemini (a background task ended, a timer fired): the saved turn replaces
+                        # the transcript's, so it keeps a slot here that gemini_history fills with the notice's text.
+                        elif step_type == 'system_message':
+                            msg_id = f"{job['id']}:note:{step_index}"
+                            if su.get('state') == 'DONE' and msg_id not in gemini_saved:
+                                gemini_saved.add(msg_id)
+                                with LOCK:
+                                    item['messages'].append({'id': msg_id, 'role': 'command', 'phase': 'command', 'text': '▶ system_message'})
+                        # The prompt and the notes agy adds for the model are steps too; only actions are commands,
+                        # and Gemini's own progress bookkeeping is hidden as it is in the history.
+                        elif (step_type and step_type not in ('user_input', 'system_message')
+                              and su.get('tool_name') not in native_sessions.GEMINI_HIDDEN_TOOLS):
                             msg_id = f"{job['id']}:cmd:{step_index}"
                             chunk = ANSI_ESCAPE.sub('', su.get('output_delta') or su.get('text_delta') or '')
+                            tool_info = su.get('tool_info') or {}
                             if step_index not in gemini_cmd_steps:
-                                header = native_sessions.format_tool_summary(su.get('tool_name') or step_type, su)
+                                header = native_sessions.gemini_tool_summary(su.get('tool_name') or step_type, tool_info.get('parameters') or su)
                                 gemini_cmd_steps[step_index] = header
                                 emit_stream_delta(thread_id, msg_id, header + ('\n' if chunk else ''), phase='command', role='command')
                             if chunk:
+                                gemini_cmd_streamed.add(step_index)
                                 gemini_cmd_steps[step_index] = (gemini_cmd_steps[step_index] + '\n' + chunk)[-4000:]
                                 emit_stream_delta(thread_id, msg_id, chunk, phase='command', role='command')
+                            # agy hands over a shell command's output whole, in tool_info, when it finishes.
+                            output = ANSI_ESCAPE.sub('', str(tool_info.get('output') or '')).replace('\r\n', '\n').strip()
+                            if (su.get('state') == 'DONE' and output and step_index not in gemini_cmd_streamed
+                                    and gemini_cmd_steps[step_index].startswith('$ ')):
+                                gemini_cmd_steps[step_index] += '\n' + output[-2000:]
+                                emit_stream_delta(thread_id, msg_id, '\n' + output[-2000:], phase='command', role='command')
                             if su.get('state') == 'DONE':
                                 final_cmd = gemini_cmd_steps.pop(step_index, '').strip()
-                                if final_cmd:
+                                if final_cmd and msg_id not in gemini_saved:
+                                    gemini_saved.add(msg_id)
                                     with LOCK:
                                         item['messages'].append({'id': msg_id, 'role': 'command',
                                                                  'phase': 'command', 'text': final_cmd[:4000]})
@@ -783,6 +891,8 @@ def execute(job):
                                   'result': value.get('response', '').strip(),
                                   **({'error': str(value['error'])} if value.get('error') else {})}
                     continue
+                if event.get('parent_tool_use_id'):
+                    continue  # a subagent's own messages and tool calls, not this conversation's
                 if event.get('type') == 'system' and event.get('subtype') == 'init':
                     with LOCK:
                         item['resumable'] = True
@@ -802,7 +912,7 @@ def execute(job):
                             emit_stream_delta(thread_id, claude_stream_id, '\n', phase='')
                         elif cb.get('type') == 'tool_use':
                             tool_id = cb.get('id') or f'{claude_stream_seq}:{cidx}'
-                            msg_id = f"{job['id']}:tool:{tool_id}"
+                            msg_id = 'tool:' + tool_id  # the same id the session's history gives this call
                             info = {'tool_id': tool_id, 'msg_id': msg_id, 'name': cb.get('name') or 'tool', 'input_buf': ''}
                             claude_blocks[cidx] = info
                             claude_tool_msgs[tool_id] = info
@@ -838,10 +948,8 @@ def execute(job):
                             info = claude_tool_msgs.pop(tool_id, None)
                             if info is None:
                                 continue
-                            out = ANSI_ESCAPE.sub('', native_sessions.text_parts(part.get('content'))).strip()
-                            summary = info.get('summary') or f"▶ {info['name']}"
-                            if out and (info['name'] in ('Bash', 'bash', 'run_command') or part.get('is_error')):
-                                summary = (summary + '\n' + out[-2000:])[:4000]
+                            summary = native_sessions.command_text(info.get('summary') or f"▶ {info['name']}", info['name'],
+                                                                   native_sessions.tool_output(part))
                             with LOCK:
                                 item['messages'].append({'id': info['msg_id'], 'role': 'command',
                                                          'phase': 'command', 'text': summary})
@@ -866,12 +974,32 @@ def execute(job):
                     claude_has_text = False
                 elif event.get('type') == 'result':
                     result = event
+            if provider == 'gemini' and (job.get('cancel_requested') or not result or result.get('is_error')):
+                # A stopped or broken run ends mid-step: keep what was already streamed of that step.
+                unfinished = sorted([(index, 'assistant', text) for index, text in gemini_steps.items()]
+                                    + [(index, 'command', text) for index, text in gemini_cmd_steps.items()])
+                with LOCK:
+                    for index, role, text in unfinished:
+                        if text.strip():
+                            item['messages'].append({'id': f"{job['id']}:{'step' if role == 'assistant' else 'cmd'}:{index}", 'role': role,
+                                                     'phase': 'commentary' if role == 'assistant' else 'command', 'text': text.strip()[:30000]})
             code = process.wait()
         if stderr_thread is not None:
             stderr_thread.join(timeout=1)
         if code or not result or result.get('is_error'):
-            detail = (result.get('error') if isinstance(result, dict) else None) or (stderr_tail[-1] if stderr_tail else '')
+            detail = ''
+            if isinstance(result, dict):
+                # Claude puts the reason in `result` (is_error) or `errors`, not in `error`.
+                errors = result.get('errors')
+                detail = (result.get('error') or ('; '.join(map(str, errors)) if isinstance(errors, list) else '')
+                          or (result.get('result') if result.get('is_error') and isinstance(result.get('result'), str) else ''))
+            detail = codex_error(detail or (stderr_tail[-1] if stderr_tail else ''))
             detail = detail.strip()[:180] if isinstance(detail, str) else ''
+            # agy reports a missing sign-in in English ("authentication failed or timed out"); say what to do instead.
+            # Only agy's own error and its sign-in hint count, never a reply or a command's output.
+            agy_error = result.get('error') if isinstance(result, dict) else ''
+            if provider == 'gemini' and (gemini_signed_out(agy_error) or any(GEMINI_LOGIN_HINT.search(line) for line in stderr_tail)):
+                raise RuntimeError(GEMINI_SIGN_IN)
             if detail:
                 raise RuntimeError(f'AI 执行未成功：{detail}')
             raise RuntimeError('AI 执行未成功，请检查设备上的登录、额度或任务权限后重试')
@@ -880,7 +1008,9 @@ def execute(job):
             last = next((m for m in reversed(item['messages']) if m['id'] == last_assistant_id), None) if last_assistant_id else None
             if last is None:
                 last = next((m for m in reversed(item['messages']) if m['id'].startswith(job['id']) and m['role'] == 'assistant'), None)
-            if last and (not final or last['text'].strip() == final.strip()):
+            # agy's response joins every reply of the turn: when it ends with the last stored reply, that is the answer.
+            if last and (not final or last['text'].strip() == final.strip()
+                         or (provider == 'gemini' and final.strip().endswith(last['text'].strip()))):
                 last['phase'] = 'final_answer'
             elif final:
                 item['messages'].append({'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
@@ -888,11 +1018,11 @@ def execute(job):
             item['resumable'] = True
     except Exception as exc:
         with LOCK:
-            job['status'] = 'failed'
+            job['status'] = 'cancelled' if job.get('cancel_requested') else 'failed'
             job['error'] = str(exc)[:250] if isinstance(exc, RuntimeError) else 'AI 进程启动失败，请检查桥接服务'
     finally:
-        if timer:
-            timer.cancel()
+        with LOCK:
+            RUNNING.pop(job['id'], None)
         if process is not None and hasattr(process, 'poll') and process.poll() is None:
             try:
                 if getattr(process, 'stdin', None):
@@ -900,20 +1030,98 @@ def execute(job):
             except OSError:
                 pass
             try:
-                if hasattr(process, 'pid'):
+                if isinstance(getattr(process, 'pid', None), int) and process.pid > 1:  # killpg(0 or 1) reaches far more than the task
                     os.killpg(process.pid, signal.SIGTERM)
                 elif hasattr(process, 'terminate'):
                     process.terminate()
             except (OSError, ProcessLookupError):
                 pass
         clear_thread_streams(thread_id)
+        if provider == 'gemini' and GEMINI_ACCOUNT is not None:
+            GEMINI_ACCOUNT.refresh_soon()  # the task used quota (or found agy signed out): show it now, not in 5 minutes
         with LOCK:
             item['updated_at'] = item['bridge_finished_at'] = time.time()
-            item['messages'].append({'id': job['id'] + ':end', 'role': 'system',
-                                     'phase': 'turn_completed' if job['status'] == 'completed' else 'turn_failed',
-                                     'text': '本轮已完成' if job['status'] == 'completed' else job.get('error', '执行失败'),
+            phase, text = {'completed': ('turn_completed', '本轮已完成'), 'cancelled': ('turn_interrupted', '已停止')}.get(
+                job['status'], ('turn_failed', job.get('error', '执行失败')))
+            item['messages'].append({'id': job['id'] + ':end', 'role': 'system', 'phase': phase, 'text': text,
                                      'completed_at': time.time()})
             save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+
+
+def codex_error(text):
+    """Codex's own error text, or a clear reason for the one users hit: the thread is open in another window."""
+    return CODEX_OPEN_ELSEWHERE if 'active writer' in str(text) else text
+
+
+def descendants(pid):
+    """Every process below pid (children, their children, …), from the parent links in /proc."""
+    children = {}
+    for entry in os.listdir('/proc'):
+        if entry.isdigit():
+            try:
+                with open(f'/proc/{entry}/stat', 'rb') as stat:
+                    parent = int(stat.read().rsplit(b')', 1)[1].split()[1])  # the name before ')' may hold spaces
+            except (OSError, ValueError, IndexError):
+                continue  # it ended meanwhile
+            children.setdefault(parent, []).append(int(entry))
+    found, pending = [], [pid]
+    while pending:
+        below = children.get(pending.pop(), [])
+        found += below
+        pending += below
+    return found
+
+
+def interrupt_job(handle):
+    # Ask the task to stop (Codex: the same turn/interrupt its own clients send; others: SIGTERM to the
+    # process group), then kill it if it is still running after STOP_GRACE seconds.
+    process = handle['process']
+    if not isinstance(process.pid, int) or process.pid <= 1:
+        return  # killpg(1) is kill(-1): it would signal every process of this account
+    try:
+        if handle.get('interrupt'):
+            handle['interrupt']()
+        else:
+            os.killpg(process.pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    def force():
+        if process.poll() is None:
+            # agy runs each command in a session of its own, out of reach of the group kill: kill everything below it first.
+            for pid in descendants(process.pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+    timer = threading.Timer(STOP_GRACE, force)
+    timer.daemon = True
+    timer.start()
+
+
+def stop_thread(thread_id):
+    """Stop a thread's running web task and drop its queued ones; None for an unknown thread."""
+    with LOCK:
+        if thread_id not in STATE['threads']:
+            return None
+        jobs = sorted((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id), key=lambda j: j.get('created_at', 0))
+        cancelled = []
+        for job in jobs:
+            if job['status'] == 'waiting':
+                job['status'], job['dropped'] = 'cancelled', True
+                cancelled.append(job.get('draft_text') or job['input_text'])
+        running = next((j for j in jobs if j['status'] == 'running'), None)
+        handle = None
+        if running:
+            running['cancel_requested'] = True
+            handle = RUNNING.get(running['id'])
+        save({'projects': True, 'jobs': True, 'history': True}, thread_ids={thread_id})
+    if handle:
+        interrupt_job(handle)
+    return {'stopped': running['id'] if running else None, 'cancelled': cancelled}
 
 
 def claim_job():
@@ -1003,6 +1211,9 @@ class Handler(BaseHTTPRequestHandler):
                 source = STATE['threads'].get(match[1])
                 item = {**source, 'messages': [dict(m) for m in source['messages']]} if source else None
                 waiting_jobs = [dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'waiting']
+                # Queued messages dropped by a stop never ran, so the turn that ran last is the one to report on.
+                latest_job = max((dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and not j.get('dropped')),
+                                 key=lambda j: j.get('created_at', 0), default=None)
             if item is None:
                 return self.send_json(404, {'error': 'Not found'})
             try:
@@ -1013,7 +1224,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
             except ValueError:
                 return self.send_json(400, {'error': 'Invalid cursor'})
-            messages = item['messages']
+            messages = native_sessions.visible_messages(item['messages']) if item.get('provider') == 'gemini' else item['messages']
             # Parsing large transcripts and writing to slow clients must never
             # hold the state lock needed by jobs, events and other requests.
             if item.get('native_path') and Path(item['native_path']).exists():
@@ -1021,7 +1232,7 @@ class Handler(BaseHTTPRequestHandler):
                     native = native_sessions.history(item)
                     if native:
                         messages = native
-                except (OSError, ValueError, sqlite3.Error):
+                except (OSError, ValueError, sqlite3.Error, KeyError, TypeError):
                     pass
             live = live_stream_snapshot(match[1])
             if live:
@@ -1036,8 +1247,13 @@ class Handler(BaseHTTPRequestHandler):
                     messages.append(entry)
             messages = list(messages)
             for job in waiting_jobs:
-                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job['input_text']},
+                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
                              {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
+            # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
+            note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
+                    else ('turn_failed', latest_job.get('error') or '执行失败') if latest_job and latest_job['status'] == 'failed' else None)
+            if note and not any(m.get('id') == latest_job['id'] + ':end' or m.get('phase') == note[0] for m in messages[-3:]):
+                messages.append({'id': latest_job['id'] + ':end', 'role': 'system', 'phase': note[0], 'text': note[1]})
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
             return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
@@ -1065,6 +1281,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(403, {'error': 'Forbidden'})
+        stop = re.fullmatch(r'/threads/([0-9a-f-]{36})/stop', self.path)
+        if stop:
+            stopped = stop_thread(stop[1])
+            return self.send_json(404, {'error': 'Not found'}) if stopped is None else self.send_json(200, stopped)
         new_match = re.fullmatch(r'/projects/([0-9a-f-]{36})/threads', self.path)
         with LOCK:
             project = catalog().get(new_match[1]) if new_match else None

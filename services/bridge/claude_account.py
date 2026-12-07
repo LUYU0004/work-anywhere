@@ -2,7 +2,9 @@
 import json
 from pathlib import Path
 import queue
+import re
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -24,9 +26,11 @@ def normalize_usage(data):
         for key, value in data.items() if key in ('five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet') and isinstance(value, dict)]
     for i, row in enumerate(rows):
         percent = row.get('percent')
+        kind = row.get('kind', '')
+        if percent is None and kind in ('session', 'five_hour', 'weekly_all', 'seven_day'):
+            percent = 0  # a window with no use since it reset
         if not isinstance(percent, (int, float)):
             continue
-        kind = row.get('kind', '')
         session = kind in ('session', 'five_hour')
         if not session and kind not in ('weekly_all', 'weekly_scoped', 'seven_day', 'seven_day_opus', 'seven_day_sonnet'):
             continue
@@ -59,14 +63,16 @@ def _parse_reset_ts(value):
 
 
 def normalize_gemini_usage(data):
+    """agy reports one group per model family. Gemini's own group is the main pair; another family (Claude/GPT through
+    agy) is kept, marked extra, only once used: an unused group reports the 1970 placeholder as its reset time."""
     groups = (data or {}).get('command', {}).get('data', {}).get('groups') or []
-    result = {}
-    for index, group in enumerate(groups):
+    found = []
+    for group in groups:
         name = (group.get('name') or '').strip()
         buckets = group.get('buckets') or []
         is_gemini = 'gemini' in name.lower()
-        used_any = any(isinstance(b.get('remaining_fraction'), (int, float)) and b['remaining_fraction'] < 1 for b in buckets)
-        if not is_gemini and not used_any:
+        used = any(_parse_reset_ts(b.get('reset_time')) for b in buckets)
+        if not is_gemini and not used:
             continue
         primary = None
         secondary = None
@@ -89,12 +95,42 @@ def normalize_gemini_usage(data):
         if primary is None and secondary is not None:
             primary, secondary = secondary, None
         if primary is not None:
-            label = 'Gemini' if is_gemini else (name or 'Gemini')
-            item = {'limitName': label, 'primary': primary}
+            # 'Claude and GPT models' -> 'Claude/GPT'; keyed by name so a reordered list cannot swap the groups.
+            label = re.sub(r'\s+models?$', '', name, flags=re.I).replace(' and ', '/') or '其他模型'
+            item = {'limitName': 'Gemini' if is_gemini else label, 'group': name, 'primary': primary}
             if secondary is not None:
                 item['secondary'] = secondary
-            result[str(index)] = item
+            if not is_gemini:
+                item['extra'] = True
+            found.append((not is_gemini, re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-') or 'other', item))
+    result = {}
+    for _, key, item in sorted(found, key=lambda entry: entry[0]):
+        result.setdefault(key, item)
     return {'rateLimitsByLimitId': result}
+
+
+GEMINI_SIGNED_OUT = re.compile(r'authentication (?:failed|required)|\bplease (?:sign|log) ?in\b|\bnot (?:signed|logged) ?in\b|unauthenticated', re.I)
+
+
+def gemini_signed_out(text):
+    """True when agy's message says the device is not signed in (usage read or task run)."""
+    return bool(GEMINI_SIGNED_OUT.search(str(text or '')))
+
+
+GEMINI_MODEL_ROW = re.compile(r'^([A-Za-z0-9][\w.:-]*)\t+(\S.*?)\s*$')
+# agy names the model a session uses in its own log; for `agy models` (no --model) that is the default.
+GEMINI_DEFAULT_LOG = re.compile(r'Propagating selected model override to backend: label="([^"]+)"')
+
+
+def parse_gemini_models(text):
+    """`agy models` prints one "id<TAB>display name" row per model, in agy's order; other lines are progress."""
+    models, seen = [], {'default'}  # 'default' is the bridge's own entry for agy's default
+    for line in (text or '').splitlines():
+        found = GEMINI_MODEL_ROW.match(line)
+        if found and found.group(1) not in seen:
+            seen.add(found.group(1))
+            models.append({'id': found.group(1), 'name': found.group(2), 'provider': 'gemini'})
+    return models
 
 
 class GeminiAccount:
@@ -102,23 +138,74 @@ class GeminiAccount:
         self.binary, self.cwd = binary, cwd
         self.usage = {'rateLimitsByLimitId': {}, 'error': 'Gemini 额度正在读取'}
         self.usage_at = 0
+        self.models, self.default_model, self.models_at = [], None, 0
+
+    def refresh_soon(self):
+        """Read the quota on the monitor's next round, e.g. once a Gemini task has used some."""
+        self.usage_at = 0
 
     def refresh(self):
         now = time.time()
-        if now - self.usage_at < 120:
-            return
-        self.usage_at = now
+        if now - self.usage_at >= GEMINI_USAGE_INTERVAL:
+            self.usage_at = now
+            self._read_usage()
+        if now - self.models_at >= USAGE_INTERVAL:
+            self.models_at = now
+            self._read_models(now)
+
+    def _read_models(self, now):
         try:
-            run = subprocess.run([self.binary, 'usage', '--json'], capture_output=True, text=True,
-                                 encoding='utf-8', cwd=self.cwd, timeout=20)
+            if self.usage.get('signedOut'):
+                raise ValueError('agy is signed out')  # it cannot list models; skip the seconds-long call
+            with tempfile.TemporaryDirectory() as folder:
+                log = Path(folder) / 'agy.log'
+                run = subprocess.run([self.binary, '--log-file', str(log), 'models'], capture_output=True, text=True,
+                                     encoding='utf-8', cwd=self.cwd, timeout=60)
+                models = parse_gemini_models(run.stdout) if run.returncode == 0 else []
+                if not models:
+                    raise ValueError('agy models listed nothing')
+                try:
+                    found = GEMINI_DEFAULT_LOG.search(log.read_text(encoding='utf-8', errors='replace'))
+                except OSError:
+                    found = None
+            label = found.group(1) if found else None
+            self.models = models
+            self.default_model = label if label in {m['name'] for m in models} else None
+        except Exception:  # keep the last list (the bridge falls back to the configured one); retry in 5 minutes
+            self.models_at = now - USAGE_INTERVAL + GEMINI_USAGE_INTERVAL
+
+    def _read_usage(self):
+        try:
+            # Without --log-file each run leaves a log under ~/.gemini, and this read comes every five minutes.
+            with tempfile.TemporaryDirectory() as folder:
+                run = subprocess.run([self.binary, '--log-file', str(Path(folder) / 'agy.log'), 'usage', '--json'],
+                                     capture_output=True, text=True, encoding='utf-8', cwd=self.cwd, timeout=20)
             if run.returncode != 0:
-                raise ValueError('agy usage exited non-zero')
-            payload = json.loads(run.stdout)
+                # agy explains itself on stderr (e.g. "Please sign in…"); its first line is the reason.
+                raise ValueError(next((line.strip() for line in run.stderr.splitlines() if line.strip()),
+                                      'agy usage 退出码 %d' % run.returncode))
+            try:
+                payload = json.loads(run.stdout)
+            except ValueError:
+                payload = None
+            if not isinstance(payload, dict):
+                raise ValueError('agy usage 输出无法识别')
             if payload.get('status') != 'SUCCESS':
-                raise ValueError(payload.get('error') or 'agy usage failed')
+                raise ValueError(str(payload.get('error') or 'agy usage 未成功'))
             self.usage = {**normalize_gemini_usage(payload), 'checkedAt': time.time(), 'stale': False}
+        except subprocess.TimeoutExpired:
+            self._failed('agy usage 超时')
+        except (ValueError, OSError) as exc:
+            self._failed(str(exc))
         except Exception:  # any unexpected CLI output must leave a stale marker, not a frozen value
-            self.usage = {**self.usage, 'stale': True, 'error': 'Gemini 额度刷新失败，请检查设备登录状态'}
+            self._failed('agy usage 输出无法识别')
+
+    def _failed(self, reason):
+        reason = reason.strip()[:200]
+        signed_out = gemini_signed_out(reason)
+        error = 'Gemini 未登录，请在设备上运行 agy 登录' if signed_out else \
+            'Gemini 额度刷新失败：' + re.sub(r'^error:\s*', '', reason, flags=re.I)
+        self.usage = {**self.usage, 'stale': True, 'signedOut': signed_out, 'error': error, 'reason': reason}
 
 
 class CodexAccount:
@@ -129,7 +216,7 @@ class CodexAccount:
 
     def refresh(self):
         now = time.time()
-        if now - self.usage_at < 120:
+        if now - self.usage_at < USAGE_INTERVAL:
             return
         self.usage_at = now
         process = None
@@ -191,6 +278,10 @@ class CodexAccount:
                     process.wait()
 
 
+# Claude and Codex quota changes slowly: read at most once an hour (also the Claude and Gemini model lists).
+USAGE_INTERVAL = 3600
+# agy usage is a local read that takes seconds and its 5-hour window moves fast: every 5 minutes, failures included.
+GEMINI_USAGE_INTERVAL = 300
 RATE_LIMIT_PAUSE = 300
 RATE_LIMIT_MAX_PAUSE = 1800
 
@@ -245,7 +336,7 @@ class ClaudeAccount:
 
     def refresh(self):
         now = time.time()
-        if now - self.models_at >= 900:
+        if now - self.models_at >= USAGE_INTERVAL:
             self.models_at = now
             try:
                 request = {'type': 'control_request', 'request_id': 'models', 'request': {'subtype': 'initialize'}}
@@ -261,8 +352,8 @@ class ClaudeAccount:
                         if rows:
                             self.models = normalize_models(rows)
             except Exception:  # keep the last model list; retry soon, then refresh usage below
-                self.models_at = now - 840
-        if now - self.usage_at >= 60 and now >= self.usage_paused_until:
+                self.models_at = now - USAGE_INTERVAL + 300
+        if now - self.usage_at >= USAGE_INTERVAL and now >= self.usage_paused_until:
             self.usage_at = now
             try:
                 credentials = json.loads((Path.home() / '.claude/.credentials.json').read_text())

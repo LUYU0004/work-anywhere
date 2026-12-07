@@ -46,6 +46,9 @@ const lists={
  const names=page=>page.locator('#projects details.project > summary .project-name').allTextContents();
  const switchText=(page,name)=>page.locator('#machineSwitch button[data-machine="'+name+'"]').innerText();
  const pressed=page=>page.locator('#machineSwitch button[aria-pressed="true"]').getAttribute('data-machine');
+ // The dot before a machine's name tells whether it is connected; with several machines the status line is hidden.
+ const dot=(page,name)=>page.locator('#machineSwitch button[data-machine="'+name+'"] .machine-dot').getAttribute('data-state');
+ const label=(page,name)=>page.locator('#machineSwitch button[data-machine="'+name+'"]').getAttribute('aria-label');
  const codexRequests=()=>requests.filter(r=>r.path.startsWith('/api/codex/'));
  // Requests for the machine on screen, leaving out the background poll of the other machine's list.
  const screenRequests=other=>codexRequests().filter(r=>!(r.path==='/api/codex/projects'&&r.machine===other));
@@ -54,6 +57,7 @@ const lists={
  machines=[{id:'default',label:'default'}];
  let page=await openPage();await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
  assert.equal(await page.locator('#machineSwitch').isVisible(),false,'no switch for one machine');
+ assert.equal(await page.locator('#connection').isVisible(),true,'one machine keeps the status line');
  assert.ok(codexRequests().length&&codexRequests().every(r=>r.machine===null),'one machine: requests carry no machine');
  assert.ok((await page.evaluate(()=>window.eventUrls)).every(u=>!u.includes('machine=')));
  await page.close();
@@ -65,12 +69,21 @@ const lists={
  assert.equal(await pressed(page),'217');
  assert.deepEqual(await names(page),['work-anywhere']);
  assert.equal(await page.locator('#connection').innerText(),'217 已连接');
+ assert.equal(await page.locator('#connection').isVisible(),false,'several machines hide the status line');
+ assert.equal(await dot(page,'217'),'online');
+ assert.equal(await switchText(page,'217'),'217');
+ assert.equal(await label(page,'217'),'217 · 已连接');
  assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-machine')),'217');
 
  // Switching shows 218's sessions; every later request and the live events name 218.
  requests=[];
+ let hold218;held.set('218',new Promise(resolve=>hold218=resolve));
  await page.locator('#machineSwitch button[data-machine="218"]').click();
+ await page.waitForFunction(()=>document.querySelector('#machineSwitch button[data-machine="218"] .machine-dot')?.dataset.state==='pending');
+ assert.equal(await label(page,'218'),'218 · 正在连接');
+ hold218();held.delete('218');
  await page.waitForFunction(()=>document.querySelector('#connection').textContent==='218 已连接');
+ assert.equal(await dot(page,'218'),'online');
  assert.equal(await pressed(page),'218');
  assert.deepEqual(await names(page),['jev-rivals']);
  assert.ok(screenRequests('217').length&&screenRequests('217').every(r=>r.machine==='218'),JSON.stringify(codexRequests()));
@@ -111,7 +124,8 @@ const lists={
  await page.evaluate(()=>{document.querySelector('#projects details.project').dataset.mark='kept'});
  lists['218'].projects[0].threads[0]={...lists['218'].projects[0].threads[0],status:{type:'active'},runtime_phase:'running'};
  await page.evaluate(()=>pollOtherMachines());
- assert.equal(await switchText(page,'218'),'218 · ●1');
+ assert.equal(await switchText(page,'218'),'218 · 运行 1');
+ assert.equal(await dot(page,'218'),'online');
  lists['218'].projects[0].threads[0]={...lists['218'].projects[0].threads[0],status:{type:'idle'},runtime_phase:'idle',updated_at:500};
  await page.evaluate(()=>pollOtherMachines());
  assert.equal(await switchText(page,'218'),'218 · 1 新');
@@ -121,6 +135,7 @@ const lists={
  assert.ok(JSON.parse(await page.evaluate(()=>localStorage.getItem('working996-unread:218')))[id(2)]);
  offline.add('218');await page.evaluate(()=>pollOtherMachines());
  assert.equal(await switchText(page,'218'),'218 · 离线');
+ assert.equal(await dot(page,'218'),'offline');
  offline.delete('218');
 
  // Switching to 218 puts that finished session in 已结束 · 未读.
@@ -145,6 +160,16 @@ const lists={
  await page.waitForFunction(()=>document.querySelector('#connection').textContent==='217 未连接');
  assert.equal(await page.locator('#machineSwitch').isVisible(),true,'switch drawn from the 503');
  assert.equal(await page.locator('#machineSwitch button').count(),2);
+ assert.equal(await switchText(page,'217'),'217 · 离线');
+ assert.equal(await dot(page,'217'),'offline');
+ assert.equal(await label(page,'217'),'217 · 离线，点按重试');
+ // Pressing the offline machine on screen reads its list again; once it answers, it shows as connected.
+ offline.delete('217');
+ const before=requests.filter(r=>r.path==='/api/codex/projects'&&r.machine==='217').length;
+ await page.locator('#machineSwitch button[data-machine="217"]').click();
+ await page.waitForFunction(()=>document.querySelector('#machineSwitch button[data-machine="217"] .machine-dot')?.dataset.state==='online');
+ assert.ok(requests.filter(r=>r.path==='/api/codex/projects'&&r.machine==='217').length>before,'retry reads the list again');
+ assert.equal(await switchText(page,'217'),'217');
  await page.locator('#machineSwitch button[data-machine="218"]').click();
  await page.waitForFunction(()=>document.querySelector('#connection').textContent==='218 已连接');
  assert.deepEqual(await names(page),['jev-rivals']);

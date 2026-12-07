@@ -28,7 +28,10 @@ async function newPage(browser,viewport){
  return {page,errors};
 }
 const distance=page=>page.evaluate(()=>{const v=document.querySelector('#history');return v.scrollHeight-v.scrollTop-v.clientHeight});
-async function settle(page){let last=-1;for(let i=0;i<40;i++){await page.waitForTimeout(50);const d=await distance(page);if(d===last)return d;last=d}return last}
+// Headless Chromium draws frames only on demand, and ResizeObserver callbacks run with a frame: wait for two
+// frames before each reading, as a real screen would have drawn them, or the reading can come first.
+const frames=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+async function settle(page){let last=-1;for(let i=0;i<40;i++){await page.waitForTimeout(50);await frames(page);const d=await distance(page);if(d===last)return d;last=d}return last}
 
 async function check(page,label){
  await page.evaluate(id=>{const f=findThread(id);return openThread(f.project,f.thread)},T);

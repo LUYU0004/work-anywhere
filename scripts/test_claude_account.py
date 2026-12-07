@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/bridge'))
 import claude_account
 from claude_account import (ClaudeAccount, CodexAccount, GeminiAccount, normalize_gemini_usage,
-                            normalize_models, normalize_usage)
+                            normalize_models, normalize_usage, parse_gemini_models)
 
 LAST_GOOD = {'0': {'limitName': 'Claude', 'primary': {'usedPercent': 40, 'windowDurationMins': 300, 'resetsAt': None}}}
 
@@ -79,12 +79,233 @@ class AccountRefreshFailureTests(unittest.TestCase):
             os.kill(int(pid_file.read_text()), 0)
 
 
+class GeminiUsageFailureTests(unittest.TestCase):
+    """A failed agy usage read keeps agy's reason, and a sign-in problem is told apart from the rest."""
+
+    SIGNED_OUT = 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.account = GeminiAccount('agy', self.tmp.name)
+        self.account.models_at = time.time()  # the model list is another test's subject
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def read(self, returncode=0, stdout='', stderr='', error=None):
+        self.account.usage_at = 0  # due now
+        done = subprocess.CompletedProcess(['agy', 'usage', '--json'], returncode, stdout=stdout, stderr=stderr)
+        run = patch.object(claude_account.subprocess, 'run', side_effect=error) if error else \
+            patch.object(claude_account.subprocess, 'run', return_value=done)
+        with run:
+            self.account.refresh()
+        return self.account.usage
+
+    def test_signed_out_read_says_so_and_keeps_agy_reason(self):
+        usage = self.read(1, stderr=self.SIGNED_OUT + '\n')
+        self.assertEqual((usage['stale'], usage['signedOut']), (True, True))
+        self.assertEqual(usage['error'], 'Gemini 未登录，请在设备上运行 agy 登录')
+        self.assertEqual(usage['reason'], self.SIGNED_OUT)
+
+    def test_other_failures_show_agy_first_stderr_line(self):
+        usage = self.read(1, stderr='\n  Error: backend unavailable (503)\nretry later\n')
+        self.assertEqual((usage['stale'], usage['signedOut']), (True, False))
+        self.assertEqual(usage['reason'], 'Error: backend unavailable (503)')
+        self.assertEqual(usage['error'], 'Gemini 额度刷新失败：backend unavailable (503)')
+
+    def test_failed_status_in_json_and_timeouts_have_a_reason_too(self):
+        usage = self.read(0, stdout=json.dumps({'status': 'ERROR', 'error': 'quota service down'}))
+        self.assertEqual(usage['error'], 'Gemini 额度刷新失败：quota service down')
+        usage = self.read(error=subprocess.TimeoutExpired(['agy'], 20))
+        self.assertEqual(usage['error'], 'Gemini 额度刷新失败：agy usage 超时')
+        self.assertFalse(usage['signedOut'])
+
+    def test_failure_keeps_last_numbers_and_success_clears_the_error(self):
+        good = {'status': 'SUCCESS', 'command': {'data': {'groups': [{'name': 'Gemini Models', 'buckets': [
+            {'window': '5h', 'remaining_fraction': 0.75, 'reset_time': '2026-12-04T15:36:59Z'}]}]}}}
+        numbers = self.read(0, stdout=json.dumps(good))['rateLimitsByLimitId']
+        usage = self.read(1, stderr=self.SIGNED_OUT)
+        self.assertEqual(usage['rateLimitsByLimitId'], numbers)
+        usage = self.read(0, stdout=json.dumps(good))
+        self.assertEqual((usage['stale'], usage.get('signedOut', False), usage.get('error'), usage.get('reason')), (False, False, None, None))
+
+
+AGY_MODELS = """gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)
+"""
+
+
+class GeminiModelTests(unittest.TestCase):
+    """The Gemini menu is what agy models lists, Claude models included, in its order; agy's log names the default."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.clock = FakeClock(1_000_000.0)
+        self.calls, self.listing, self.log = [], AGY_MODELS, 'I1207 model_config_manager.go:375] Propagating selected model override to backend: label="Gemini 4 Neon (High)"\n'
+        for patcher in (patch.object(claude_account, 'time', self.clock), patch.object(claude_account.subprocess, 'run', side_effect=self.fake_agy)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fake_agy(self, command, **kwargs):
+        if command[-2:] == ['usage', '--json']:
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}}), stderr='')
+        self.calls.append(command[1:])
+        if self.listing is None:
+            return subprocess.CompletedProcess(command, 1, stdout='', stderr='Error: backend unavailable')
+        if '--log-file' in command:
+            Path(command[command.index('--log-file') + 1]).write_text(self.log)
+        return subprocess.CompletedProcess(command, 0, stdout=self.listing, stderr='Fetching available models...\n')
+
+    def test_parse_keeps_agy_order_ids_and_names(self):
+        self.assertEqual(parse_gemini_models('Fetching available models...\n' + AGY_MODELS + 'default\tDefault\n\n'), [
+            {'id': 'gemini-4-neon-high', 'name': 'Gemini 4 Neon (High)', 'provider': 'gemini'},
+            {'id': 'gemini-4-neon-xhigh', 'name': 'Gemini 4 Neon (XHigh)', 'provider': 'gemini'},
+            {'id': 'gemini-pro-orchestrator', 'name': 'Orchestrator (Carbon)', 'provider': 'gemini'},
+            {'id': 'claude-opus-5-5-high', 'name': 'Claude Opus 5.5 (High)', 'provider': 'gemini'},
+            {'id': 'claude-sonnet-5-5-low', 'name': 'Claude Sonnet 5.5 (Low)', 'provider': 'gemini'}])
+
+    def test_models_are_read_hourly_with_the_default_from_agy_log(self):
+        account = GeminiAccount('agy', self.tmp.name)
+        self.assertEqual((account.models, account.default_model), ([], None))
+        account.refresh()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual((self.calls[0][0], self.calls[0][2]), ('--log-file', 'models'))
+        self.assertFalse(Path(self.calls[0][1]).exists(), "agy's log for the read is not left behind")
+        self.assertEqual([m['id'] for m in account.models][-2:], ['claude-opus-5-5-high', 'claude-sonnet-5-5-low'])
+        self.assertEqual(account.default_model, 'Gemini 4 Neon (High)')
+        for offset in (300, 1800, 3599):
+            self.clock.now = 1_000_000.0 + offset
+            account.refresh()
+        self.assertEqual(len(self.calls), 1, 'at most once an hour')
+        self.clock.now = 1_000_000.0 + 3600
+        self.log = 'nothing about the model\n'
+        account.refresh()
+        self.assertEqual((len(self.calls), account.default_model), (2, None), 'no label in the log: plain default')
+        self.clock.now += 3600
+        self.log = 'label="Not A Listed Model"\nPropagating selected model override to backend: label="Something Else"\n'
+        account.refresh()
+        self.assertIsNone(account.default_model, 'a label agy does not list is not trusted')
+
+    def test_failed_read_keeps_the_last_list_and_retries_in_five_minutes(self):
+        account = GeminiAccount('agy', self.tmp.name)
+        account.refresh()
+        listed = account.models
+        self.listing = None
+        self.clock.now += 3600
+        account.refresh()
+        self.assertEqual((account.models, account.default_model), (listed, 'Gemini 4 Neon (High)'))
+        self.clock.now += 299
+        account.refresh()
+        self.assertEqual(len(self.calls), 2)
+        self.clock.now += 1
+        self.listing = ''  # nothing listed counts as a failure too
+        account.refresh()
+        self.assertEqual((len(self.calls), account.models), (3, listed))
+
+    def test_no_model_read_while_signed_out(self):
+        account = GeminiAccount('agy', self.tmp.name)
+        account.usage = {'rateLimitsByLimitId': {}, 'signedOut': True}
+        account.usage_at = self.clock.now  # usage is not due
+        account.refresh()
+        self.assertEqual(self.calls, [], 'agy models cannot list anything while signed out')
+        self.clock.now += 300
+        account.usage_at = self.clock.now
+        account.usage = {'rateLimitsByLimitId': {}, 'stale': False}
+        account.refresh()
+        self.assertEqual(len(self.calls), 1, 'tried again five minutes later')
+
+
 class FakeClock:
     def __init__(self, now):
         self.now = now
 
     def time(self):
         return self.now
+
+
+class HourlyRefreshTests(unittest.TestCase):
+    """Claude and Codex quota changes slowly: read at most once an hour, and the Claude model list too."""
+
+    def test_quota_and_the_claude_model_list_are_read_at_most_once_an_hour(self):
+        self.assertEqual(claude_account.USAGE_INTERVAL, 3600)
+        clock, calls = FakeClock(1_000_000.0), []
+        def popen(command, **kwargs):
+            calls.append(Path(command[0]).name)
+            raise OSError('not started')
+        def run(command, **kwargs):
+            calls.append(Path(command[0]).name)
+            return subprocess.CompletedProcess(command, 0, stdout='[]', stderr='')
+        def urlopen(request, timeout):
+            calls.append('usage-api')
+            raise OSError('offline')
+        with tempfile.TemporaryDirectory() as home, patch.object(claude_account, 'time', clock), \
+                patch.object(claude_account.Path, 'home', return_value=Path(home)), \
+                patch.object(claude_account.subprocess, 'Popen', side_effect=popen), \
+                patch.object(claude_account.subprocess, 'run', side_effect=run), \
+                patch.object(claude_account.urllib.request, 'urlopen', side_effect=urlopen):
+            (Path(home) / '.claude').mkdir()
+            (Path(home) / '.claude/.credentials.json').write_text(json.dumps({'claudeAiOauth': {'accessToken': 't'}}))
+            claude = ClaudeAccount('claude', home)
+            claude.models_at = clock.now  # the model list was just read
+            accounts = [claude, CodexAccount(lambda: 'codex')]
+            for offset in (0, 60, 1800, 3599):
+                clock.now = 1_000_000.0 + offset
+                for account in accounts:
+                    account.refresh()
+            self.assertEqual(sorted(calls), ['codex', 'usage-api'], 'one read each in the first hour, failures included')
+            clock.now = 1_000_000.0 + 3600
+            for account in accounts:
+                account.refresh()
+            self.assertEqual(sorted(calls), ['claude', 'codex', 'codex', 'usage-api', 'usage-api'])
+
+    def test_gemini_quota_read_leaves_no_agy_log_behind(self):
+        # Without --log-file every agy run adds a log under ~/.gemini; a read every five minutes would pile them up.
+        seen = []
+        def run(command, **kwargs):
+            seen.append(command)
+            Path(command[command.index('--log-file') + 1]).write_text('agy log')
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}}), stderr='')
+        with patch.object(claude_account.subprocess, 'run', side_effect=run):
+            account = GeminiAccount('agy', '/tmp')
+            account._read_usage()
+        self.assertEqual(seen[0][-2:], ['usage', '--json'])
+        self.assertFalse(Path(seen[0][seen[0].index('--log-file') + 1]).exists())
+        self.assertFalse(account.usage['stale'])
+
+    def test_gemini_quota_is_read_every_five_minutes_and_right_after_a_task(self):
+        clock, reads, fail = FakeClock(1_000_000.0), [], [False]
+        good = json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}})
+        def run(command, **kwargs):
+            if command[-2:] == ['usage', '--json']:
+                reads.append(clock.now - 1_000_000.0)
+                return subprocess.CompletedProcess(command, 1 if fail[0] else 0, stdout='' if fail[0] else good, stderr='Error: offline')
+            raise OSError('not part of this test')
+        with patch.object(claude_account, 'time', clock), patch.object(claude_account.subprocess, 'run', side_effect=run):
+            account = GeminiAccount('agy', '/tmp')
+            for offset in (0, 60, 299, 300, 450, 600):
+                clock.now = 1_000_000.0 + offset
+                account.refresh()
+            self.assertEqual(reads, [0, 300, 600], 'every five minutes')
+            account.refresh_soon()  # a Gemini task just finished
+            clock.now = 1_000_000.0 + 610
+            account.refresh()
+            self.assertEqual(reads[-1], 610, 'read again right after a task')
+            fail[0] = True
+            clock.now = 1_000_000.0 + 910
+            account.refresh()
+            self.assertTrue(account.usage['stale'])
+            fail[0] = False
+            for offset in (1000, 1209, 1210):
+                clock.now = 1_000_000.0 + offset
+                account.refresh()
+            self.assertEqual(reads, [0, 300, 600, 610, 910, 1210], 'a failed read is retried five minutes later')
+            self.assertFalse(account.usage['stale'])
 
 
 class ClaudeRateLimitTests(unittest.TestCase):
@@ -105,7 +326,8 @@ class ClaudeRateLimitTests(unittest.TestCase):
             if isinstance(response, Exception):
                 raise response
             return io.BytesIO(json.dumps(response).encode())
-        self.patches = [patch.object(claude_account, 'time', self.clock),
+        # These tests check the backoff and restart mechanics at a one-minute cadence; the real cadence is hourly.
+        self.patches = [patch.object(claude_account, 'USAGE_INTERVAL', 60), patch.object(claude_account, 'time', self.clock),
                         patch.object(claude_account.Path, 'home', return_value=home),
                         patch.object(claude_account.urllib.request, 'urlopen', side_effect=urlopen)]
         for item in self.patches:
@@ -125,7 +347,7 @@ class ClaudeRateLimitTests(unittest.TestCase):
     def shown_percent(self):
         return self.account.usage['rateLimitsByLimitId']['0']['primary']['usedPercent']
 
-    def test_restart_shows_last_usage_and_keeps_the_one_minute_cadence(self):
+    def test_restart_shows_last_usage_and_keeps_the_cadence(self):
         self.responses = [{'five_hour': {'utilization': 9}}, {'five_hour': {'utilization': 11}}]
         self.refresh_at(0)
         self.clock.now = 1_000_020.0
@@ -192,7 +414,7 @@ class ClaudeRateLimitTests(unittest.TestCase):
             self.refresh_at(offset)
         self.assertEqual([t - 1_000_000.0 for t in self.requests], [0, 300, 900, 2100, 3900, 5700])
         self.assertFalse(self.account.usage['stale'])
-        self.refresh_at(5760)  # normal one-minute cadence after a success
+        self.refresh_at(5760)  # normal cadence after a success
         self.refresh_at(6059)
         self.refresh_at(6060)
         self.assertEqual([t - 1_000_000.0 for t in self.requests][-2:], [5760, 6060])
@@ -206,7 +428,7 @@ class ClaudeRateLimitTests(unittest.TestCase):
         self.refresh_at(1200)
         self.assertEqual(len(self.requests), 2)
 
-    def test_other_failures_keep_the_one_minute_retry(self):
+    def test_other_failures_keep_the_normal_retry(self):
         self.responses = [urllib.error.URLError('network down'), {'five_hour': {'utilization': 9}}]
         self.refresh_at(0)
         self.refresh_at(60)
@@ -234,6 +456,13 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(limits[0]['primary']['windowDurationMins'], 300)
         self.assertEqual(limits[2]['limitName'], 'Claude · Fable')
         self.assertEqual(limits[2]['primary']['windowDurationMins'], 10080)
+
+    def test_a_window_with_no_use_yet_counts_as_zero(self):
+        # Right after the 5-hour window resets, Claude reports it with no utilization: that is 0%, not a missing window.
+        data = normalize_usage({'five_hour': {'utilization': None, 'resets_at': None},
+                                'seven_day': {'utilization': 70, 'resets_at': '2026-12-09T04:00:00Z'}})
+        windows = [limit['primary'] for limit in data['rateLimitsByLimitId'].values()]
+        self.assertEqual([(w['windowDurationMins'], w['usedPercent']) for w in windows], [(300, 0), (10080, 70)])
 
     def test_usage_ignores_malformed_reset_timestamp(self):
         data = normalize_usage({'limits': [{'kind': 'session', 'percent': 15, 'resets_at': 'not-a-timestamp'}]})
@@ -269,6 +498,7 @@ class AccountTests(unittest.TestCase):
         }
         data = normalize_gemini_usage(payload)
         limits = list(data['rateLimitsByLimitId'].values())
+        self.assertNotIn('extra', limits[0])
         self.assertEqual(len(limits), 1)
         self.assertEqual(limits[0]['limitName'], 'Gemini')
         self.assertEqual(limits[0]['primary']['usedPercent'], 13)
@@ -276,6 +506,24 @@ class AccountTests(unittest.TestCase):
         self.assertIsNotNone(limits[0]['primary']['resetsAt'])
         self.assertEqual(limits[0]['secondary']['usedPercent'], 44)
         self.assertEqual(limits[0]['secondary']['windowDurationMins'], 10080)
+
+    def test_gemini_usage_groups_are_told_apart_by_name_not_position(self):
+        def bucket(window, remaining, reset):
+            return {'window': window, 'remaining_fraction': remaining, 'reset_time': reset}
+        third = {'name': 'Claude and GPT models', 'buckets': [bucket('weekly', 0.9, '2026-12-11T00:00:00Z'), bucket('5h', 0.6, '2026-12-06T20:00:00Z')]}
+        gemini = {'name': 'Gemini Models', 'buckets': [bucket('5h', 0.8, '2026-12-06T18:00:00Z'), bucket('weekly', 0.7, '2026-12-12T00:00:00Z')]}
+        payload = {'status': 'SUCCESS', 'command': {'data': {'groups': [third, gemini]}}}
+        limits = normalize_gemini_usage(payload)['rateLimitsByLimitId']
+        self.assertEqual(list(limits), ['gemini-models', 'claude-and-gpt-models'], "Gemini's own group comes first whatever agy's order")
+        self.assertEqual({k: v for k, v in limits['gemini-models'].items() if k not in ('primary', 'secondary')},
+                         {'limitName': 'Gemini', 'group': 'Gemini Models'})
+        self.assertEqual((limits['gemini-models']['primary']['usedPercent'], limits['gemini-models']['secondary']['usedPercent']), (20, 30))
+        other = limits['claude-and-gpt-models']
+        self.assertEqual((other['limitName'], other['group'], other['extra']), ('Claude/GPT', 'Claude and GPT models', True))
+        self.assertEqual([(w['windowDurationMins'], w['usedPercent']) for w in (other['primary'], other['secondary'])], [(300, 40), (10080, 10)])
+        # Unused, agy reports the 1970 placeholder as the reset time: the group is left out.
+        third['buckets'] = [bucket('weekly', 0.9, '1970-01-01T00:00:00Z'), bucket('5h', 0.6, '1970-01-01T00:00:00Z')]
+        self.assertEqual(list(normalize_gemini_usage(payload)['rateLimitsByLimitId']), ['gemini-models'])
 
 
 if __name__ == '__main__':

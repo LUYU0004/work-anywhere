@@ -111,7 +111,8 @@ async function localCache(browser){
   await openSession(page,tid(1));await page.waitForSelector(`[data-message-id="m-${tid(1)}"]`);
   let rows=await dbUntil(page,rows=>byId(rows,tid(1))&&byId(rows,tid(2)),'both opened sessions');
   const first=byId(rows,tid(1));
-  assert.deepEqual(Object.keys(first).sort(),['id','messages','nextCursor','updatedAt','usedAt']);
+  assert.deepEqual(Object.keys(first).sort(),['id','messages','nextCursor','rev','updatedAt','usedAt']);
+  assert.equal(first.rev,0,'a session listed without history_rev is saved with format 0');
   assert.deepEqual(first.messages,[{id:'m-'+tid(1),role:'assistant',text:'Reply of '+tid(1)}]);
   assert.equal(first.updatedAt,1001000,"the list's activity time when the content was read");
 

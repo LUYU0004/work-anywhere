@@ -56,9 +56,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(posts[0].body,{text:'把测试也跑一遍',confirmed:true,model:'sonnet',mode:'queue'});
  assert.equal(await page.inputValue('#reply'),'');
 
- // A running session queues the message, and the button says so.
+ // A running session: an empty box's button stops it (typing turns it into 排队发送, see test_mobile_stop.cjs).
  await open(busy);
- assert.equal(await page.locator('#send').innerText(),'排队发送');
+ assert.equal(await page.locator('#send').innerText(),'■ 停止');
  assert.equal(await page.locator('#terminalNote').isVisible(),false);
 
  // A session running in a terminal on the computer can't take a message from the web until it ends:
@@ -84,7 +84,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // Leaving for a session the web can queue on turns the button back on.
  await open(busy);
  assert.equal(await page.locator('#send').isDisabled(),false);
- assert.equal(await page.locator('#send').innerText(),'排队发送');
+ assert.equal(await page.locator('#send').innerText(),'■ 停止');
  assert.equal(await page.locator('#terminalNote').isVisible(),false);
 
  // A rejected send keeps the text and explains why above the box, without alert().
@@ -149,6 +149,17 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   {id:'gemini-notes',name:'notes',provider:'gemini',root:'/home/u/notes',threads:[{id:'77777777-7777-7777-7777-777777777777',title:'Gemini notes',provider:'gemini',status:{type:'idle'},updated_at:50}]},
   {id:'gemini-old',name:'old',provider:'gemini',root:'/home/u/old',threads:[{id:'88888888-8888-8888-8888-888888888888',title:'Gemini old',provider:'gemini',status:{type:'idle'},updated_at:10}]});
  await page.evaluate(()=>loadProjects(false));
+ // Picking another tool in the dialog and cancelling leaves the selected tool, the top bar and the list as they were.
+ const pressedTool=()=>page.locator('#providerSwitch [aria-pressed="true"]').getAttribute('data-provider');
+ // The list shows one group per folder of the selected tool.
+ const listedTools=()=>page.evaluate(()=>{const shown=[...document.querySelectorAll('#projects .project')].map(group=>group.dataset.projectId).sort().join();return ['claude','codex','gemini'].filter(tool=>projects.filter(p=>p.provider===tool).map(p=>'folder:'+p.root).sort().join()===shown)});
+ await page.click('#newButton');await page.click('#newTool [data-provider="gemini"]');
+ assert.equal(await pressedTool(),'claude','picking a tool in the dialog does not switch the top bar');
+ await page.click('#newCancel');
+ assert.equal(await page.evaluate(()=>activeProvider),'claude');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-provider')),'claude');
+ assert.equal(await pressedTool(),'claude');
+ assert.deepEqual(await listedTools(),['claude'],'the list still shows the selected tool\'s sessions');
  // The open session is 'Busy chat' in claude-mat (/home/u/mat_llm); claude's most recent project is claude-trading.
  await page.click('#newButton');
  assert.equal(await page.locator('#newDialog h2').innerText(),'新建任务');
@@ -162,7 +173,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(await page.locator('#newProject option').allTextContents(),['trading/MiniTrading','others/MiniTrading','mat_llm']);
  assert.equal(await page.inputValue('#newProject'),'codex-mat','the chosen tool\'s project in the open session\'s folder');
  assert.deepEqual(await page.locator('#newModel option').allTextContents(),['默认','GPT test']);
- assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-provider')),'codex');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-provider')),'claude','the selected tool changes only when a task starts');
  await page.click('#newTool [data-provider="gemini"]');
  assert.deepEqual(await page.locator('#newProject option').allTextContents(),['notes','old']);
  assert.equal(await page.inputValue('#newProject'),'gemini-notes','a tool with no project in that folder falls back to its most recent project');
@@ -182,6 +193,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(posts.at(-1).path,'/api/codex/projects/codex-others/threads');
  assert.deepEqual(posts.at(-1).body,{text:'整理交易日志',confirmed:true,model:'gpt-test',mode:'immediate'});
  assert.equal(await page.locator('#threadTitle').innerText(),'新任务执行中');
+ // The task started in Codex, so the page switches to Codex: the top bar, the list and the saved choice agree.
+ assert.equal(await pressedTool(),'codex');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-provider')),'codex');
+ assert.deepEqual(await listedTools(),['codex']);
 
  // No session is open now (the new task's page is showing), so the tool's most recent project is the default.
  await page.click('#newButton');
