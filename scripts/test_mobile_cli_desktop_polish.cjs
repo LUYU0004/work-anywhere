@@ -97,7 +97,28 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
    await page.context().close();
   }
 
+  // 5. A touch screen keeps :hover after a tap, so the CLI workspace's hover looks need a pointer that can hover; a mouse
+  // still gets them. The desktop workspace keeps them everywhere.
+  const hoverLook=async(page,selectors)=>{
+   const look=selector=>page.locator(selector).first().evaluate(e=>{const style=getComputedStyle(e);return style.backgroundColor+' '+style.color});
+   const changed={};
+   for(const selector of selectors){const before=await look(selector);await page.locator(selector).first().hover();await page.waitForTimeout(250);changed[selector]=await look(selector)!==before;await page.mouse.move(1,1);await page.waitForTimeout(250)}
+   return changed;
+  };
+  const listParts=['details.project > summary','#runningTasks .thread','#newButton','#settingsButton'],chatParts=['#modelButton','#quota','#messages .copy-message','#send'];
+  const every=(parts,value)=>Object.fromEntries(parts.map(part=>[part,value]));
+  for(const [options,hover] of [[phone,false],[{viewport:{width:1280,height:900}},true]]){
+   page=await open(options);
+   assert.deepEqual(await hoverLook(page,listParts),every(listParts,hover),`at ${options.viewport.width}px the list ${hover?'shows':'keeps no'} hover looks`);
+   await page.evaluate(i=>{const f=findThread(i);return openThread(f.project,f.thread)},id(IDLE));await page.waitForSelector('[data-message-id="a1"]');await page.fill('#reply','草稿');await frames(page);
+   assert.deepEqual(await hoverLook(page,chatParts),every(chatParts,hover),`at ${options.viewport.width}px the composer ${hover?'shows':'keeps no'} hover looks`);
+   await page.context().close();
+  }
+  page=await open(phone,{...cliListing(),desktop_ui:true});
+  assert.deepEqual(await hoverLook(page,['details.project > summary']),{'details.project > summary':true},'the desktop workspace is unchanged on a touch screen');
+  await page.context().close();
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer');
+  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

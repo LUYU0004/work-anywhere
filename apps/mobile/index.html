@@ -75,9 +75,9 @@
     .side-actions .icon{display:grid;place-items:center;width:42px;height:42px;flex:none;padding:0;border-radius:50%;background:transparent;border-color:transparent;color:var(--ink-2)}
     .side-actions .icon svg{width:20px;height:20px}
     .primary{background:var(--primary-bg);color:var(--on-accent);border:0;border-radius:999px;min-height:40px;padding:9px 20px;font-size:14px;font-weight:600;box-shadow:none}
-    .primary:hover{background:var(--primary-hover)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .primary:hover{background:var(--primary-hover)}
     .secondary,.icon{background:transparent;color:var(--ink-2);border:1px solid transparent;border-radius:999px;min-height:40px;padding:8px 14px;font-size:13px}
-    .secondary:hover,.icon:hover{background:var(--surface-hover);color:var(--ink)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .secondary:hover,:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .icon:hover{background:var(--surface-hover);color:var(--ink)}
     .icon{font-size:20px}
     .projects{overflow:auto;overscroll-behavior:contain;padding:2px 10px 24px;flex:1;scrollbar-width:thin}
     .project{margin:2px 0;border-radius:20px}
@@ -89,9 +89,11 @@
     .project-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .project-time{flex:none;color:var(--muted);font-size:12px;font-weight:400}
     .project-count{flex:none;min-width:22px;padding:0 7px;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:11px;font-weight:600;line-height:20px;text-align:center}
-    .project summary:hover,.project-fold>summary:hover{background:var(--surface-hover)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .project summary:hover,:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .project-fold>summary:hover{background:var(--surface-hover)}
     .project-fold{margin:8px 0 0;padding-top:6px;border-top:1px solid var(--line)}.project-fold>summary{color:var(--muted)}
     .project>summary{touch-action:pan-y}
+    /* CLI workspace on a touch screen: no grey tap flash on a project row; it shades while pressed instead of keeping a hover look. */
+    :where(html.cli-mode:not(.desktop-multi)) :is(.project>summary,.project-fold>summary){-webkit-tap-highlight-color:transparent}:where(html.cli-mode:not(.desktop-multi)) :is(.project>summary,.project-fold>summary):active{background:var(--surface-hover)}
     .project.swiping{overflow-x:clip}
     .project.swiping>summary{position:relative;transition:transform .18s cubic-bezier(.2,.8,.2,1),background .15s}
     .project-swipe{position:absolute;top:0;bottom:0;left:100%;width:88px;padding:0 6px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:600;white-space:nowrap}
@@ -102,7 +104,7 @@
     @media(hover:hover){.project>summary:hover .project-archive{position:static;display:inline-flex;width:auto;height:28px;margin:-2px 0;padding:0 12px;clip-path:none}.project>summary:hover:has(.project-archive) .project-time{display:none}.project-archive:hover{background:var(--accent);color:var(--on-accent)}}
     .project-menu{position:fixed;z-index:30;min-width:168px;padding:6px;background:var(--card);color:var(--ink);border:1px solid var(--dialog-border);border-radius:18px;box-shadow:var(--shadow-lg);animation:menu-in .14s cubic-bezier(.2,.8,.2,1) both}
     .project-menu button{display:flex;align-items:center;width:100%;min-height:40px;padding:8px 14px;border:0;border-radius:12px;background:transparent;color:var(--ink);font-size:14px;text-align:left}
-    .project-menu button:hover{background:var(--surface-hover)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .project-menu button:hover{background:var(--surface-hover)}
     .project-menu button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     .thread{position:relative;display:flex;align-items:center;gap:8px;width:100%;min-height:40px;text-align:left;border:0;background:transparent;color:var(--ink);border-radius:20px;padding:9px 14px;line-height:1.4;font-size:14px;margin:1px 0;box-shadow:none;transition:background .15s,color .15s}
     .project .thread{width:calc(100% - 14px);margin:1px 0 1px 14px}
@@ -129,7 +131,7 @@
     .activity-heading{font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--ink-2);padding:14px 8px 4px}
     .activity-section{margin-bottom:14px}
     #completedTasks .thread{background:var(--surface)}
-    #completedTasks .thread:hover{background:var(--surface-hover)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #completedTasks .thread:hover{background:var(--surface-hover)}
     .sidebar-bottom{flex:none;padding:8px 16px max(12px,env(safe-area-inset-bottom))}
     .settings-button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 12px;font-size:14px}
     .settings-button svg{width:20px;height:20px;flex:none}
@@ -286,7 +288,7 @@
     .activity-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
     #activityDialog h2{margin:0;font-size:16px}
     #activityClose,#settingsClose{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;min-height:36px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ink-2)}
-    #activityClose:hover,#settingsClose:hover{background:var(--surface-hover);color:var(--ink)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #activityClose:hover,:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #settingsClose:hover{background:var(--surface-hover);color:var(--ink)}
     #activityClose svg,#settingsClose svg{width:18px;height:18px}
     .activity-empty{padding:20px 8px;text-align:center;color:var(--muted);font-size:13px}
     .bubble.assistant{position:relative}
@@ -299,7 +301,7 @@
     .bubble[data-live-status="1"] .message-body{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2)}
     .bubble[data-live-status="1"] .message-body::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--ok-dot);animation:stream-pulse 1.2s ease-in-out infinite}
     .jump-bottom{position:absolute;left:50%;bottom:calc(140px + env(safe-area-inset-bottom));transform:translate(-50%,0);z-index:5;display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink-2);font-size:12px;font-weight:500;box-shadow:var(--shadow-md);transition:opacity .15s,transform .15s}
-    .jump-bottom:hover{background:var(--surface)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .jump-bottom:hover{background:var(--surface)}
     .jump-bottom.hidden{opacity:0;pointer-events:none;transform:translate(-50%,8px)}
     .skeleton-list{display:flex;flex-direction:column;gap:16px;padding:6px 0}
     .skeleton-row{display:flex;flex-direction:column;gap:8px}
@@ -313,11 +315,11 @@
     @keyframes stream-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
     .copy-message{position:absolute;top:0;right:0;display:grid;place-items:center;width:32px;height:32px;min-height:32px;padding:7px;border:0;border-radius:50%;background:transparent;color:var(--muted)}
     .copy-message svg{width:18px;height:18px}
-    .copy-message:hover{background:var(--surface-hover);color:var(--ink)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .copy-message:hover{background:var(--surface-hover);color:var(--ink)}
     .provider-switch{display:flex;gap:2px;margin:0 16px 10px;padding:3px;background:var(--seg-track);border-radius:999px}
     .provider-switch button{flex:1 1 auto;min-width:0;border:0;border-radius:999px;padding:8px 4px;background:transparent;color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
     .provider-switch button[aria-pressed="true"]{background:var(--seg-on);color:var(--ink);font-weight:600;box-shadow:var(--shadow-sm)}
-    .provider-switch button:not([aria-pressed="true"]):not(:disabled):hover{background:var(--surface-hover);color:var(--ink)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .provider-switch button:not([aria-pressed="true"]):not(:disabled):hover{background:var(--surface-hover);color:var(--ink)}
     .provider-switch button{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:8px 4px;min-height:36px}
     .provider-switch svg{width:16px;height:16px;flex:none}
     .machine-switch button{display:block;text-align:center}.machine-switch .running{color:var(--ok)}.machine-switch .unread{color:var(--accent)}.machine-switch .offline{color:var(--warn)}
@@ -337,7 +339,7 @@
     #sessionSearch::placeholder{color:var(--muted)}
     #sessionSearch:focus{background:var(--card);border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
     .show-more{display:block;width:calc(100% - 14px);margin:4px 0 2px 14px;min-height:36px;padding:7px 14px;border:0;border-radius:999px;background:transparent;color:var(--accent);font-size:13px;font-weight:500;text-align:left}
-    .show-more:hover{background:var(--surface-hover)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .show-more:hover{background:var(--surface-hover)}
     .search-empty{padding:28px 12px;text-align:center;color:var(--muted);font-size:13px}
     .projects,.history{scrollbar-color:var(--scrollbar) transparent}
     #signOut{width:100%;min-height:44px;margin-top:16px;background:var(--surface)}#signOut[hidden]{display:none}
@@ -348,7 +350,7 @@
     .theme-options{border:0;margin:0;padding:0;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
     .theme-options legend{padding:0;margin-bottom:10px;font-size:13px;font-weight:600;color:var(--ink-2)}
     .theme-option{position:relative;display:flex;flex-direction:column;gap:8px;padding:8px 8px 10px;border:1.5px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);font-size:13px;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}
-    .theme-option:hover{background:var(--surface)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .theme-option:hover{background:var(--surface)}
     .theme-option:has(input:checked){border-color:var(--accent);background:var(--accent-soft);color:var(--on-accent-soft)}
     .theme-option:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
     .theme-option input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
@@ -385,11 +387,11 @@
     .relay-form select{min-width:0;padding:10px 12px}.relay-form select[hidden]+button{grid-column:1/-1}.relay-form button{min-height:44px;padding:8px 24px}
     #relayStatus[data-kind=error]{color:var(--warn)}
     .compose-spacer{flex:1}
-    .stop-button{display:grid;place-items:center;width:40px;min-width:40px;height:40px;padding:0;border-radius:50%;background:var(--surface-strong);color:var(--ink)}.stop-button svg{width:18px;height:18px}.stop-button:hover{background:var(--surface-hover)}
+    .stop-button{display:grid;place-items:center;width:40px;min-width:40px;height:40px;padding:0;border-radius:50%;background:var(--surface-strong);color:var(--ink)}.stop-button svg{width:18px;height:18px}:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .stop-button:hover{background:var(--surface-hover)}
     .visually-hidden{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important;border:0!important}
     .model-picker{position:relative;display:flex;flex:0 1 auto;min-width:0}
     .model-button{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px;min-height:36px;padding:6px 10px 6px 12px;border:0;border-radius:999px;background:transparent;color:var(--ink-2);font-size:13px;font-weight:500}
-    .model-button:hover,.model-button[aria-expanded="true"]{background:var(--surface-hover);color:var(--ink)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .model-button:hover,.model-button[aria-expanded="true"]{background:var(--surface-hover);color:var(--ink)}
     .model-button-icon{display:grid;place-items:center;flex:none}
     .model-button-icon svg{width:15px;height:15px}
     .model-button-icon[data-icon="gemini"]{color:var(--prov-gemini)}
@@ -417,7 +419,7 @@
     .model-menu-title{padding:8px 12px 6px;font-size:12px;font-weight:600;color:var(--muted)}
     .model-options{display:flex;flex-direction:column;gap:2px}
     .model-options [role="menuitemradio"]{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:14px;background:transparent;color:var(--ink);font-size:14px;text-align:left;overflow-wrap:anywhere}
-    .model-options [role="menuitemradio"]:hover{background:var(--surface-hover)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .model-options [role="menuitemradio"]:hover{background:var(--surface-hover)}
     .model-options [role="menuitemradio"]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     .model-options [role="menuitemradio"][aria-checked="true"]{background:var(--accent-soft);color:var(--on-accent-soft);font-weight:500}
     .model-options [role="menuitemradio"][aria-checked="true"]:after{content:"";flex:none;width:18px;height:18px;margin-left:auto;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/18px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/18px no-repeat}
@@ -434,7 +436,7 @@
 
     .sidebar-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:12px 16px max(16px,env(safe-area-inset-bottom))}.sidebar-bottom #connection{margin:0;padding:0;flex:none;font-size:11px}.sidebar-bottom .side-foot{display:block!important;margin:0;padding:0;text-align:right;font-size:11px;min-width:0}
 
-.session-toolbar{container-type:inline-size;margin:0 16px 8px}.session-toolbar-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}#sidebarRunningLabel{font-size:12px;font-weight:600;color:var(--ink-2);white-space:nowrap}.session-tools{display:flex;align-items:center;gap:2px}.session-tools .session-action{display:inline-flex!important;align-items:center;justify-content:center;gap:5px;min-width:44px;height:44px;padding:8px;border:0;border-radius:12px;background:transparent;color:var(--ink-2);font-size:0}.session-action:hover{background:var(--surface-hover)}.session-action svg{width:20px;height:20px}.action-new:before{content:"+";font-size:27px;line-height:20px}.session-tools .action-new>*{display:none}@container(min-width:380px){.action-new:after{content:"新建"}.action-search:after{content:"搜索"}.action-refresh:after{content:"刷新"}.session-action:after{font-size:12px}}
+.session-toolbar{container-type:inline-size;margin:0 16px 8px}.session-toolbar-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}#sidebarRunningLabel{font-size:12px;font-weight:600;color:var(--ink-2);white-space:nowrap}.session-tools{display:flex;align-items:center;gap:2px}.session-tools .session-action{display:inline-flex!important;align-items:center;justify-content:center;gap:5px;min-width:44px;height:44px;padding:8px;border:0;border-radius:12px;background:transparent;color:var(--ink-2);font-size:0}:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .session-action:hover{background:var(--surface-hover)}.session-action svg{width:20px;height:20px}.action-new:before{content:"+";font-size:27px;line-height:20px}.session-tools .action-new>*{display:none}@container(min-width:380px){.action-new:after{content:"新建"}.action-search:after{content:"搜索"}.action-refresh:after{content:"刷新"}.session-action:after{font-size:12px}}
 
 .search-action-row{display:flex;align-items:center;gap:6px;margin:4px 16px 10px;min-width:0}.search-action-row .session-search{flex:1;min-width:0;margin:0}.search-action-row #sessionSearch{height:40px;font-size:16px!important;padding-left:36px;padding-right:10px}.search-action-row .session-tools{flex:none;gap:0}.search-action-row .session-action{width:40px;min-width:40px;height:44px;padding:8px;border-radius:10px}.search-action-row .session-action:after{display:none}.session-toolbar{margin:0 16px 8px;padding:2px 0}
 
@@ -446,13 +448,13 @@
 #runningTasks .activity-heading{display:flex;align-items:center;gap:7px;padding:2px 6px 9px;margin:0;font-size:12px;font-weight:600;color:var(--ink-2);line-height:20px}
 #runningTasks .activity-heading:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--accent)}
 #runningTasks .thread{margin:3px 0;padding:10px 10px;border-radius:11px;background:var(--sidebar-bg);border-color:transparent;box-shadow:none}
-#runningTasks .thread:hover{background:var(--surface-hover)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #runningTasks .thread:hover{background:var(--surface-hover)}
 #runningTasks .thread.active{background:var(--surface-strong);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
 #runningTasks .thread:last-child{margin-bottom:0}
 
 .search-action-row{gap:12px}.search-action-row .session-tools{gap:2px}
 
-#runningTasks{border:0;border-radius:0;box-shadow:none;background:color-mix(in srgb,var(--accent) 6%,var(--sidebar-bg))}#runningTasks .thread{background:transparent;border-color:transparent;box-shadow:none}#runningTasks .thread:hover{background:var(--surface-hover)}#runningTasks .thread.active{background:var(--surface-strong);border-color:transparent}
+#runningTasks{border:0;border-radius:0;box-shadow:none;background:color-mix(in srgb,var(--accent) 6%,var(--sidebar-bg))}#runningTasks .thread{background:transparent;border-color:transparent;box-shadow:none}:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #runningTasks .thread:hover{background:var(--surface-hover)}#runningTasks .thread.active{background:var(--surface-strong);border-color:transparent}
 
 .sidebar-bottom{justify-content:flex-end}.sidebar-bottom #connection{margin-left:auto;text-align:right}
 
@@ -462,7 +464,7 @@
 #runningTasks .activity-heading,#completedTasks .activity-heading{display:flex;align-items:center;gap:7px;padding:2px 6px 9px;margin:0;font-size:12px;font-weight:600;color:var(--ink-2);line-height:20px}
 #completedTasks .activity-heading:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--muted)}
 #runningTasks .thread,#completedTasks .thread{margin:3px 0;padding:10px;border-radius:11px;background:transparent;border-color:transparent;box-shadow:none}
-#runningTasks .thread:hover,#completedTasks .thread:hover{background:var(--surface-hover)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #runningTasks .thread:hover,:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #completedTasks .thread:hover{background:var(--surface-hover)}
 #runningTasks .thread.active,#completedTasks .thread.active{background:var(--surface-strong);border-color:transparent}
 #runningTasks .thread:last-child,#completedTasks .thread:last-child{margin-bottom:0}
 
@@ -488,7 +490,7 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 
 /* CLI workspace: the 5-hour and weekly rings next to the model button (#quota); short of room the labels go, then the numbers, then the rings (fitComposerRow). The desktop workspace keeps the admin's weekly ring (#usage) above. */
 .compose-actions .quota-inline{display:flex;align-items:center;gap:8px;flex:none;min-height:36px;margin:0;padding:4px 8px;border:0;border-radius:999px;background:transparent;color:var(--ink-2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
-.quota-inline:hover,.quota-inline[aria-expanded="true"]{background:var(--surface-hover)}.quota-inline:empty{display:none}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .quota-inline:hover,.quota-inline[aria-expanded="true"]{background:var(--surface-hover)}.quota-inline:empty{display:none}
 .quota-item{display:inline-flex;align-items:center;gap:4px;color:var(--accent)}.quota-item.warning{color:var(--warn)}.quota-item.refilled,.quota-item.unlimited{color:var(--muted)}
 .quota-ring{width:16px;height:16px;flex:none;border-radius:50%;background:conic-gradient(currentColor var(--used,0%),var(--surface-strong) 0)}.quota-item.unlimited .quota-ring{box-sizing:border-box;background:none;border:1.5px dashed currentColor}
 .quota-label{color:var(--muted)}.quota-value{color:var(--ink-2)}.quota-item.warning .quota-value{color:var(--warn)}
@@ -548,7 +550,7 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
 .phone-discussion-entry{display:flex;flex-direction:column;justify-content:center;gap:0;min-height:20px;flex:0 0 auto;text-decoration:none;color:var(--ink-2);line-height:1.35}
 .phone-discussion-entry>span{font-size:13px;font-weight:500}
 .phone-discussion-entry>small{font-size:10px;font-weight:400;color:var(--muted)}
-.phone-discussion-entry:hover>span{color:var(--accent)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .phone-discussion-entry:hover>span{color:var(--accent)}
 .phone-discussion-entry:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
 .sidebar-bottom #connection{min-width:0;flex:0 1 auto;overflow-wrap:anywhere}
 
@@ -563,7 +565,7 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
 .question-option{border-radius:16px;padding:12px 16px;align-items:center;gap:10px;font-family:inherit;font-size:16px;line-height:1.45}
 .question-option input{margin:0;flex:0 0 auto;width:16px;height:16px}
 .question-form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring);outline:0}
-#confirmDialog .dialog-actions .secondary:hover,#confirmDialog .dialog-actions .secondary:active,#newDialog .dialog-actions .secondary:hover,#newDialog .dialog-actions .secondary:active{background:transparent;box-shadow:none;transform:none;color:var(--accent)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #confirmDialog .dialog-actions .secondary:hover,#confirmDialog .dialog-actions .secondary:active,:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #newDialog .dialog-actions .secondary:hover,#newDialog .dialog-actions .secondary:active{background:transparent;box-shadow:none;transform:none;color:var(--accent)}
 #confirmDialog .dialog-actions .secondary:focus:not(:focus-visible),#newDialog .dialog-actions .secondary:focus:not(:focus-visible){outline:none}
 
 /* Form text follows the 15px conversation body. */
@@ -612,11 +614,11 @@ html[data-theme="orange"] .project .thread.active,html[data-theme="orange"] #com
 html[data-theme="orange"] .composer{background:#fffefa;border-color:#ddd4c7;box-shadow:0 3px 14px #44352708}
 html[data-theme="orange"] .composer:focus-within{border-color:#c28a70;box-shadow:0 0 0 3px #aa4d3210}
 html[data-theme="orange"] .model-button{color:#575047}
-html[data-theme="orange"] .model-button:hover,html[data-theme="orange"] .settings-button:hover{background:#e7e0d6}
+html[data-theme="orange"]:where(:not(.cli-mode),.desktop-multi) .model-button:hover,html[data-theme="orange"] :where(body.can-hover) .model-button:hover,html[data-theme="orange"]:where(:not(.cli-mode),.desktop-multi) .settings-button:hover,html[data-theme="orange"] :where(body.can-hover) .settings-button:hover{background:#e7e0d6}
 html[data-theme="orange"] .usage-inline .usage-week{color:#80638b}
 html[data-theme="orange"] .session-tools .session-action{color:#6c6156}
 html[data-theme="orange"] .copy-message{color:#8c8175}
-html[data-theme="orange"] .copy-message:hover{color:#aa4d32;background:#eee3d7}
+html[data-theme="orange"]:where(:not(.cli-mode),.desktop-multi) .copy-message:hover,html[data-theme="orange"] :where(body.can-hover) .copy-message:hover{color:#aa4d32;background:#eee3d7}
 .theme-swatch[data-swatch="orange"]{--sw-main:#faf8f4;--sw-side:#eeeae3;--sw-bubble:#3d3531;--sw-accent:#aa4d32;background:linear-gradient(135deg,#f6f1e8 0 48%,#3d3531 48% 74%,#b65c3d 74%)}
 
 /* Compact form footer; empty feedback must not reserve space. */
@@ -636,7 +638,7 @@ html[data-theme="orange"] .copy-message:hover{color:#aa4d32;background:#eee3d7}
 .question-form textarea{min-height:42px;padding:8px 10px;border-radius:10px}
 /* Claude conversation dark accents */
 html[data-theme="orange"] .compose-actions #send{background:#3d3531;color:#fff8ef;border-color:#3d3531;box-shadow:0 2px 5px #30271f18}
-html[data-theme="orange"] .compose-actions #send:hover{background:#51443c;border-color:#51443c}
+html[data-theme="orange"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="orange"] :where(body.can-hover) .compose-actions #send:hover{background:#51443c;border-color:#51443c}
 html[data-theme="orange"] .compose-actions #send:active{background:#302925}
 html[data-theme="orange"] .model-button-icon{background:transparent;color:#575047;border-radius:0;box-shadow:none}
 html[data-theme="orange"] .model-button-icon svg{color:inherit}
@@ -648,7 +650,7 @@ html[data-theme="orange"] .model-button-icon svg{color:inherit}
 #queuedInstructions:not(.hidden)+.composer{border-top-left-radius:0;border-top-right-radius:0}
 .queue-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
 .queue-actions button{display:grid;place-items:center;width:24px;height:24px;min-height:0;padding:3px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);box-shadow:none}
-.queue-actions button:hover{background:var(--surface-hover);color:var(--accent)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .queue-actions button:hover{background:var(--surface-hover);color:var(--accent)}
 .queue-actions button svg{width:16px;height:16px}
 
 .question-form .question-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:0;padding:0}
@@ -662,7 +664,7 @@ html[data-theme="orange"]{--user-bubble:#433832;--on-user-bubble:#fff5e8;--user-
 .chat-title-line .chat-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fork-thread{display:grid;place-items:center;flex:none;width:28px;height:28px;min-height:0;padding:5px;border:0;border-radius:8px;background:transparent;color:var(--muted);box-shadow:none}
 .fork-thread[hidden]{display:none}
-.fork-thread:hover{background:var(--surface-hover);color:var(--accent)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .fork-thread:hover{background:var(--surface-hover);color:var(--accent)}
 .fork-thread svg{width:18px;height:18px}
 
 #forkConfirmDialog{max-width:420px}
@@ -683,7 +685,7 @@ html[data-theme="orange"]{--user-bubble:#433832;--on-user-bubble:#fff5e8;--user-
 
 .chat-title-line .fork-thread,.chat-title-line .fork-thread:hover,.chat-title-line .fork-thread:active{appearance:none;-webkit-appearance:none;background:transparent;border:0;box-shadow:none;transform:none;-webkit-tap-highlight-color:transparent}
 .chat-title-line .fork-thread:focus:not(:focus-visible){outline:none}
-.chat-title-line .fork-thread:hover{color:var(--accent)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .chat-title-line .fork-thread:hover{color:var(--accent)}
 
 dialog:focus,dialog:focus-visible{outline:none}
 #activityClose,#activityClose:hover,#activityClose:active,#activityClose:focus,#activityClose:focus-visible,#settingsClose,#settingsClose:hover,#settingsClose:active,#settingsClose:focus,#settingsClose:focus-visible{appearance:none;-webkit-appearance:none;background:transparent;border:0;outline:none;box-shadow:none;transform:none;-webkit-tap-highlight-color:transparent}
@@ -695,7 +697,7 @@ dialog:focus,dialog:focus-visible{outline:none}
 #recentTasks .activity-heading{display:flex;align-items:center;gap:7px;padding:0 6px 4px;margin:0;font-size:12px;font-weight:600;color:var(--ink-2);line-height:18px}
 #recentTasks .activity-heading:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--on-accent-soft)}
 #recentTasks .thread{margin:0;padding:5px 8px;min-height:44px;line-height:1.3;border-radius:11px;background:transparent;border-color:transparent;box-shadow:none}
-#recentTasks .thread:hover{background:var(--surface-hover)}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #recentTasks .thread:hover{background:var(--surface-hover)}
 #recentTasks .thread.active{background:var(--surface-strong);border-color:transparent}
 #recentTasks .thread-name{row-gap:1px}
 #recentTasks .thread-project{font-size:10px;line-height:14px}
@@ -1067,6 +1069,11 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     refreshDraftTool();
   }
   function prefersReducedMotion(){return !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches}
+  // A touch screen keeps :hover after a tap. The CLI workspace's hover looks wait for a pointer that can hover (body.can-hover);
+  // the desktop workspace keeps them everywhere.
+  const hoverQuery=window.matchMedia?.('(hover:hover)');
+  function syncHover(){document.body?.classList.toggle('can-hover',!!hoverQuery?.matches)}
+  syncHover();hoverQuery?.addEventListener?.('change',syncHover);
   let stickToBottom=true,lastScrollTop=0,programmaticScroll=false;
   function updateJumpButton(){
     const button=$('jumpBottom'),viewport=$('history');
