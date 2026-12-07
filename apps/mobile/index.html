@@ -469,7 +469,7 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 
 .usage-week{display:flex;align-items:center;gap:12px;padding:4px 0;color:var(--accent)}.usage-week.warning{color:var(--warn)}.weekly-ring{position:relative;display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.weekly-ring:before{content:"";position:absolute;inset:5px;background:var(--card);border-radius:50%}.weekly-ring span{position:relative;font-size:11px;font-weight:600;line-height:1;color:var(--ink)}.weekly-copy{display:flex;flex-direction:column;gap:4px;min-width:0}.weekly-label{font-size:12px;color:var(--ink-2);font-weight:500}.weekly-reset{font-size:11px;color:var(--muted)}.weekly-reset:empty{display:none}
 
-.compose-actions .usage-inline{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:2px;flex:none;margin:0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{display:flex;align-items:center;padding:0;gap:5px;line-height:1}.usage-inline .weekly-ring{width:12px;height:12px}.usage-inline .weekly-ring:before{display:none}.usage-inline .weekly-copy{display:none}.usage-inline .weekly-label-short{font-size:10px;color:var(--muted);line-height:1}.usage-inline .weekly-number{font-size:11px;font-weight:500;line-height:1;color:var(--ink-2);font-variant-numeric:tabular-nums}.usage-inline .usage-week.warning .weekly-number{color:var(--warn)}
+.compose-actions .usage-inline{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:4px;flex:none;margin:0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{display:flex;align-items:center;padding:0;gap:5px;line-height:1}.usage-inline .weekly-ring{width:18px;height:18px}.usage-inline .weekly-ring:before{display:none}.usage-inline .weekly-copy{display:none}.usage-inline .weekly-label-short{font-size:11px;color:var(--muted);line-height:18px}.usage-inline .weekly-number{font-size:12px;font-weight:500;line-height:18px;color:var(--ink-2);font-variant-numeric:tabular-nums}.usage-inline .usage-week.warning .weekly-number{color:var(--warn)}
 
 #runningTasks,#completedTasks{border-radius:14px}
 
@@ -561,10 +561,10 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
 .compose-actions .model-picker{height:40px;align-items:center}
 .compose-actions #modelButton,.compose-actions #clear,.compose-actions #send{display:inline-flex;align-items:center;justify-content:center;height:40px;min-height:40px;box-sizing:border-box;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0;font-size:13px;line-height:20px}
 .compose-actions .usage-inline{height:40px;align-items:flex-start;justify-content:center}
-.usage-inline .usage-week{height:auto;align-items:center}
-.usage-inline .weekly-number{font-size:11px;line-height:1.15}
+.usage-inline .usage-week{height:18px;align-items:center}
+.usage-inline .weekly-number{font-size:12px;line-height:18px}
 .compose-actions .model-button-icon,.compose-actions .weekly-ring{align-self:center}
-html.desktop-multi .compose-actions .draft-tool{width:36px;min-width:36px;height:40px;min-height:40px;padding:0;border:0;background:transparent;color:var(--ink-2);box-shadow:none}
+html.desktop-multi .compose-actions .draft-tool{width:auto;min-width:0;height:40px;min-height:40px;padding:0;border:0;background:transparent;color:var(--ink-2);box-shadow:none}
 html.desktop-multi .compose-actions .draft-tool:hover,html.desktop-multi .compose-actions .draft-tool:active{background:transparent;transform:none;color:var(--accent)}
 html.desktop-multi .compose-actions .draft-tool #rewriteDraftLabel{display:none}
 html.desktop-multi .compose-actions .draft-tool:not([data-state="undo"]) .draft-icon-rewrite,html.desktop-multi .compose-actions .draft-tool[data-state="undo"] .draft-icon-undo{display:block}
