@@ -204,6 +204,7 @@
     .compose-actions[data-fit~="tool"] .draft-tool{width:40px;min-width:40px;padding:0}.compose-actions[data-fit~="tool"] #rewriteDraftLabel{display:none}
     .compose-actions[data-fit~="tool"] .draft-tool:not([data-state="undo"]) .draft-icon-rewrite,.compose-actions[data-fit~="tool"] .draft-tool[data-state="undo"] .draft-icon-undo{display:block}
     .compose-actions[data-fit~="caret"] .model-caret{display:none}
+    .compose-actions[data-fit~="tight"]{gap:2px;padding-left:6px;padding-right:6px}.compose-actions[data-fit~="tight"] .compose-spacer{display:none}.compose-actions[data-fit~="tight"] .model-button{padding-left:8px;padding-right:6px}.compose-actions[data-fit~="tight"] #send{padding-left:14px;padding-right:14px}
     .hint{font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px;text-align:center}
     .hidden{display:none!important}
     dialog{width:min(92vw,480px);border:1px solid var(--dialog-border);background:var(--card);color:var(--ink);border-radius:28px;padding:24px;box-shadow:var(--shadow-lg)}
@@ -456,15 +457,15 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 
 .running-summary:before{display:none;content:none}
 
-.usage-week{display:flex;align-items:center;gap:12px;padding:4px 0;color:var(--accent)}.usage-week.warning{color:var(--warn)}.weekly-ring{position:relative;display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.weekly-ring:before{content:"";position:absolute;inset:5px;background:var(--card);border-radius:50%}.weekly-ring span{position:relative;font-size:11px;font-weight:600;line-height:1;color:var(--ink)}.weekly-copy{display:flex;flex-direction:column;gap:4px;min-width:0}.weekly-label{font-size:12px;color:var(--ink-2);font-weight:500}.weekly-reset{font-size:11px;color:var(--muted)}.weekly-reset:empty{display:none}
-
-.compose-actions .usage-inline{display:flex;align-items:center;flex:none;margin:0 4px 0 0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{padding:0;gap:0}.usage-inline .weekly-ring{width:32px;height:32px}.usage-inline .weekly-ring:before{inset:4px;background:var(--composer-bg,var(--card))}.usage-inline .weekly-ring span{font-size:9px}.usage-inline .weekly-copy{display:none}
+/* The 5-hour and weekly rings next to the model button; short of room the labels go, then the numbers, then the rings (fitComposerRow). */
+.compose-actions .usage-inline{display:flex;align-items:center;gap:8px;flex:none;min-height:36px;margin:0;padding:4px 8px;border:0;border-radius:999px;background:transparent;color:var(--ink-2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
+.usage-inline:hover,.usage-inline[aria-expanded="true"]{background:var(--surface-hover)}.usage-inline:empty{display:none}
+.quota-item{display:inline-flex;align-items:center;gap:4px;color:var(--accent)}.quota-item.warning{color:var(--warn)}.quota-item.refilled,.quota-item.unlimited{color:var(--muted)}
+.quota-ring{width:16px;height:16px;flex:none;border-radius:50%;background:conic-gradient(currentColor var(--used,0%),var(--surface-strong) 0)}.quota-item.unlimited .quota-ring{box-sizing:border-box;background:none;border:1.5px dashed currentColor}
+.quota-label{color:var(--muted)}.quota-value{color:var(--ink-2)}.quota-item.warning .quota-value{color:var(--warn)}
+.compose-actions[data-fit~="labels"] .quota-label,.compose-actions[data-fit~="values"] .quota-value{display:none}.compose-actions[data-fit~="values"] .usage-inline{padding-left:4px;padding-right:4px}.compose-actions[data-fit~="quota"] .usage-inline{display:none}
 
 #runningTasks,#completedTasks{border-radius:14px}
-
-.usage-inline .usage-week{gap:5px}.usage-inline .weekly-ring{width:16px;height:16px}.usage-inline .weekly-ring:before{display:none}.usage-inline .weekly-number{font-size:11px;font-weight:500;line-height:1;color:var(--ink-2);font-variant-numeric:tabular-nums}
-
-.compose-actions .usage-inline{margin:0 0 0 6px}
 
 .history,#messages,#live{gap:10px}
 .bubble .role{margin-bottom:3px;line-height:20px}
@@ -596,7 +597,7 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
       <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
-      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
+      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><button id="usage" class="usage-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -1357,18 +1358,18 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
   function focusCheckedModel(){(modelItems().find(item=>item.getAttribute('aria-checked')==='true')||modelItems()[0]||$('modelMenu')).focus()}
   function openModelMenu(){
     renderModelOptions();
-    $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');
+    $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');$('usage').setAttribute('aria-expanded','true');
     focusCheckedModel();
     void loadModels().then(()=>{if(modelMenuOpen()&&!$('modelOptions').contains(document.activeElement))focusCheckedModel()});
     void loadUsage();
   }
   function closeModelMenu(focusButton){
     if(!modelMenuOpen())return;
-    $('modelMenu').classList.add('hidden');$('modelBackdrop').classList.add('hidden');$('modelButton').setAttribute('aria-expanded','false');
+    $('modelMenu').classList.add('hidden');$('modelBackdrop').classList.add('hidden');$('modelButton').setAttribute('aria-expanded','false');$('usage').setAttribute('aria-expanded','false');
     if(focusButton)$('modelButton').focus();
   }
   $('modelMenu').tabIndex=-1;
-  $('modelButton').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
+  $('modelButton').onclick=$('usage').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
   $('modelBackdrop').onclick=()=>closeModelMenu(true);
   $('modelOptions').addEventListener('click',event=>{
     const item=event.target.closest('[role="menuitemradio"]');if(!item)return;
@@ -1385,7 +1386,7 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
       items[index<0&&event.key==='ArrowUp'?items.length-1:next].focus();
     }
   });
-  document.addEventListener('pointerdown',event=>{if(modelMenuOpen()&&!event.target.closest('.model-picker'))closeModelMenu(false)});
+  document.addEventListener('pointerdown',event=>{if(modelMenuOpen()&&!event.target.closest('.model-picker,#usage'))closeModelMenu(false)});
   function isRunning(thread){return thread.status?.type==='active'}
   function applyActivity(next,{seen,unread,runtime}){
     const present=new Set();
@@ -1433,15 +1434,16 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
     $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
-  // Short of room in the composer's row, things give way in turn until the model name is whole: the 整理 button keeps
-  // only its icon, then the model button drops its caret.
-  const composerFits=['','tool','tool caret'];
+  // Short of room in the composer's row, things give way in turn until the model name is whole: text first (the rings'
+  // 5h/周, then 整理 keeps only its icon), then the rings' numbers and the model button's caret; then the row tightens its
+  // gaps and paddings, and last the rings go. The full reading stays in the rings' accessible name and tooltip.
+  const composerFits=['','labels','labels tool','labels tool values','labels tool values caret','labels tool values caret tight','labels tool values caret tight quota'];
   function fitComposerRow(){
     const row=document.querySelector('.compose-actions'),label=$('modelButtonLabel');
     for(const fit of composerFits){row.dataset.fit=fit;if($('composeSpacer').getBoundingClientRect().width>=1||label.scrollWidth<=label.clientWidth)break}
   }
   // The room left changes with the row's width (also when the composer first shows) and with what sits in it: the model name,
-  // 整理/撤销, the stop button, 发送/排队发送. Refit on the next frame, outside the observers; fitting itself only touches data-fit.
+  // the rings, 整理/撤销, the stop button, 发送/排队发送. Refit on the next frame, outside the observers; fitting itself only touches data-fit.
   let composerFitFrame=0;const refitComposerRow=()=>{if(!composerFitFrame)composerFitFrame=requestAnimationFrame(()=>{composerFitFrame=0;fitComposerRow()})};
   new ResizeObserver(refitComposerRow).observe(document.querySelector('.compose-actions'));
   new MutationObserver(refitComposerRow).observe(document.querySelector('.compose-actions'),{subtree:true,childList:true,characterData:true,attributeFilter:['class','data-state']});
@@ -1741,30 +1743,31 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
     // Gemini says a failed or signed-out read in a visible line, even before any number was read; old numbers get a short hint.
     if(provider==='gemini'&&data.error&&(data.stale||!rows.length)){const note=document.createElement('div');note.className='usage-note';note.textContent=(rows.length?'（未能刷新）':'')+data.error;rows.push(note)}
     $('usageDetail').replaceChildren(...rows);
-    // Next to the model: the account-wide weekly window as what is left. An extra group never stands in for it,
-    // and a window past its reset shows as refilled until the next read.
-    const week=numbered(limits.filter(limit=>!limit.extra)).find(window=>window.windowDurationMins===10080),indicator=[];
-    if(week){
-      const {refilled,used}=reading(week),remaining=Math.max(0,Math.min(100,100-used)),display=Math.round(remaining);
-      const row=document.createElement('div');row.className='usage-week'+(remaining<=20?' warning':'');
-      row.innerHTML='<div class="weekly-ring" role="progressbar" aria-label="本周剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+remaining+'"></div><span class="weekly-number" aria-hidden="true">'+display+'%</span><div class="weekly-copy"><span class="weekly-label">本周剩余</span><span class="weekly-reset"></span></div>';
-      row.querySelector('.weekly-ring').style.setProperty('--remaining',remaining+'%');
-      row.querySelector('.weekly-reset').textContent=refilled?'已重置，待更新':week.resetsAt?resetText(week.resetsAt):'';
-      indicator.push(row);
+    // Next to the model: the tool's own 5-hour and weekly windows as small rings with what the menu rows say (已用 n%,
+    // 待更新, 无此限制). An extra group never stands in for them; with no number at all there are no rings.
+    const main=numbered(limits.filter(limit=>!limit.extra)),rings=[],said=[];
+    if(main.length)for(const [minutes,short,name] of [[300,'5h','5 小时额度'],[10080,'周','周额度']]){
+      const win=main.find(window=>window.windowDurationMins===minutes),{refilled,used}=win?reading(win):{refilled:false,used:0};
+      const item=document.createElement('span');item.className='quota-item'+(!win?' unlimited':refilled?' refilled':used>=80?' warning':'');
+      item.innerHTML='<span class="quota-ring"></span><span class="quota-label">'+short+'</span><span class="quota-value">'+(!win?'无此限制':refilled?'待更新':used+'%')+'</span>';
+      item.querySelector('.quota-ring').style.setProperty('--used',Math.max(0,Math.min(100,used))+'%');
+      rings.push(item);said.push(name+(!win?'无此限制':refilled?'待更新':'已用 '+used+'%'+(win.resetsAt?'，'+resetText(win.resetsAt):'')));
     }
-    $('usage').replaceChildren(...indicator);
-    $('usage').title=$('usageDetail').title=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
+    usageSaid=said.join('；');$('usage').replaceChildren(...rings);if(rings.length)$('usage').setAttribute('aria-label',usageSaid);
+    usageNote(data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||''));
     // The model button's dot points at a window running low in the menu, the 5-hour one included.
-    $('modelButton').classList.toggle('quota-warning',[...indicator,...rows].some(row=>row.classList.contains('warning')));
+    $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
   }
+  // Why a read is old or missing: the menu box's tooltip, and a line after the reading in the rings' tooltip.
+  function usageNote(note){$('usageDetail').title=note;$('usage').title=[usageSaid,note].filter(Boolean).join('\n')}
 
-  let usageCheckedAt=0,usageBusy=false;
+  let usageCheckedAt=0,usageBusy=false,usageSaid='';
   async function loadUsage(force=false){
     if(usageBusy||(!force&&Date.now()-usageCheckedAt<60000))return;
     usageBusy=true;usageCheckedAt=Date.now();
     try{
       usageData=await api('/api/codex/usage');renderUsage(usageData);
-    }catch(error){if(!error.stale)$('usage').title=$('usageDetail').title='额度暂时无法读取，点击刷新重试'}finally{usageBusy=false}
+    }catch(error){if(!error.stale)usageNote('额度暂时无法读取，点击刷新重试')}finally{usageBusy=false}
   }
   let hydratedFromSwr=false,bootHistory=null;
   function hydrateFromCache(){
@@ -1812,7 +1815,7 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
     projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
     // The old machine's prefetch round and reopened session end here; stored sessions of every machine come back into memory, keyed by their UUIDs.
     prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;threadDbLoaded=loadStoredThreads();
-    usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';$('usageDetail').textContent='';$('usageDetail').title='';
+    usageData=null;usageCheckedAt=0;usageSaid='';$('usage').textContent='';$('usage').title='';$('usageDetail').textContent='';$('usageDetail').title='';
   }
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.

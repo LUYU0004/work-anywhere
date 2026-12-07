@@ -2,7 +2,7 @@ const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
 // The model menu shows the 5-hour and the weekly quota as two rows, each with its own bar.
 // A row is shown only when its window has a number; either row at 80% or more turns that row and the model button's dot to the warning colour.
-// The composer's own indicator, what is left of the weekly window, is checked in test_mobile_quota_chip.cjs.
+// The composer's rings next to the model, one per window, are checked in test_mobile_quota_chip.cjs.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
