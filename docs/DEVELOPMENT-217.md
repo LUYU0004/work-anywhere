@@ -670,3 +670,18 @@ Jonty 决定不接 jev：最近 24 小时有活动的会话默认放在顶部。
 - 测试：Python 与 API 测试通过（在 `unshare` 里跑），浏览器测试除单独运行必失败的 `test_web_login.cjs` 外全部通过。
 - 发布（18:01）：只发 `apps/mobile/index.html`，返回哈希 `69984aec…` 与 `e561870` 一致，云端备份 `jonty-20261207T180139-1d6242`（内含被覆盖的管理员线上网页 `3a474c56…`，Jonty 同意覆盖）；`/login` 前后都是 200，`/` 仍 302。
 - 后端未发布：线上 `app.py` 是管理员的 `f74576ff…`（不在 git 里），可能仍带 jev 判定并用 Jonty 的 key 调用。请管理员删除云端 `/etc/voiceide-judge.json`，判定即关闭；下次合并他的 `app.py` 时去掉钩子。
+
+## 2026-12-07 运行中发送：直接输入（steer）
+
+Jonty 要和官方 CLI 一样：运行中按回车，消息直接进入正在跑的这一轮，不打断；设置里可选「运行中发送：直接输入（默认）/ 排队」，只在 CLI 模式。实测和设计见 `docs/STEERING.md`。
+- Claude 可以：一律用 `--input-format stream-json`，stdin 保持打开到第一个 `result`。217 的 2.1.301 和 218 的 2.1.337 都实测过。
+- Codex 可以：app-server 的 `turn/steer`，等这一轮里出现 clientId 对应的 userMessage，才算送达。
+- Gemini 不行（agy 一条消息跑一轮），自动排队。
+- bridge 新增 `mode: "steer"`；旧 bridge 回 400 时，页面改用排队重发。
+- 审查发现的问题已修：
+  - Claude 自己写入的 `queued_command`（子代理交回、跨会话消息）不再显示成用户消息；
+  - 写 stdin 不再持有全局锁；
+  - Codex 一轮结束后，等 steer 应答最多 3 秒；
+  - bridge 重启时，没送达的消息重新排队。
+- 合并到 main（3d10fed，在「24 小时内」之后）。测试：Python 234 项、页面全部通过。
+- 部署：218 bridge 18:31，备份 `backup-20261207-183100-steer`。217 等 Jonty 在 218 上确认后再部署；网页要等下次发布才有这个设置。
