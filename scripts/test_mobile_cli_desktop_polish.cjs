@@ -139,7 +139,31 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
   }
   usageFails=false;
 
+  // 7. A phone held sideways (844×390, touch) gets the phone's layout: the list alone, then the conversation alone with 返回,
+  // instead of a side-by-side page with about 180px of history. A computer window that short, a touch tablet and the desktop
+  // workspace keep theirs.
+  const sideways={viewport:{width:844,height:390},isMobile:true,hasTouch:true};
+  const layout=page=>page.evaluate(()=>{const shown=id=>{const e=document.querySelector(id);return !!e&&e.getClientRects().length>0&&getComputedStyle(e).display!=='none'};
+   return {list:shown('.sidebar'),chat:shown('.chat'),back:shown('#back'),hint:shown('#jobStatus'),history:Math.round(document.getElementById('history').getBoundingClientRect().height)}});
+  page=await open(sideways);
+  let seen=await layout(page);
+  assert.deepEqual([seen.list,seen.chat],[true,false],'sideways phone: the list fills the screen');
+  await openRunning(page);seen=await layout(page);
+  assert.deepEqual([seen.list,seen.chat,seen.back,seen.hint],[false,true,true,false],'then the conversation alone, with 返回 and no hint');
+  assert.ok(seen.history>=200,`the history gets the height (got ${seen.history}px)`);
+  await page.click('#back');seen=await layout(page);
+  assert.deepEqual([seen.list,seen.chat],[true,false],'返回 goes back to the list');
+  await page.context().close();
+  for(const [options,label] of [[{viewport:{width:844,height:390}},'a short computer window'],[{viewport:{width:1024,height:768},isMobile:true,hasTouch:true},'a touch tablet']]){
+   page=await open(options);await openRunning(page);seen=await layout(page);
+   assert.deepEqual([seen.list,seen.chat,seen.back],[true,true,false],label+' keeps the list beside the conversation');
+   await page.context().close();
+  }
+  page=await open(sideways,{...cliListing(),desktop_ui:true});await openRunning(page);seen=await layout(page);
+  assert.deepEqual([seen.list,seen.chat],[true,true],'the desktop workspace keeps its layout on a sideways phone');
+  await page.context().close();
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap; a failed quota read shows and is retried on open');
+  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap; a failed quota read shows and is retried on open; a sideways phone gets the phone layout');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});
