@@ -199,6 +199,11 @@
     .compose-actions{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:4px;padding:2px 8px 8px 10px}
     .compose-actions .primary{min-height:40px;padding:8px 20px;border-radius:999px;font-size:14px}
     .compose-actions .secondary{min-height:40px;padding:8px 14px;font-size:13px;color:var(--ink-2)}
+    .compose-actions #send,.compose-actions #stop,.compose-actions .draft-tool{flex:none;white-space:nowrap}
+    .draft-tool{display:inline-flex;align-items:center;justify-content:center}.draft-icon{display:none;width:18px;height:18px;flex:none}
+    .compose-actions[data-fit~="tool"] .draft-tool{width:40px;min-width:40px;padding:0}.compose-actions[data-fit~="tool"] #rewriteDraftLabel{display:none}
+    .compose-actions[data-fit~="tool"] .draft-tool:not([data-state="undo"]) .draft-icon-rewrite,.compose-actions[data-fit~="tool"] .draft-tool[data-state="undo"] .draft-icon-undo{display:block}
+    .compose-actions[data-fit~="caret"] .model-caret{display:none}
     .hint{font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px;text-align:center}
     .hidden{display:none!important}
     dialog{width:min(92vw,480px);border:1px solid var(--dialog-border);background:var(--card);color:var(--ink);border-radius:28px;padding:24px;box-shadow:var(--shadow-lg)}
@@ -591,7 +596,7 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
       <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
-      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div>
+      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -882,6 +887,7 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
     const el=$('reply');if(!el||!el.style)return;
     el.style.height='44px';
     el.style.height=Math.min(132,Math.max(44,el.scrollHeight||44))+'px';
+    refreshDraftTool();
   }
   function prefersReducedMotion(){return !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches}
   let stickToBottom=true,lastScrollTop=0,programmaticScroll=false;
@@ -1427,6 +1433,18 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
     $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
+  // Short of room in the composer's row, things give way in turn until the model name is whole: the 整理 button keeps
+  // only its icon, then the model button drops its caret.
+  const composerFits=['','tool','tool caret'];
+  function fitComposerRow(){
+    const row=document.querySelector('.compose-actions'),label=$('modelButtonLabel');
+    for(const fit of composerFits){row.dataset.fit=fit;if($('composeSpacer').getBoundingClientRect().width>=1||label.scrollWidth<=label.clientWidth)break}
+  }
+  // The room left changes with the row's width (also when the composer first shows) and with what sits in it: the model name,
+  // 整理/撤销, the stop button, 发送/排队发送. Refit on the next frame, outside the observers; fitting itself only touches data-fit.
+  let composerFitFrame=0;const refitComposerRow=()=>{if(!composerFitFrame)composerFitFrame=requestAnimationFrame(()=>{composerFitFrame=0;fitComposerRow()})};
+  new ResizeObserver(refitComposerRow).observe(document.querySelector('.compose-actions'));
+  new MutationObserver(refitComposerRow).observe(document.querySelector('.compose-actions'),{subtree:true,childList:true,characterData:true,attributeFilter:['class','data-state']});
   function highlightActiveThread(id){
     const nav=$('projects');if(!nav||typeof nav.querySelectorAll!=='function')return;
     for(const btn of nav.querySelectorAll('.thread'))btn.classList.toggle('active',btn.dataset.threadId===id);
@@ -2055,48 +2073,73 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
   $('activityDialog').addEventListener('click',event=>{if(event.target!==$('activityDialog'))return;const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()});
   $('older').onclick=()=>loadHistory(true);$('refresh').onclick=()=>loadProjects(false);$('back').onclick=()=>{pendingNewJobId=null;pendingNewThreadId=null;$('shell').classList.remove('chat-open');leaveThread();updateJumpButton()};
   // Going back to the list closes the conversation, so a later refresh or page reload stays on the list.
-  function leaveThread(){selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
+  function leaveThread(){cancelRewrite();selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
   $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
   $('newCancel').onclick=()=>$('newDialog').close();
   // A tool picked in the dialog becomes the page's tool only once its task starts, as if picked in the top bar.
   $('newReview').onclick=()=>{if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value='';if(project.provider!==activeProvider)$('providerSwitch').querySelector('[data-provider="'+project.provider+'"]').click()});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
-  // Draft editing is independent of task submission and never queues a command.
+  // Draft editing is independent of task submission and never queues a command. 整理 in the composer rewrites the open
+  // conversation's box; 整理表达 in the confirmation dialog the text about to be confirmed there. One rewrite at a time.
   function rewriteError(text){$('rewriteError').textContent=text;$('rewriteError').classList.toggle('hidden',!text)}
-  function setRewriteText(text){$('confirmText').value=text;$('confirmText').oninput();resizeReply();refreshComposerMode()}
-  let rewriteController=null,rewriteRevision=0,rewriteUndo=null;
+  // owner: what the rewrite belongs to, gone once the conversation changes or the dialog closes.
+  const rewriteSpots={
+    reply:{owner:()=>$('composerWrap').classList.contains('hidden')?null:selectedThread?.id||null,error:composeError,failed:message=>'整理失败：'+message+'，原文已保留。'},
+    confirmText:{owner:()=>$('confirmDialog').open&&!$('confirmSend').disabled?pending:null,error:rewriteError,failed:message=>message}
+  };
+  function setRewriteText(id,text){$(id).value=text;if(id==='confirmText')$('confirmText').oninput();resizeReply();refreshComposerMode()}
+  let rewriteController=null,rewriteRevision=0,rewriteUndo=null,rewriteSource=null,draftToolState='idle';
+  // The composer's button is 整理, 整理中… while it runs, then 撤销 until the box is edited again.
+  function showDraftTool(state){
+    if(state===draftToolState)return;draftToolState=state;
+    const button=$('rewriteDraft'),[label,name]={idle:['整理','整理表达'],busy:['整理中…','正在整理表达'],undo:['撤销','撤销整理']}[state];
+    button.dataset.state=state;button.disabled=state==='busy';$('rewriteDraftLabel').textContent=label;button.setAttribute('aria-label',name);
+    button.title=state==='idle'?'整理表达：整理输入框里的文字，保留原意，不会发送':name;
+    $('draftStatus').textContent=state==='undo'?'已整理，可撤销。':'';
+  }
   function cancelRewrite(){
-    rewriteRevision++;rewriteController?.abort();rewriteController=null;rewriteUndo=null;
+    rewriteRevision++;rewriteController?.abort();rewriteController=null;rewriteUndo=null;rewriteSource=null;
     $('rewrite').disabled=false;$('rewrite').textContent='整理表达';
     $('rewriteStatus').classList.add('hidden');$('undoRewrite').classList.add('hidden');
+    showDraftTool('idle');refreshDraftTool();
   }
-  $('rewrite').onclick=async()=>{
-    if(rewriteController)return;
-    if(!$('confirmDialog').open||!pending||$('confirmSend').disabled)return;
-    const request=pending,original=$('confirmText').value;
-    if(!original.trim()){rewriteError('先输入想整理的内容。');return}
-    if(original.length>12000){rewriteError('内容超过 12000 字，请分段整理。');return}
-    cancelRewrite();rewriteError('');
+  // The box changed, typed or not: 整理 needs text, and a rewrite of the box (running, or done and offering 撤销)
+  // only lasts while the box still holds the text it worked on.
+  function refreshDraftTool(){
+    const text=$('reply').value,expected=rewriteUndo?.id==='reply'?rewriteUndo.result:rewriteSource?.id==='reply'?rewriteSource.original:null;
+    if(expected!==null&&text!==expected){cancelRewrite();return}
+    $('rewriteDraft').classList.toggle('hidden',!text.trim());
+  }
+  async function rewriteDraft(id){
+    const spot=rewriteSpots[id],editor=$(id),owner=spot.owner();
+    if(rewriteController||!owner)return;
+    const original=editor.value;
+    if(!original.trim()){spot.error('先输入想整理的内容。');return}
+    if(original.length>12000){spot.error('内容超过 12000 字，请分段整理。');return}
+    cancelRewrite();spot.error('');
     const revision=rewriteRevision,thread=selectedThread?.id,machine=machineEpoch;
-    const controller=new AbortController();rewriteController=controller;
+    const controller=new AbortController();rewriteController=controller;rewriteSource={id,original};
     const timeout=setTimeout(()=>controller.abort(),55000);
-    $('rewrite').disabled=true;$('rewrite').textContent='整理中…';
-    const current=()=>revision===rewriteRevision&&thread===selectedThread?.id&&machine===machineEpoch&&$('confirmDialog').open&&pending===request&&$('confirmText').value===original;
+    if(id==='reply')showDraftTool('busy');else{$('rewrite').disabled=true;$('rewrite').textContent='整理中…'}
+    const current=()=>revision===rewriteRevision&&thread===selectedThread?.id&&machine===machineEpoch&&spot.owner()===owner&&editor.value===original;
     try{
       const data=await api('/api/draft/rewrite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:original}),signal:controller.signal});
       if(!current())return;
       if(typeof data.text!=='string'||!data.text.trim()||data.text.length>12000)throw new Error('整理结果不完整，请重试。');
-      setRewriteText(data.text);
-      rewriteUndo={original,result:data.text,thread,machine};
-      $('rewriteMessage').textContent='已整理，可修改后发送。';$('rewriteStatus').classList.remove('hidden');$('undoRewrite').classList.remove('hidden');
-      $('confirmText').focus();
-    }catch(error){if(current())rewriteError(controller.signal.aborted?'整理超时，原文已保留。':error.message)}
-    finally{clearTimeout(timeout);if(rewriteController===controller){rewriteController=null;$('rewrite').disabled=false;$('rewrite').textContent='整理表达'}}
-  };
-  $('undoRewrite').onclick=()=>{
+      setRewriteText(id,data.text);
+      rewriteUndo={id,original,result:data.text,thread,machine,owner};
+      if(id==='reply')showDraftTool('undo');else{$('rewriteMessage').textContent='已整理，可修改后发送。';$('rewriteStatus').classList.remove('hidden');$('undoRewrite').classList.remove('hidden')}
+      editor.focus();
+    }catch(error){if(current())spot.error(controller.signal.aborted?'整理超时，原文已保留。':spot.failed(error.message))}
+    finally{clearTimeout(timeout);if(rewriteController===controller){rewriteController=null;rewriteSource=null;if(id==='reply')showDraftTool('idle');else{$('rewrite').disabled=false;$('rewrite').textContent='整理表达'}}}
+  }
+  function undoRewrite(id){
     const saved=rewriteUndo;
-    if(saved&&saved.thread===selectedThread?.id&&saved.machine===machineEpoch&&$('confirmDialog').open&&$('confirmText').value===saved.result){setRewriteText(saved.original);$('confirmText').focus()}
+    if(saved?.id===id&&saved.thread===selectedThread?.id&&saved.machine===machineEpoch&&saved.owner===rewriteSpots[id].owner()&&$(id).value===saved.result){setRewriteText(id,saved.original);$(id).focus()}
     cancelRewrite();
-  };
+  }
+  $('rewrite').onclick=()=>void rewriteDraft('confirmText');
+  $('undoRewrite').onclick=()=>undoRewrite('confirmText');
+  $('rewriteDraft').onclick=()=>draftToolState==='undo'?undoRewrite('reply'):void rewriteDraft('reply');
   $('clear').onclick=()=>{cancelRewrite();$('reply').value='';resizeReply();$('reply').focus()};
   $('reply').addEventListener('input',()=>{cancelRewrite();resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline.
@@ -2218,7 +2261,7 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
       // alone, and the session's history ends with the reason.
       if(data.status==='failed'&&visible&&!data.started_at){
         bubble('system','指令发送失败：'+(data.error||'请重试'),$('live'));
-        const draft=data.draft_text||data.input_text;if(draft){if(info.isNew)$('newTask').value=draft;else $('reply').value=draft}
+        const draft=data.draft_text||data.input_text;if(draft){if(info.isNew)$('newTask').value=draft;else{$('reply').value=draft;resizeReply()}}
         if(!cliMode())$('jobStatus').textContent='发送失败，请查看提示';
         if(info.isNew&&!selectedThread){$('threadTitle').textContent='新任务未能确认';$('threadProject').textContent='可以返回会话列表查看或重新新建任务'}
       }else if(visible&&!cliMode())$('jobStatus').textContent=data.status==='completed'?'已完成，可以继续发送':'已送达电脑，回复自动同步';
