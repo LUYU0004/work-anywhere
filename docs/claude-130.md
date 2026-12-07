@@ -1,7 +1,7 @@
 # 130 Claude、Codex、Gemini 接入
 
 - 设备：`hpc-boan-gpu1`，局域网地址 `10.96.184.130`，Linux 用户 `jianguo`（在 sudo 组，密码不在这里）。217 可用密钥免密 SSH 登录。Ubuntu 22.04，4×H100 NVL，多人共用（约 45 个登录），根分区已用 98%。
-- 状态（2026-12-07 21:40）：桥接已安装并在本机验证通过；217 上的转发已建好。云端还没配置，网页上暂时看不到 130。
+- 状态（2026-12-07）：桥接已安装并在本机验证通过；217 上的转发已建好，云端连接方式定为经 217 中转。等管理员做下面「方式二」的三步，网页上才会出现 130。
 
 ## 运行方式
 
@@ -23,10 +23,28 @@
 
 ## 云端如何连到 130
 
-130 在实验室自己的 Tailscale 网络里，不在 Jonty 的网络中，云端不能像 218 那样直连。改为经 217 中转：
+130 在实验室自己的 Tailscale 网络里，不在 Jonty 的网络中。采用方式二：经 217 中转。
+
+217 上已经准备好的中转：
 
 - 217 上的用户服务 `workanywhere-130-relay.service`（已启用）：`ssh -N -L 127.0.0.1:19000:127.0.0.1:18998 jianguo@10.96.184.130`，断开 5 秒后重连。217 上 `curl 127.0.0.1:19000/projects` 返回 403，说明已通。
 - 云端已有到 217（Tailscale `100.81.183.30`）的隧道，用的是密钥 `workanywhere-jonty-6h100`。
+
+### 方式一：Tailscale 直连（未采用；2026-12-07 实验室发来过 130 的共享邀请，Jonty 决定不用）
+
+- 130 的 Tailscale 地址 `100.111.175.89`，属于实验室网络（`zhangwent963@gmail.com`，标签 `tag:gpu`）。云端在管理员的网络里，所以邀请要由管理员账号 `lipengwan267@gmail.com` 在浏览器里接受（邀请链接只发给他，不写进仓库）。打开时应显示「共享了 hpc-boan-gpu1」；如果是「加入某个 tailnet」，不要用云端账号接受，请实验室改发设备共享。
+- 云端隧道密钥 `workanywhere-jonty-6h100` 已在 130 的 `~/.ssh/authorized_keys` 里（指纹 `SHA256:Frq3ViyMg48228lqPTTZWP6sicwK3ubm+V/YtwclNIQ`），sshd 监听所有地址。
+
+接受后管理员在云端按顺序做：
+
+1. `tailscale ping 100.111.175.89` 能通。
+2. 隧道服务（如 `workanywhere-jonty-130-tunnel`）：`ssh -N -L 127.0.0.1:19000:127.0.0.1:18998 jianguo@100.111.175.89`，用和 218 相同的密钥和参数。
+3. 令牌：`ssh jianguo@100.111.175.89 cat .config/workanywhere/token` 写入 `/etc/voiceide-jonty-130-token`，属主和权限与 `/etc/voiceide-jonty-token` 相同。
+4. `/etc/voiceide-workspaces.json` 的 `jontyhuang.machines` 加：`{"id": "130", "label": "130", "bridge_port": 19000, "bridge_token_file": "/etc/voiceide-jonty-130-token"}`。
+
+判断隧道是否建立：在 130 上 `ss -tn state established "( sport = :22 )"` 看有没有来自 `100.99.240.24` 的连接。直连通了以后，217 上的中转可以停掉（`systemctl --user disable --now workanywhere-130-relay`）。
+
+### 方式二：经 217 中转（采用，Jonty 2026-12-07 决定）
 
 管理员要做（按顺序）：
 
