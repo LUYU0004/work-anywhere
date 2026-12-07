@@ -474,7 +474,7 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 
 .usage-week{display:flex;align-items:center;gap:12px;padding:4px 0;color:var(--accent)}.usage-week.warning{color:var(--warn)}.weekly-ring{position:relative;display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.weekly-ring:before{content:"";position:absolute;inset:5px;background:var(--card);border-radius:50%}.weekly-ring span{position:relative;font-size:11px;font-weight:600;line-height:1;color:var(--ink)}.weekly-copy{display:flex;flex-direction:column;gap:4px;min-width:0}.weekly-label{font-size:12px;color:var(--ink-2);font-weight:500}.weekly-reset{font-size:11px;color:var(--muted)}.weekly-reset:empty{display:none}
 
-.compose-actions .usage-inline{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:4px;flex:none;margin:0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{display:flex;align-items:center;padding:0;gap:5px;line-height:1}.usage-inline .weekly-ring{width:18px;height:18px}.usage-inline .weekly-ring:before{display:none}.usage-inline .weekly-copy{display:none}.usage-inline .weekly-label-short{font-size:11px;color:var(--muted);line-height:18px}.usage-inline .weekly-number{font-size:12px;font-weight:500;line-height:18px;color:var(--ink-2);font-variant-numeric:tabular-nums}.usage-inline .usage-week.warning .weekly-number{color:var(--warn)}
+.compose-actions .usage-inline{display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:6px;flex:none;margin:0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{display:flex;align-items:center;padding:0;gap:0;line-height:1}.usage-inline .weekly-ring{position:relative;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.usage-inline .weekly-ring:before{content:"";display:block;position:absolute;inset:3px;border-radius:50%;background:var(--composer-bg,var(--card))}.usage-inline .weekly-ring span{position:relative;z-index:1;font-size:10px;font-weight:600;line-height:1;letter-spacing:-.2px;color:var(--ink-2)}.usage-inline .usage-week.warning .weekly-ring span{color:var(--warn)}.usage-inline .weekly-copy{display:none}
 
 #runningTasks,#completedTasks{border-radius:14px}
 
@@ -565,9 +565,8 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
 .compose-actions{align-items:center}
 .compose-actions .model-picker{height:40px;align-items:center}
 .compose-actions #modelButton,.compose-actions #clear,.compose-actions #send{display:inline-flex;align-items:center;justify-content:center;height:40px;min-height:40px;box-sizing:border-box;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0;font-size:13px;line-height:20px}
-.compose-actions .usage-inline{height:40px;align-items:flex-start;justify-content:center}
-.usage-inline .usage-week{height:18px;align-items:center}
-.usage-inline .weekly-number{font-size:12px;line-height:18px}
+.compose-actions .usage-inline{height:40px;align-items:center;justify-content:flex-start}
+.usage-inline .usage-week{height:32px;align-items:center}
 .compose-actions .model-button-icon,.compose-actions .weekly-ring{align-self:center}
 html.desktop-multi .compose-actions .draft-tool{width:auto;min-width:0;height:40px;min-height:40px;padding:0;border:0;background:transparent;color:var(--ink-2);box-shadow:none}
 html.desktop-multi .compose-actions .draft-tool:hover,html.desktop-multi .compose-actions .draft-tool:active{background:transparent;transform:none;color:var(--accent)}
@@ -1956,14 +1955,14 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     const windows=limits.filter(limit=>!limit.extra).flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
     const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+'月'+at.getDate()+'日 ')+two(at.getHours())+':'+two(at.getMinutes())+' 重置'};
     const rows=[],tips=[];
-    // Two stacked rows in desktop mode: weekly quota on row 1, 5-hour quota on row 2; pie rings have no inner text.
-    for(const [minutes,shortLabel,fullLabel] of [[10080,'周','本周剩余额度'],[300,'5h','5 小时剩余额度']]){
+    // Two hollow rings in desktop mode: 周 and 5H centered inside each 32px ring, full details in tooltip.
+    for(const [minutes,shortLabel,fullLabel] of [[10080,'周','本周剩余额度'],[300,'5H','5 小时剩余额度']]){
       const win=windows.find(window=>window.windowDurationMins===minutes&&Number.isFinite(window.usedPercent));
       if(!win)continue;
       const refilled=!!(win.resetsAt&&win.resetsAt*1000<=Date.now());
       const remaining=refilled?100:Math.max(0,Math.min(100,100-win.usedPercent)),display=Math.round(remaining);
       const row=document.createElement('div');row.className='usage-week'+(remaining<=20?' warning':'');
-      row.innerHTML='<div class="weekly-ring" role="progressbar" aria-label="'+fullLabel+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+remaining+'"></div><span class="weekly-label-short" aria-hidden="true">'+shortLabel+'</span><span class="weekly-number" aria-hidden="true">'+(refilled?'待更新':display+'%')+'</span>';
+      row.innerHTML='<div class="weekly-ring" role="progressbar" aria-label="'+fullLabel+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+remaining+'"><span>'+shortLabel+'</span></div>';
       row.querySelector('.weekly-ring').style.setProperty('--remaining',remaining+'%');
       rows.push(row);
       tips.push(fullLabel+'：'+(refilled?'待更新':display+'%')+(win.resetsAt&&!refilled?'（'+resetText(win.resetsAt)+'）':''));
