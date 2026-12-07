@@ -1043,6 +1043,74 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         self.assertEqual(result, native._read_history(item))
         return result
 
+    def test_a_message_sent_while_claude_worked_shows_where_the_turn_took_it(self):
+        # Claude Code 2.1.301 records a message taken into the running turn as a queued_command attachment (not a user
+        # row), under the uuid it was sent with; one that became a turn of its own is a plain user row.
+        def queued(uid, parent, text, source, **attachment):
+            return {'uuid': uid, 'parentUuid': parent, 'type': 'attachment', 'entrypoint': 'sdk-cli',
+                    'attachment': {'type': 'queued_command', 'prompt': text, 'source_uuid': source, 'commandMode': 'prompt', **attachment}}
+        tool = {'uuid': 'a1', 'parentUuid': 'u1', 'type': 'assistant',
+                'message': {'content': [{'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'sleep 4'}}]}}
+        result = {'uuid': 'r1', 'parentUuid': 'a1', 'type': 'user',
+                  'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': ''}]}}
+        rows = [claude_row('u1', None, 'user', 'Run sleep 4 three times'), tool, result,
+                queued('q1', 'r1', 'Also say BANANA', 'steer-1'),
+                {'uuid': 'x1', 'parentUuid': 'q1', 'type': 'attachment', 'attachment': {'type': 'total_tokens_reminder', 'text': 'n'}},
+                queued('q2', 'x1', 'ls', 'bash-1', commandMode='bash'),  # not a message to the model
+                claude_row('a2', 'q2', text='done BANANA', stop='end_turn'),
+                claude_row('steer-2', 'a2', 'user', 'One more thing'),
+                claude_row('a3', 'steer-2', text='Sure', stop='end_turn')]
+        self.path.write_bytes(jsonl(*rows[:3]))
+        self.assertMatchesFullRead()
+        self.append(jsonl(*rows[3:]))
+        shown = [(m['id'], m['role'], m['text']) for m in self.assertMatchesFullRead()]
+        self.assertEqual(shown, [('u1', 'user', 'Run sleep 4 three times'), ('tool:t1', 'command', shown[1][2]),
+                                 ('steer-1', 'user', 'Also say BANANA'), ('a2', 'assistant', 'done BANANA'),
+                                 ('steer-2', 'user', 'One more thing'), ('a3', 'assistant', 'Sure')])
+        # A live tail of the same rows shows it too.
+        state = {}
+        self.path.write_bytes(jsonl(*rows[:3]))
+        native.tail_native({**self.item, 'id': 's'}, state)
+        self.append(jsonl(*rows[3:]))
+        tail, reset = native.tail_native({**self.item, 'id': 's'}, state)
+        self.assertFalse(reset)
+        self.assertEqual([(m['id'], m['role'], m['text']) for m in tail if m['role'] == 'user'],
+                         [('steer-1', 'user', 'Also say BANANA'), ('steer-2', 'user', 'One more thing')])
+
+    def test_messages_claude_queues_for_itself_are_not_shown_as_the_users(self):
+        # Claude Code also queues what it hands itself mid-turn: a subagent's report, a message from another session,
+        # notices. Those carry isMeta or an origin other than a human; what a person typed has neither, or origin human.
+        def queued(uid, parent, prompt, source, **attachment):
+            return {'uuid': uid, 'parentUuid': parent, 'type': 'attachment',
+                    'attachment': {'type': 'queued_command', 'prompt': prompt, 'source_uuid': source, **attachment}}
+        rows = [claude_row('u1', None, 'user', 'Start'),
+                queued('q1', 'u1', [{'type': 'text', 'text': 'typed in VS Code'}], 'typed-1', commandMode='prompt', origin={'kind': 'human'}),
+                queued('q2', 'q1', '<agent-message from="a1">\n[Subagent hand-back] The text below is the final report', 'peer-1',
+                       isMeta=True, origin={'kind': 'peer', 'from': 'a1', 'name': 'general-purpose'}),
+                queued('q3', 'q2', '<cross-session-message from="uds:/run/x.sock">\nFYI', 'peer-2', commandMode='prompt',
+                       isMeta=True, origin={'kind': 'peer', 'from': 'uds:/run/x.sock'}),
+                queued('q4', 'q3', '[Cross-session delivery notice] Your message to another session was held', 'notice-1',
+                       commandMode='prompt', isMeta=True),
+                queued('q5', 'q4', 'Scope change, effective now', 'coordinator-1', origin={'kind': 'coordinator'}),
+                queued('q6', 'q5', '<task-notification>\n<task-id>b1</task-id>', 'task-1', commandMode='prompt',
+                       origin={'kind': 'task-notification', 'producer': 'session-task'}),
+                queued('q7', 'q6', 'Also say BANANA', 'steer-1', commandMode='prompt'),
+                claude_row('a2', 'q7', text='done BANANA', stop='end_turn')]
+        self.path.write_bytes(jsonl(rows[0]))
+        self.assertMatchesFullRead()
+        self.append(jsonl(*rows[1:]))
+        self.assertEqual([(m['id'], m['role'], m['text']) for m in self.assertMatchesFullRead()],
+                         [('u1', 'user', 'Start'), ('typed-1', 'user', 'typed in VS Code'), ('steer-1', 'user', 'Also say BANANA'),
+                          ('a2', 'assistant', 'done BANANA')])
+        state = {}
+        self.path.write_bytes(jsonl(rows[0]))
+        native.tail_native({**self.item, 'id': 's'}, state)
+        self.append(jsonl(*rows[1:]))
+        tail, reset = native.tail_native({**self.item, 'id': 's'}, state)
+        self.assertFalse(reset)
+        self.assertEqual([(m['id'], m['text']) for m in tail],
+                         [('typed-1', 'typed in VS Code'), ('steer-1', 'Also say BANANA'), ('a2', 'done BANANA')])
+
     def test_appends_match_a_full_read(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
         self.assertMatchesFullRead()

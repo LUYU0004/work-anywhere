@@ -354,6 +354,8 @@
     .theme-swatch[data-swatch="auto"]:before,.theme-swatch[data-swatch="auto"]:after{inset:auto auto 11px 9%;width:32%;height:14px;border-radius:999px;background:#0b57d0}
     .theme-swatch[data-swatch="auto"]:after{left:59%;background:#a8c7fa}
     .settings-note{margin:14px 2px 0;font-size:12px;color:var(--muted)}
+    .running-send-options{border:0;margin:18px 0 0;padding:0;min-width:0}.running-send-options legend{padding:0;margin-bottom:10px;font-size:13px;font-weight:600;color:var(--ink-2)}.running-send-options .delivery-modes{margin-top:0}
+    html:not(.cli-mode) .cli-only{display:none}
     .compose-spacer{flex:1}
     .stop-button{display:grid;place-items:center;width:40px;min-width:40px;height:40px;padding:0;border-radius:50%;background:var(--surface-strong);color:var(--ink)}.stop-button svg{width:18px;height:18px}.stop-button:hover{background:var(--surface-hover)}
     .visually-hidden{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important;border:0!important}
@@ -604,7 +606,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
   </main>
 </div>
 <div id="projectMenu" class="project-menu hidden" role="menu" aria-label="项目操作"><button id="projectMenuItem" type="button" role="menuitem"></button></div>
-<dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>Claude 橙</span></label></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>Claude 橙</span></label></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="steer"><span>直接输入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label></div></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
 <dialog id="activityDialog" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
 <dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><label class="field" for="newProject">项目</label><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
 <dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="rewriteStatus" class="rewrite-feedback hidden" role="status"><span id="rewriteMessage"></span> <button id="undoRewrite" class="secondary hidden" type="button">撤销整理</button></div><div id="rewriteError" class="compose-error hidden" role="alert"></div><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即执行</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="rewrite" class="secondary" type="button" title="整理当前输入，保留原意，不自动发送">整理表达</button><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
@@ -1415,6 +1417,16 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
   // starts a new web session that carries it on instead of replying in place.
   // A session running in a terminal or editor on the computer takes nothing from the web, not even a queued reply.
   const desktopBusyReason='桌面端正在运行，等它结束后再在网页继续';
+  // 运行中发送 (Settings, CLI workspaces): 直接输入 puts a message sent while a turn runs into that turn, as the official
+  // CLIs do; 排队 keeps it until the turn ends. agy runs every message as a turn of its own, so Gemini always queues.
+  const runningSendKey='workanywhere-running-send';
+  function runningSend(){try{return localStorage.getItem(runningSendKey)==='queued'?'queued':'steer'}catch{return 'steer'}}
+  function steersInto(thread){return runningSend()==='steer'&&thread?.provider!=='gemini'}
+  // A web task runs or waits in the open CLI session, so what is typed goes into it or queues behind it.
+  function composerBusy(){
+    const thread=selectedThread;
+    return Boolean(thread&&cliMode()&&!thread.desktop_only&&!thread.external_active&&(isRunning(thread)||thread.queued_count));
+  }
   function refreshComposerMode(){
     const handoff=Boolean(selectedThread?.desktop_only),terminal=!handoff&&cliMode()&&Boolean(selectedThread?.external_active);
     // While the desktop app works on it, a web session would be a second agent in the same folder.
@@ -1428,12 +1440,13 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
     $('localNote').classList.toggle('hidden',handoff||terminal||!cliMode()||!selectedThread?.local_open);
     // Codex will not open a thread another window holds, so the web cannot carry on until it is closed there.
     $('localNote').textContent=selectedThread?.provider==='codex'?'这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。':'这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。';
-    // Like the official apps: while a web task runs, an empty box's button stops it; with text it queues, and a small stop button stays beside it.
-    const busy=!handoff&&!terminal&&cliMode()&&selectedThread&&(isRunning(selectedThread)||selectedThread.queued_count),stop=busy&&!$('reply').value.trim();
+    // Like the official apps: while a web task runs, an empty box's button stops it; with text it sends into the turn (or
+    // queues, see runningSend), and a small stop button stays beside it.
+    const busy=composerBusy(),stop=busy&&!$('reply').value.trim();
     $('send').disabled=terminal||desktopBusy||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
     $('send').title=desktopBusy?desktopBusyReason:'';
     $('stop').classList.toggle('hidden',!busy||stop);$('stop').disabled=stopBusy;
-    $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy?'排队发送':'发送';
+    $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy&&!steersInto(selectedThread)?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   // In the CLI workspace, short of room in the composer's row, things give way in turn until the model name is whole: text first (the rings'
@@ -2073,7 +2086,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
   }
 
   $('runningSummary').onclick=()=>showActivityPopup();
-  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;$('settingsDialog').showModal();refreshLoginState()};
+  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;for(const input of $('settingsDialog').querySelectorAll('input[name="runningSend"]'))input.checked=input.value===runningSend();$('settingsDialog').showModal();refreshLoginState()};
   async function refreshLoginState(){
     try{const session=await api('/api/auth/session');$('signOut').hidden=!session.remembered}catch{}
   }
@@ -2082,13 +2095,13 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
     try{
       await api('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       eventStream?.close();authRedirecting=true;
-      try{for(const storage of [localStorage,sessionStorage])for(const key of Object.keys(storage))if(/^(workanywhere-|working996-)/.test(key)&&key!=='workanywhere-theme')storage.removeItem(key)}catch{}
+      try{for(const storage of [localStorage,sessionStorage])for(const key of Object.keys(storage))if(/^(workanywhere-|working996-)/.test(key)&&key!=='workanywhere-theme'&&key!==runningSendKey)storage.removeItem(key)}catch{}
       await dropThreadDb();
       location.replace('/login');
     }catch(error){$('settingsAuthStatus').textContent='退出失败：'+error.message;button.disabled=false}
   };
   $('settingsClose').onclick=()=>$('settingsDialog').close();
-  $('settingsDialog').addEventListener('change',event=>{if(event.target.name==='theme'&&event.target.checked)applyTheme(event.target.value)});
+  $('settingsDialog').addEventListener('change',event=>{if(event.target.name==='theme'&&event.target.checked)applyTheme(event.target.value);if(event.target.name==='runningSend'&&event.target.checked){try{localStorage.setItem(runningSendKey,event.target.value)}catch{}refreshComposerMode()}});
   $('settingsDialog').addEventListener('click',event=>{if(event.target!==$('settingsDialog'))return;const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()});
   $('activityDialog').addEventListener('click',event=>{if(event.target!==$('activityDialog'))return;const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()});
   $('older').onclick=()=>loadHistory(true);$('refresh').onclick=()=>loadProjects(false);$('back').onclick=()=>{pendingNewJobId=null;pendingNewThreadId=null;$('shell').classList.remove('chat-open');leaveThread();updateJumpButton()};
@@ -2186,13 +2199,19 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
       const data=await api('/api/codex/threads/'+thread.id+'/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       const texts=(data.cancelled||[]).filter(Boolean);
       if(texts.length&&selectedThread?.id===thread.id){$('reply').value=[...texts,$('reply').value.trim()].filter(Boolean).join('\n\n');resizeReply()}
+      // Messages sent into the turn that it had not taken yet went back into the box with the queued ones: their bubbles go.
+      const withdrawn=new Set((data.withdrawn||[]).flatMap(id=>[id,'local:steer:'+id]));
+      if(withdrawn.size){
+        for(const node of [...$('messages').children])if(withdrawn.has(node.dataset.messageId))node.remove();
+        const cached=threadCache.get(thread.id);if(cached)cached.messages=cached.messages.filter(item=>!withdrawn.has(item.id));
+      }
       queueSync({projects:true,history:true,jobs:true});
     }catch(error){if(selectedThread?.id===thread.id)composeError('停止失败：'+error.message)}
     finally{stopBusy=false;refreshComposerMode()}
   }
   $('stop').onclick=()=>void stopTask();
   $('openContinuation').onclick=()=>{const found=selectedThread&&latestContinuation(selectedThread.id);if(found)void openThread(found.project,found.thread)};
-  $('send').onclick=()=>{cancelRewrite();if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliMode())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':'queue');else showConfirmation()};
+  $('send').onclick=()=>{cancelRewrite();if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliMode())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':composerBusy()&&steersInto(selectedThread)?'steer':'queue');else showConfirmation()};
   function showConfirmation(){cancelRewrite();rewriteError('');$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{cancelRewrite();rewriteError('');
     $('confirmText').setCustomValidity('');
@@ -2214,7 +2233,8 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
     const request=pending;pending=null;
     if(directBusy||!request)return;directBusy=true;showError('');button.disabled=true;
     const source=request.threadId||request.continueFrom||null,movedAway=()=>!!source&&selectedThread?.id!==source;
-    try{const data=await api(submitPath(request),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode,request)});if(movedAway())followInBackground(data,request);else{onAccepted();await afterSubmit(data,request)}}
+    const seen=new Set((threadCache.get(source)?.messages||[]).map(item=>item.id));
+    try{const data=await submitTurn(request,mode);if(movedAway())followInBackground(data,request);else if(data.status==='steered')afterSteer(data,request,seen);else{onAccepted();await afterSubmit(data,request)}}
     catch(error){
       const reason='发送失败：'+error.message;
       if(!movedAway())showError(reason);
@@ -2222,10 +2242,28 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#dfd0dc}
     }
     finally{directBusy=false;button.disabled=false;refreshComposerMode()}
   }
+  // A bridge from before 运行中发送 turns 'steer' down as an unknown mode without taking the message: it is sent again to queue.
+  async function submitTurn(request,mode){
+    const send=mode=>api(submitPath(request),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode,request)});
+    try{return await send(mode)}
+    catch(error){if(mode==='steer'&&error.status===400&&/执行模式/.test(error.message))return send('queue');throw error}
+  }
+  // The running turn took the message: it shows as sent right away, and the turn's history brings it in where it went.
+  // A message the bridge queued instead comes back with status 'waiting' and shows as queued (afterSubmit).
+  // The bridge shows it in the history before it answers (Codex has to take it first), so the history may have
+  // brought it in already: seen holds the session's messages from before the send.
+  function afterSteer(data,request,seen=new Set()){
+    const threadId=data.thread_id||request.threadId;
+    $('reply').value='';resizeReply();stickToBottom=true;
+    const arrived=(threadCache.get(threadId)?.messages||[]).some(item=>item.role==='user'&&!item.pending&&!seen.has(item.id)&&item.text===request.text);
+    if(!arrived)rememberSent(threadId,request.text,'steer:'+data.message_id);
+    scrollToBottom(false);startEvents();queueSync({history:true,projects:true});
+  }
   // The user opened another session while the send was on its way: follow the job without touching the open view.
   // Only a session that is already cached keeps the message; a cache holding it alone would hide the older history.
   function followInBackground(data,request){
     const threadId=data.thread_id||request.threadId||null;
+    if(data.status==='steered'){if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,'steer:'+data.message_id,false);queueSync({projects:true});return}
     trackJob(data.job_id,{threadId,isNew:request.kind==='new',projectId:request.projectId||findThread(threadId)?.project.id});
     if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
     queueSync({jobs:true,projects:true});

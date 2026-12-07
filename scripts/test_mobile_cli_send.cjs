@@ -1,7 +1,8 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // On the CLI workspace (bridge reports provider 'multi') the composer sends straight away:
-// no confirmation dialog, always queued, and errors show above the box instead of alert().
+// no confirmation dialog, queued on an idle session (into a running turn: test_mobile_steer.cjs), and errors
+// show above the box instead of alert().
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -93,7 +94,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.waitForSelector('#composeError:not(.hidden)');
  assert.equal(await page.locator('#composeError').innerText(),'发送失败：这条会话正在本机工具中运行，请等待完成后再续聊');
  assert.equal(await page.inputValue('#reply'),'再试一次');
- assert.equal(posts.at(-1).body.mode,'queue');
+ assert.equal(posts.at(-1).body.mode,'steer','a running session takes it into its turn (运行中发送 · 直接输入, the default)');
  assert.deepEqual(dialogs,[],'no browser dialogs');
  await page.locator('#reply').press('End');await page.keyboard.type('！');
  assert.equal(await page.locator('#composeError').isVisible(),false,'typing clears the error');
@@ -222,6 +223,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.click('#newCancel');
  assert.deepEqual(dialogs,[],'no browser dialogs');
  assert.deepEqual(errors,[]);
- console.log('PASS: CLI composer sends without confirmation, always queues, labels queued sends, shows errors inline; new tasks pick tool, project and model in one step');
+ console.log('PASS: CLI composer sends without confirmation, queues on idle sessions, shows errors inline; new tasks pick tool, project and model in one step');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

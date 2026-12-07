@@ -15,6 +15,7 @@ from unittest.mock import patch
 class BridgeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)  # after the cleanups a test adds, which may end a task that still saves state
         root = Path(self.tmp.name)
         (root / 'token').write_text('test-token')
         config = {'project_root': str(root), 'project_name': 'mat_llm', 'device_name': '217',
@@ -25,12 +26,8 @@ class BridgeTests(unittest.TestCase):
             self.bridge = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(self.bridge)
 
-    def tearDown(self):
-        self.tmp.cleanup()
-
     def submit(self, tid=None, **kwargs):
-        with self.bridge.LOCK:
-            return self.bridge.submit(tid, {'text': 'hello', 'confirmed': True, **kwargs})
+        return self.bridge.post_turn(tid, {'text': 'hello', 'confirmed': True, **kwargs})
 
     def test_slow_history_does_not_block_projects(self):
         b = self.bridge
@@ -1032,6 +1029,549 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual([m['params'] for m in interrupts], [{'threadId': 'codex-t', 'turnId': 'turn-9'}])
         self.assertNotIn(b.signal.SIGTERM, signals[:1], 'a Codex turn is interrupted, not killed')
         self.assertEqual(job['status'], 'cancelled')
+
+    def _wait_for(self, condition, message='timed out'):
+        for _ in range(500):
+            if condition():
+                return
+            time.sleep(0.01)
+        self.fail(message)
+
+    def _live_claude(self):
+        """A `claude -p` stand-in the test drives: it keeps what the bridge writes on its stdin and prints the events
+        the test puts in its queue (None ends its output)."""
+        import queue as queue_module
+        out = queue_module.Queue()
+        class Process:
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22); the tests patch os.killpg and os.kill as well
+            stderr = io.StringIO('')
+            def __init__(self):
+                self.stdin, self.written, self.closed, self.ended = self, [], False, False
+                self.stdout = self._lines()
+            def write(self, data):
+                if self.closed:
+                    raise ValueError('I/O operation on closed file')
+                self.written.append(json.loads(data))
+            def flush(self): pass
+            def close(self): self.closed = True
+            def _lines(self):
+                for event in iter(out.get, None):
+                    yield json.dumps(event) + '\n'
+                self.ended = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.ended else None
+        return Process(), out
+
+    def test_a_message_sent_while_claude_works_goes_into_its_turn(self):
+        b = self.bridge
+        tid = self.submit(text='Run sleep 4 three times')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        signals = []
+        with patch.object(b.subprocess, 'Popen', return_value=process) as run, \
+             patch.object(b.os, 'killpg', side_effect=lambda pid, sig: signals.append(sig)), \
+             patch.object(b.os, 'kill', side_effect=lambda pid, sig: signals.append(sig)):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index('--input-format') + 1], 'stream-json')
+            self.assertIn('--replay-user-messages', command)
+            self.assertEqual(process.written, [{'type': 'user', 'message': {'role': 'user', 'content': 'Run sleep 4 three times'}}])
+            out.put({'type': 'system', 'subtype': 'init'})
+            out.put({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'sleep 4'}}]}})
+            steered = self.submit(tid, text='Also say BANANA', mode='steer')
+            self.assertEqual((steered['status'], steered['job_id']), ('steered', job['id']))
+            self.assertNotIn('_confirm', steered)  # Claude reads it from stdin: there is no answer to wait for
+            self.assertEqual(process.written[-1], {'type': 'user', 'message': {'role': 'user', 'content': 'Also say BANANA'},
+                                                   'uuid': steered['message_id']})
+            self.assertEqual(b.STATE['threads'][tid]['messages'][-1], {'id': steered['message_id'], 'role': 'user', 'text': 'Also say BANANA'})
+            # Claude echoes the message when its turn takes it, at its next step.
+            out.put({'type': 'user', 'isReplay': True, 'uuid': steered['message_id'],
+                     'message': {'role': 'user', 'content': 'Also say BANANA'}})
+            out.put({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': ''}]}})
+            out.put({'type': 'assistant', 'message': {'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': 'done BANANA'}]}})
+            out.put({'type': 'result', 'result': 'done BANANA', 'is_error': False})
+            self._wait_for(lambda: process.closed, 'stdin stayed open after the result: Claude would wait for more input')
+            self.assertTrue(job['steers'][0].get('delivered'))
+            # Once its turn is over Claude reads nothing more: a message sent now waits for the next turn, and says so.
+            late = self.submit(tid, text='Then commit', mode='steer')
+            self.assertEqual((late['status'], late.get('steer')), ('waiting', 'queued'))
+            out.put(None)
+            worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual(signals, [], 'a finished run is never signalled')
+        messages = b.STATE['threads'][tid]['messages']
+        self.assertEqual([(m['role'], m['text']) for m in messages if m['role'] in ('user', 'assistant')],
+                         [('user', 'Run sleep 4 three times'), ('user', 'Also say BANANA'), ('assistant', 'done BANANA')])
+        self.assertEqual(messages[-1]['phase'], 'turn_completed')
+        self.assertEqual((b.STATE['jobs'][late['job_id']]['status'], b.STATE['jobs'][late['job_id']]['input_text']), ('waiting', 'Then commit'))
+
+    def test_stopping_gives_back_a_message_the_turn_has_not_taken_yet(self):
+        b = self.bridge
+        tid = self.submit(text='Long job')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        signals = []
+        def killpg(pid, sig):
+            signals.append((pid, sig))
+            out.put(None)  # the stand-in ends on the first signal
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg', side_effect=killpg), \
+             patch.object(b.os, 'kill', side_effect=lambda pid, sig: signals.append((pid, sig))):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            steered = self.submit(tid, text='Also this', mode='steer')
+            self.submit(tid, text='Afterwards', mode='queue')
+            stopped = b.stop_thread(tid)
+            worker.join(5)
+        # Like queued messages, it goes back into the box, in the order it was sent; the page takes its bubble away.
+        self.assertEqual(stopped['cancelled'], ['Also this', 'Afterwards'])
+        self.assertEqual(stopped['withdrawn'], [steered['message_id']])
+        self.assertEqual(signals[0], (2 ** 22 + 1, b.signal.SIGTERM))
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertNotIn('Also this', [m['text'] for m in b.STATE['threads'][tid]['messages']])
+        self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
+        self.assertEqual(self.submit(tid, text='later', mode='steer')['status'], 'waiting', 'a stopped turn takes nothing more')
+
+    def test_a_message_a_failed_claude_turn_never_took_runs_next(self):
+        b = self.bridge
+        tid = self.submit(text='Long job')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            self.submit(tid, text='Also this', mode='steer', model='haiku')
+            out.put({'type': 'result', 'is_error': True, 'result': 'API Error: overloaded'})
+            out.put(None)
+            worker.join(5)
+        self.assertEqual(job['status'], 'failed')
+        waiting = [j for j in b.STATE['jobs'].values() if j['status'] == 'waiting']
+        self.assertEqual([(j['input_text'], j['model']) for j in waiting], [('Also this', 'haiku')])
+        self.assertNotIn('Also this', [m['text'] for m in b.STATE['threads'][tid]['messages']])
+        with b.LOCK:
+            self.assertEqual(b.claim_job()['id'], waiting[0]['id'])
+
+    def _bridge_server(self):
+        """Serve the bridge's routes for this test; returns request(path, body=None, timeout) -> (status, JSON)."""
+        server = ThreadingHTTPServer(('127.0.0.1', 0), self.bridge.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        def request(path, body=None, timeout=10):
+            headers = {'X-Voiceide-Bridge-Token': 'test-token', **({'Content-Type': 'application/json'} if body is not None else {})}
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}{path}', headers=headers,
+                                         data=None if body is None else json.dumps(body).encode())
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return response.status, json.loads(response.read())
+        return request
+
+    def _blocked_steer_write(self, process, write, marker):
+        """Make the stand-in's stdin block on the write that carries marker, until the returned release is set."""
+        writing, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        def blocked(data):
+            if marker in data:
+                writing.set()
+                release.wait(10)
+            return write(data)
+        process.write = blocked  # the stand-ins are their own stdin
+        return writing, release
+
+    def _assert_other_requests_go_on(self, request, writing, release, tid):
+        answers = []
+        poster = threading.Thread(target=lambda: answers.append(request(
+            f'/threads/{tid}/turns', {'text': 'Also say BANANA', 'confirmed': True, 'mode': 'steer'})), daemon=True)
+        poster.start()
+        self.assertTrue(writing.wait(5))
+        try:
+            code, projects = request('/projects', timeout=2)
+        except OSError:
+            self.fail('a CLI that does not read its stdin held up the whole bridge')
+        finally:
+            release.set()
+            poster.join(10)
+        self.assertEqual(code, 200)
+        self.assertEqual(answers[0][1]['status'], 'steered')
+        return answers[0][1]
+
+    def test_a_claude_turn_that_does_not_read_a_steered_message_holds_up_nothing_else(self):
+        b = self.bridge
+        tid = self.submit(text='Long job')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        writing, release = self._blocked_steer_write(process, process.write, 'Also say BANANA')
+        request = self._bridge_server()
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            steered = self._assert_other_requests_go_on(request, writing, release, tid)
+            self.assertEqual(process.written[-1]['uuid'], steered['message_id'])
+            out.put({'type': 'result', 'result': 'done', 'is_error': False})
+            out.put(None)
+            worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+        self.assertTrue(job['steers'][0]['delivered'])
+
+    def test_a_codex_turn_that_does_not_read_a_steered_message_holds_up_nothing_else(self):
+        b = self.bridge
+        tid, job = self._codex_job()
+        process, out, sent = self._live_codex(lambda request, out: out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}}))
+        writing, release = self._blocked_steer_write(process, process.write, 'turn/steer')
+        request = self._bridge_server()
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            self._assert_other_requests_go_on(request, writing, release, tid)
+            out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}})
+            worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+
+    def test_a_steered_message_claude_could_not_be_given_runs_next(self):
+        b = self.bridge
+        tid = self.submit(text='Long job')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        write = process.write
+        def broken(data):
+            if 'Also this' in data:
+                raise BrokenPipeError(32, 'Broken pipe')
+            return write(data)
+        process.write = broken
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            answer = self.submit(tid, text='Also this', mode='steer')
+            out.put({'type': 'result', 'result': 'done', 'is_error': False})
+            out.put(None)
+            worker.join(5)
+        self.assertEqual((answer['status'], answer['steer']), ('waiting', 'queued'))
+        self.assertEqual((b.STATE['jobs'][answer['job_id']]['status'], b.STATE['jobs'][answer['job_id']]['input_text']), ('waiting', 'Also this'))
+        self.assertNotIn('Also this', [m['text'] for m in b.STATE['threads'][tid]['messages']])
+
+    def test_a_steered_message_whose_turn_ends_before_it_is_written_runs_next(self):
+        b = self.bridge
+        tid = self.submit(text='Long job')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            steer = b.RUNNING[job['id']]['steer']
+            def late(text, message_id):
+                # The turn ends (Claude's result, stdin closed, the task settled) between recording and writing.
+                out.put({'type': 'result', 'result': 'done', 'is_error': False})
+                out.put(None)
+                worker.join(2)
+                return steer(text, message_id)
+            b.RUNNING[job['id']]['steer'] = late
+            answer = self.submit(tid, text='Also this', mode='steer')
+            worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual((answer['status'], answer.get('steer')), ('waiting', 'queued'))
+        self.assertEqual([j['input_text'] for j in b.STATE['jobs'].values() if j['status'] == 'waiting'], ['Also this'])
+        self.assertNotIn('Also this', [m['text'] for m in b.STATE['threads'][tid]['messages']])
+
+    def _live_codex(self, on_steer):
+        """A `codex app-server` stand-in: it starts a turn (turn-1) and then prints what the test puts in its queue;
+        on_steer(request, out) answers turn/steer."""
+        import queue as queue_module
+        out, sent = queue_module.Queue(), []
+        class Process:
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22); the tests patch os.killpg and os.kill as well
+            stderr = io.StringIO('')
+            def __init__(self):
+                self.stdin, self.closed, self.ended = self, False, False
+                self.stdout = self._lines()
+            def write(self, data):
+                for raw in data.splitlines():
+                    msg = json.loads(raw)
+                    sent.append(msg)
+                    method = msg.get('method')
+                    if method == 'initialize':
+                        out.put({'id': 1, 'result': {}})
+                    elif method in ('thread/start', 'thread/resume'):
+                        out.put({'id': 2, 'result': {'thread': {'id': 'codex-t'}}})
+                    elif method == 'turn/start':
+                        out.put({'id': 3, 'result': {'turn': {'id': 'turn-1'}}})
+                    elif method == 'turn/steer':
+                        on_steer(msg, out)
+            def flush(self): pass
+            def close(self): self.closed = True
+            def _lines(self):
+                for event in iter(out.get, None):
+                    yield json.dumps(event) + '\n'
+                self.ended = True
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.ended else None
+        return Process(), out, sent
+
+    def _codex_job(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'Run sleep 4 three times', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            job = b.claim_job()
+        return new['thread_id'], job
+
+    def _post_turn(self, tid, body):
+        b = self.bridge
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/threads/{tid}/turns', data=json.dumps(body).encode(),
+                                         headers={'X-Voiceide-Bridge-Token': 'test-token', 'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return response.status, json.loads(response.read())
+        finally:
+            server.shutdown(); server.server_close()
+
+    def test_a_message_sent_while_codex_works_goes_into_its_turn_with_turn_steer(self):
+        b = self.bridge
+        tid, job = self._codex_job()
+        def accept(request, out):
+            out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}})
+            out.put({'method': 'item/completed', 'params': {'threadId': 'codex-t', 'item': {
+                'type': 'userMessage', 'id': 'u2', 'clientId': request['params']['clientUserMessageId'],
+                'content': request['params']['input']}}})
+        process, out, sent = self._live_codex(accept)
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            code, steered = self._post_turn(tid, {'text': 'Also say BANANA', 'confirmed': True, 'mode': 'steer'})
+            self.assertEqual((code, steered['status'], steered['job_id']), (202, 'steered', job['id']))
+            steers = [m for m in sent if m.get('method') == 'turn/steer']
+            self.assertEqual([m['params'] for m in steers], [{
+                'threadId': 'codex-t', 'expectedTurnId': 'turn-1', 'clientUserMessageId': steered['message_id'],
+                'input': [{'type': 'text', 'text': 'Also say BANANA'}]}])
+            self._wait_for(lambda: job['steers'][0].get('delivered'))
+            out.put({'method': 'item/completed', 'params': {'threadId': 'codex-t', 'item': {
+                'id': 'm1', 'type': 'agentMessage', 'text': 'done BANANA', 'phase': 'final_answer'}}})
+            out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}})
+            worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual([(m['role'], m['text']) for m in b.STATE['threads'][tid]['messages'] if m['role'] in ('user', 'assistant')],
+                         [('user', 'Run sleep 4 three times'), ('user', 'Also say BANANA'), ('assistant', 'done BANANA')])
+        self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
+
+    def _codex_user_message(self, out, request, method='item/started'):
+        # Codex puts a steered message into its turn as a userMessage item that carries the id it was sent with.
+        out.put({'method': method, 'params': {'threadId': 'codex-t', 'item': {
+            'type': 'userMessage', 'id': f"u-{request['id']}", 'clientId': request['params']['clientUserMessageId'],
+            'content': request['params']['input']}}})
+
+    def _steer_codex(self, on_steer):
+        """Start a Codex turn and steer 'Also say BANANA' into it over HTTP; the stand-in answers with on_steer."""
+        b = self.bridge
+        tid, job = self._codex_job()
+        requests = []
+        def answer(request, out):
+            requests.append(request)
+            on_steer(request, out)
+        process, out, sent = self._live_codex(answer)
+        patches = [patch.object(b.native_sessions, 'codex_binary', return_value='codex'), patch.object(b.subprocess, 'Popen', return_value=process),
+                   patch.object(b.os, 'killpg'), patch.object(b.os, 'kill')]
+        for active in patches:
+            active.start()
+            self.addCleanup(active.stop)
+        worker = self._run_in_thread(job)
+        self.addCleanup(lambda: (out.put(None), worker.join(5)))
+        self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+        code, steered = self._post_turn(tid, {'text': 'Also say BANANA', 'confirmed': True, 'mode': 'steer'})
+        self.assertEqual((code, steered['status'], steered['job_id']), (202, 'steered', job['id']))
+        return tid, job, out, worker, requests
+
+    def test_a_message_codex_accepted_is_pending_until_its_turn_shows_it(self):
+        b = self.bridge
+        # turn/steer's answer only says Codex accepted the message; the turn has it once its userMessage item arrives.
+        tid, job, out, worker, requests = self._steer_codex(lambda request, out: out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}}))
+        time.sleep(0.1)
+        with b.LOCK:
+            self.assertEqual([s['text'] for s in b.unsettled_steers(job)], ['Also say BANANA'])
+        self._codex_user_message(out, requests[0])
+        self._wait_for(lambda: job['steers'][0].get('delivered'))
+        out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}})
+        worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+        self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
+        self.assertIn('Also say BANANA', [m['text'] for m in b.STATE['threads'][tid]['messages']])
+
+    def test_a_codex_user_message_item_that_comes_before_the_steer_answer_settles_the_message(self):
+        b = self.bridge
+        def item_first(request, out):
+            self._codex_user_message(out, request)
+            out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}})
+        tid, job, out, worker, _ = self._steer_codex(item_first)
+        self._wait_for(lambda: job['steers'][0].get('delivered'))
+        out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}})
+        worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+        self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
+
+    def test_a_message_codex_accepted_but_never_put_in_a_failed_turn_runs_next(self):
+        b = self.bridge
+        tid, job, out, worker, _ = self._steer_codex(lambda request, out: out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}}))
+        out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {
+            'id': 'turn-1', 'status': 'failed', 'error': {'message': 'stream disconnected'}}}})
+        worker.join(5)
+        self.assertEqual(job['status'], 'failed')
+        self.assertEqual([j['input_text'] for j in b.STATE['jobs'].values() if j['status'] == 'waiting'], ['Also say BANANA'])
+        self.assertNotIn('Also say BANANA', [m['text'] for m in b.STATE['threads'][tid]['messages']])
+
+    def test_stopping_codex_gives_back_a_message_it_accepted_but_has_not_put_in_the_turn(self):
+        b = self.bridge
+        tid, job, out, worker, _ = self._steer_codex(lambda request, out: out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}}))
+        time.sleep(0.1)
+        stopped = b.stop_thread(tid)
+        self.assertEqual(stopped['cancelled'], ['Also say BANANA'])
+        self.assertEqual(stopped['withdrawn'], [job['steers'][0]['id']])
+        out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'interrupted'}}})
+        worker.join(5)
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
+
+    def test_a_message_codex_turns_down_waits_for_the_next_turn(self):
+        b = self.bridge
+        tid, job = self._codex_job()
+        def refuse(request, out):
+            out.put({'id': request['id'], 'error': {'code': -32600, 'message': 'no active turn to steer'}})
+        process, out, sent = self._live_codex(refuse)
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            code, answer = self._post_turn(tid, {'text': 'Also say BANANA', 'confirmed': True, 'mode': 'steer'})
+            self.assertEqual((code, answer['status'], answer.get('steer')), (202, 'waiting', 'queued'))
+            self.assertEqual(b.STATE['jobs'][answer['job_id']]['input_text'], 'Also say BANANA')
+            self.assertNotIn('Also say BANANA', [m['text'] for m in b.STATE['threads'][tid]['messages']])
+            out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}})
+            worker.join(5)
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual(b.STATE['jobs'][answer['job_id']]['status'], 'waiting')
+
+    def test_codex_turn_that_ends_with_a_steer_request_out_waits_for_its_answer(self):
+        b = self.bridge
+        tid, job = self._codex_job()
+        def late_answer(request, out):
+            # The turn takes the message and ends, and Codex answers the request after turn/completed.
+            self._codex_user_message(out, request)
+            out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}})
+            out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}})
+        process, out, sent = self._live_codex(late_answer)
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            self.assertEqual(self.submit(tid, text='Also say BANANA', mode='steer')['status'], 'steered')
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(job['status'], 'completed')
+        self.assertTrue(job['steers'][0]['delivered'])
+        self.assertTrue(process.closed)
+        self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
+
+    def test_a_codex_turn_ends_soon_after_turn_completed_even_if_a_steer_request_goes_unanswered(self):
+        b = self.bridge
+        b.STEER_ANSWER_WAIT = 0.3
+        tid, job = self._codex_job()
+        # The turn ends as the message arrives, and Codex (which stays up for more requests) never answers it.
+        process, out, sent = self._live_codex(lambda request, out: out.put({'method': 'turn/completed', 'params': {
+            'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}}))
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self.addCleanup(lambda: (out.put(None), worker.join(5)))
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            started = time.monotonic()
+            answer = self.submit(tid, text='Also say BANANA', mode='steer')
+            worker.join(3)
+            self.assertFalse(worker.is_alive(), 'the task waited on for an answer that never came')
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual((answer['status'], answer.get('steer')), ('waiting', 'queued'))
+        self.assertEqual([j['input_text'] for j in b.STATE['jobs'].values() if j['status'] == 'waiting'], ['Also say BANANA'])
+
+    def test_messages_a_turn_cut_off_by_a_bridge_restart_never_took_run_next_in_send_order(self):
+        b = self.bridge
+        tid = self.submit(text='Long job')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        b.STATE['threads'][tid]['messages'] += [{'id': 's1', 'role': 'user', 'text': 'first'}, {'id': 's2', 'role': 'user', 'text': 'taken'},
+                                                {'id': 's3', 'role': 'user', 'text': 'second'}]
+        now = time.time()
+        job['steers'] = [{'id': 's1', 'text': 'first', 'model': 'default', 'at': now + 1},
+                         {'id': 's2', 'text': 'taken', 'model': 'default', 'at': now + 2, 'delivered': True},
+                         # The old bridge stopped while writing this one.
+                         {'id': 's3', 'text': 'second', 'model': 'haiku', 'at': now + 3, 'writing': True}]
+        self.submit(tid, text='queued before', mode='queue')
+        b.fail_interrupted_jobs()
+        self.assertEqual(job['status'], 'failed')
+        self.assertIn('桥接重启', job['error'])
+        waiting = sorted((j for j in b.STATE['jobs'].values() if j['status'] == 'waiting'), key=lambda j: j['created_at'])
+        self.assertEqual([(j['input_text'], j['model']) for j in waiting], [('queued before', 'default'), ('first', 'default'), ('second', 'haiku')])
+        self.assertEqual([m['text'] for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'user'], ['taken'])
+        with b.LOCK:
+            self.assertEqual(b.claim_job()['input_text'], 'queued before')
+
+    def test_a_turn_that_cannot_take_a_message_queues_it(self):
+        b = self.bridge
+        # An idle session just starts a turn.
+        idle = self.submit(text='first', mode='steer')
+        self.assertEqual(idle['status'], 'waiting')
+        self.assertNotIn('steer', idle)
+        tid = idle['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        # A Gemini turn (agy runs each message as a turn of its own), or one whose CLI is still starting.
+        b.RUNNING[job['id']] = {'process': None, 'interrupt': None, 'steer': None}
+        try:
+            queued = self.submit(tid, text='second', mode='steer')
+            self.assertEqual((queued['status'], queued['steer']), ('waiting', 'queued'))
+            # A turn being stopped takes nothing either.
+            took = []
+            b.RUNNING[job['id']]['steer'] = lambda text, message_id: took.append(text) or True
+            job['cancel_requested'] = True
+            self.assertEqual(self.submit(tid, text='third', mode='steer')['steer'], 'queued')
+            self.assertEqual(took, [])
+        finally:
+            b.RUNNING.pop(job['id'], None)
+        self.assertEqual(sorted(j['input_text'] for j in b.STATE['jobs'].values() if j['status'] == 'waiting'), ['second', 'third'])
+
+    def test_history_shows_a_message_sent_into_the_turn_until_the_session_file_has_it(self):
+        b = self.bridge
+        tid = self.submit(text='Run sleep 4 three times')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        path = Path(self.tmp.name) / 'native.jsonl'
+        rows = [{'uuid': 'u1', 'parentUuid': None, 'type': 'user', 'message': {'content': 'Run sleep 4 three times'}},
+                {'uuid': 'a1', 'parentUuid': 'u1', 'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Starting'}]}}]
+        path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+        b.STATE['threads'][tid].update(native_path=str(path))
+        job['steers'] = [{'id': 'steer-uuid', 'text': 'Also say BANANA', 'at': time.time()}]
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        def history():
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/threads/{tid}', headers={'X-Voiceide-Bridge-Token': 'test-token'})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return [(m['id'], m['role'], m['text']) for m in json.loads(response.read())['messages']]
+        try:
+            self.assertEqual(history()[-1], ('steer-uuid', 'user', 'Also say BANANA'))
+            # The turn took it: Claude wrote it into the session file where it did, under the id it was sent with.
+            with path.open('a') as handle:
+                handle.write(json.dumps({'uuid': 'q1', 'parentUuid': 'a1', 'type': 'attachment', 'attachment': {
+                    'type': 'queued_command', 'prompt': 'Also say BANANA', 'source_uuid': 'steer-uuid', 'commandMode': 'prompt'}}) + '\n')
+                handle.write(json.dumps({'uuid': 'a2', 'parentUuid': 'q1', 'type': 'assistant',
+                                         'message': {'content': [{'type': 'text', 'text': 'done BANANA'}], 'stop_reason': 'end_turn'}}) + '\n')
+            self.assertEqual(history(), [('u1', 'user', 'Run sleep 4 three times'), ('a1', 'assistant', 'Starting'),
+                                         ('steer-uuid', 'user', 'Also say BANANA'), ('a2', 'assistant', 'done BANANA')])
+        finally:
+            server.shutdown(); server.server_close()
 
     def test_stop_route_and_stopped_note_on_a_native_history(self):
         b = self.bridge

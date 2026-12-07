@@ -2,6 +2,7 @@ const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // Like the official apps: while a web task runs, an empty composer's button stops it; once there is text the
 // button queues it and a small stop button stays beside it. Stopping hands queued messages back to the box.
+// This is 运行中发送 · 排队; the default, 直接输入, is in test_mobile_steer.cjs.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -17,7 +18,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const openPage=async()=>{
   const page=await browser.newPage({viewport:{width:390,height:800}});page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
-  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
+  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude');localStorage.setItem('workanywhere-running-send','queued')});
   await page.route('**/*',async route=>{
    const request=route.request(),path=new URL(request.url()).pathname;
    if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
