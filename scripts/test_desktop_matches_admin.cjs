@@ -1,38 +1,60 @@
 const fs=require('fs'),assert=require('assert'),{execFileSync}=require('child_process');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// The desktop workspace (the admin's Windows Codex Desktop bridge: no 'multi' provider) must stay the admin's page
-// (ac922ec): a single weekly ring next to the model and no quota rows in the model menu, no 整理 button in the composer,
-// every send through his confirmation dialog with 整理表达, no 24 小时内 section even for sessions active today, and the
-// composer row as he laid it out. Where git still has ac922ec, the page is also compared with his, side by side.
+// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his live page of 2026-12-07
+// (origin/sync/live-20261207, 104b1c6, merged into main). His bridge comes in two shapes: desktop_bridge.py lists no
+// provider, and his newer bridge lists several tools ('multi') but asks for his page (desktop_ui). Either way: a single
+// weekly ring next to the model and no quota rows in the model menu, no 整理 button in the composer, every send through
+// his confirmation dialog with 整理表达, no 24 小时内 section even for sessions active today, no 运行中发送 setting, his
+// 重命名/分叉 in the conversation header, his queue strip (取消排队/立即执行) above the box, 待回答 for a form to answer,
+// and the composer row as he laid it out. The page is also compared with his, side by side, in both shapes.
+const ADMIN_LIVE='104b1c6';
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
- const errors=[],posts=[];let usage,page;
+ const errors=[];let usage,page,posts=[],backend;
  const now=Math.floor(Date.now()/1000);
  const idle='11111111-1111-1111-1111-111111111111',busy='22222222-2222-2222-2222-222222222222',waiting='33333333-3333-3333-3333-333333333333';
+ const asking='55555555-5555-5555-5555-555555555555',gemini='66666666-6666-6666-6666-666666666666',forked='77777777-7777-4777-8777-777777777777';
  const thread=(id,title,extra={})=>({id,title,model:'gpt-5.5',status:{type:'idle'},updated_at:now-600,...extra});
- // As desktop_bridge.py lists it: no provider at all. Every session here is from the last 24 hours.
- const listing={device:'Windows',projects:[{id:'p1',name:'work-anywhere',threads:[thread(idle,'整理首页布局'),thread(busy,'修复同步问题',{status:{type:'active'},updated_at:now-60}),
-  thread(waiting,'需要确认的会话',{updated_at:now-1200})]},{id:'p2',name:'MiniTrading',threads:[thread('44444444-4444-4444-4444-444444444444','回测脚本',{updated_at:now-7200})]}]};
+ // As desktop_bridge.py lists it: no provider at all. Every session here is from the last 24 hours; one asks a question.
+ const plain=()=>({device:'Windows',projects:[{id:'p1',name:'work-anywhere',threads:[thread(idle,'整理首页布局'),thread(busy,'修复同步问题',{status:{type:'active'},updated_at:now-60}),
+  thread(waiting,'需要确认的会话',{updated_at:now-1200}),thread(asking,'请选择方案',{updated_at:now-1800})]},{id:'p2',name:'MiniTrading',threads:[thread('44444444-4444-4444-4444-444444444444','回测脚本',{updated_at:now-7200})]}]});
+ // His newer bridge: several tools, his page. A running Codex session cannot be stopped there (no can_stop); a Gemini one can.
+ const multi=()=>({provider:'multi',desktop_ui:true,device:'Windows',
+  providers:[{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true},{id:'claude',name:'Claude Code',ready:false}],
+  projects:[{id:'p1',name:'work-anywhere',provider:'codex',threads:[thread(idle,'整理首页布局',{provider:'codex'}),thread(busy,'修复同步问题',{provider:'codex',status:{type:'active'},updated_at:now-60}),
+   thread(waiting,'需要确认的会话',{provider:'codex',updated_at:now-1200}),thread(asking,'请选择方案',{provider:'codex',updated_at:now-1800})]},
+   {id:'g1',name:'work-anywhere',provider:'gemini',threads:[thread(gemini,'Gemini 长任务',{provider:'gemini',model:'gemini-3',status:{type:'active'},updated_at:now-90,can_stop:true})]}]});
  const windows=(session,weekly)=>({rateLimitsByLimitId:{codex:{limitName:'Codex',primary:{windowDurationMins:300,usedPercent:session,resetsAt:now+3600},secondary:{windowDurationMins:10080,usedPercent:weekly,resetsAt:now+86400*2}}}});
- const start=async(html,viewport={width:1280,height:900})=>{
+ const hex=n=>n.toString(16).padStart(32,'0');
+ // The bridge as far as the page can tell: it renames, forks, queues (mode 'queue' waits), cancels and runs queued jobs.
+ const start=async(html,listing,viewport={width:1280,height:900})=>{
+  backend={listing,jobs:{},next:0};posts=[];
   page=await browser.newPage({viewport});page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>void d.dismiss());
   await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
   await page.route('**/*',async route=>{
-   const request=route.request(),path=new URL(request.url()).pathname;
+   const request=route.request(),path=new URL(request.url()).pathname,find=id=>backend.listing.projects.flatMap(p=>p.threads.map(t=>({p,t}))).find(e=>e.t.id===id);
    if(path==='/')return route.fulfill({contentType:'text/html',body:html});
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
-   if(path==='/api/codex/projects')return route.fulfill({json:listing});
+   if(path==='/api/codex/projects')return route.fulfill({json:backend.listing});
    if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'gpt-5.5',name:'GPT-5.5'},{id:'gpt-5.5-max',name:'GPT-5.5 Max'}]}});
    if(path==='/api/codex/usage')return route.fulfill({json:usage});
    if(request.method()==='POST'){
-    posts.push({path,body:JSON.parse(request.postData())});
+    const body=JSON.parse(request.postData());posts.push({path,body});
     if(path==='/api/draft/rewrite')return route.fulfill({json:{text:'请把首页布局再整理一下。'}});
-    return route.fulfill({status:202,json:{job_id:'j'.repeat(32),thread_id:idle,status:'waiting'}});
+    let match=path.match(/^\/api\/codex\/threads\/([0-9a-f-]{36})\/(rename|fork)$/);
+    if(match&&match[2]==='rename'){find(match[1]).t.title=body.title;return route.fulfill({json:{ok:true,title:body.title}})}
+    if(match){const {p,t}=find(match[1]);p.threads.unshift({...t,id:forked,title:body.title,status:{type:'idle'},updated_at:now});return route.fulfill({json:{thread_id:forked,title:body.title}})}
+    match=path.match(/^\/api\/codex\/jobs\/([0-9a-f]{32})\/(cancel|run)$/);
+    if(match){backend.jobs[match[1]].status=match[2]==='cancel'?'cancelled':'queued';return route.fulfill({json:{status:backend.jobs[match[1]].status}})}
+    const id=hex(++backend.next),threadId=path.split('/')[4];backend.jobs[id]={status:body.mode==='queue'?'waiting':'queued',thread_id:threadId};
+    return route.fulfill({status:202,json:{job_id:id,thread_id:threadId,status:backend.jobs[id].status}});
    }
+   if(path===`/api/codex/threads/${asking}`)return route.fulfill({json:{messages:[{id:'q1',role:'assistant',text:'先选一个方案',questions:[{question:'用哪个方案？',options:['方案 A','方案 B']}]}],next_cursor:null}});
    if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[{id:'a1',role:'assistant',text:'上一轮的回复'}],next_cursor:null}});
-   if(path.startsWith('/api/codex/jobs/'))return route.fulfill({json:{status:'waiting'}});
+   const job=path.match(/^\/api\/codex\/jobs\/([0-9a-f]{32})$/);
+   if(job)return route.fulfill({json:{...(backend.jobs[job[1]]||{status:'waiting'}),events:[],next:0}});
    return route.fulfill({json:{}});
   });
   await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length>0);
@@ -40,12 +62,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const frames=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
  // Slides and fades done (the running label's pulse never is), so both pages are measured at rest.
  const settled=async()=>{await frames();await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));await frames()};
- const open=async id=>{await page.evaluate(id=>{const found=findThread(id);return openThread(found.project,found.thread)},id);await page.waitForSelector('[data-message-id="a1"]');await frames()};
+ const open=async(id,message='a1')=>{await page.evaluate(id=>{const found=findThread(id);return openThread(found.project,found.thread)},id);await page.waitForSelector(`[data-message-id="${message}"]`);await frames()};
  const setUsage=async payload=>{usage=payload;await page.waitForFunction(()=>!usageBusy);await page.evaluate(()=>loadUsage(true));await frames()};
+ const shown=selector=>page.evaluate(selector=>{const e=document.querySelector(selector);return !!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'&&!e.hidden},selector);
+ // His form notice: once the list's prefetch has read the session's question, it sits under 未读消息 as 待回答.
+ const formNoticed=()=>page.waitForSelector(`#completedTasks .thread[data-thread-id="${asking}"] .task-label`);
  const ours=fs.readFileSync('apps/mobile/index.html','utf8');
 
  usage=windows(35,62);
- await start(ours);
+ await start(ours,plain());
  assert.equal(await page.evaluate(()=>cliMode()),false,'a listing without the multi provider is the desktop workspace');
  assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('cli-mode')),false);
 
@@ -54,6 +79,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.evaluate(()=>document.querySelector('#recentTasks')),null,'no 24 小时内 on the desktop workspace');
  await page.locator('.project summary').first().click();
  assert.equal(await page.locator('#projects .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','listed in its project like any other session');
+ // A question to answer: 待回答 under 未读消息, counted on the notifications, and first in 近期会话.
+ await formNoticed();
+ assert.equal(await page.locator('#completedTasks .activity-heading').innerText(),'未读消息 · 1');
+ assert.equal(await page.locator(`#completedTasks .thread[data-thread-id="${asking}"]`).getAttribute('aria-label'),'请选择方案，有新消息');
+ assert.equal(await page.locator('#notificationCount').innerText(),'1');
+ await page.click('#runningSummary');
+ assert.equal(await page.locator('#activityTitle').innerText(),'近期会话');
+ assert.deepEqual(await page.locator('#activityItems .thread').evaluateAll(list=>list.map(b=>b.querySelector('.thread-title').textContent+':'+(b.querySelector('.completion-unread')?.textContent||''))),
+  ['请选择方案:待回答','修复同步问题:运行中','整理首页布局:','需要确认的会话:','回测脚本:'],'news, then running, then the latest');
+ await page.click('#activityClose');
 
  // A single weekly ring: what is left of the week; the 5-hour window shows nowhere.
  await open(idle);await setUsage(windows(35,62));
@@ -63,15 +98,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    ring:ring&&[ring.getAttribute('role'),ring.getAttribute('aria-label'),ring.getAttribute('aria-valuenow'),ring.style.getPropertyValue('--remaining')],
    number:usage.querySelector('.weekly-number')?.textContent??null,warning:!!usage.querySelector('.usage-week.warning'),title:usage.title,
    rings:document.querySelector('#quota').childElementCount,quotaShown:shown(document.querySelector('#quota')),
-   menuRows:document.querySelector('#usageDetail').childElementCount,dot:document.querySelector('#modelButton').classList.contains('quota-warning')};
+   menuRows:document.querySelector('#usageDetail').childElementCount,dot:document.querySelector('#modelButton').classList.contains('quota-warning'),
+   dotShown:getComputedStyle(document.querySelector('#modelButton'),'::after').content!=='none'};
  });
  assert.deepEqual(await quota(),{tag:'DIV',role:'status',name:'本周剩余额度',shown:true,ring:['progressbar','本周剩余额度','38','38%'],number:'38%',warning:false,title:'',
-  rings:0,quotaShown:false,menuRows:0,dot:false},'the admin\'s weekly ring, and nothing of the CLI rings or menu rows');
- // His warning: 20% or less left of the week; a 5-hour window running low does not count.
+  rings:0,quotaShown:false,menuRows:0,dot:false,dotShown:false},'the admin\'s weekly ring, and nothing of the CLI rings or menu rows');
+ // His warning: 20% or less left of the week; a 5-hour window running low does not count. His page shows no dot on the model.
  await setUsage(windows(95,10));
  assert.deepEqual(await quota().then(q=>[q.number,q.warning,q.dot]),['90%',false,false],'a low 5-hour window does not warn');
  await setUsage(windows(10,85));
- assert.deepEqual(await quota().then(q=>[q.number,q.warning,q.dot]),['15%',true,true],'15% left warns on the ring and the model button');
+ assert.deepEqual(await quota().then(q=>[q.number,q.warning,q.dot,q.dotShown]),['15%',true,true,false],'15% left warns on the ring');
  await setUsage({...windows(10,50),stale:true});
  assert.equal((await quota()).title,'额度为上次读取结果，刷新暂未成功','a stale read in the ring\'s tooltip');
  await setUsage({rateLimitsByLimitId:{codex:{primary:{windowDurationMins:300,usedPercent:20}}}});
@@ -109,6 +145,39 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.inputValue('#confirmText'),'嗯那个首页再整理下','撤销 puts the original back');
  await page.click('#confirmSend');await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
  assert.deepEqual(posts[1],{path:'/api/codex/threads/'+idle+'/turns',body:{text:'嗯那个首页再整理下',confirmed:true,model:'gpt-5.5',mode:'immediate'}},'confirmed, it is sent');
+ assert.equal(await shown('#queuedInstructions'),false,'sent at once, nothing waits in the queue');
+
+ // 排队执行: the message waits in his queue strip above the box (not in the conversation) with 立即执行 and 取消排队.
+ const queue=()=>page.evaluate(()=>[...document.querySelectorAll('#queuedInstructions:not(.hidden) .queued-instruction')].map(card=>[...card.children].map(e=>e.classList.contains('queue-actions')?[...e.querySelectorAll('button')].map(b=>b.title).join('/'):e.textContent).join(' | ')));
+ const enqueue=async text=>{await page.fill('#reply',text);await page.click('#send');await page.check('input[name=deliveryMode][value="queue"]');await page.click('#confirmSend');await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);await frames()};
+ await enqueue('第一条排队');await enqueue('第二条排队');
+ assert.deepEqual(await queue(),['排队 1 | 第一条排队 | 立即执行/取消排队','排队 2 | 第二条排队 | 立即执行/取消排队']);
+ assert.equal(await page.locator('#messages').innerText().then(t=>t.includes('第一条排队')),false,'a queued message is not in the conversation');
+ const [first,second]=[hex(2),hex(3)];
+ await page.locator('.queued-instruction').first().getByRole('button',{name:'取消排队'}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('.queued-instruction').length===1);
+ assert.deepEqual(posts.at(-1),{path:`/api/codex/jobs/${first}/cancel`,body:{}},'取消排队 cancels that job on the computer');
+ assert.deepEqual(await queue(),['排队 1 | 第二条排队 | 立即执行/取消排队']);
+ await page.getByRole('button',{name:'立即执行'}).click();
+ await page.waitForFunction(()=>document.querySelector('#queuedInstructions').classList.contains('hidden'));
+ assert.deepEqual(posts.at(-1),{path:`/api/codex/jobs/${second}/run`,body:{}},'立即执行 runs it now');
+ assert.equal(await page.locator('#composeError').isVisible(),false);
+
+ // 重命名 and 分叉 in the conversation header.
+ assert.deepEqual([await shown('#renameThread'),await shown('#forkThread')],[true,true],'his header buttons');
+ await page.click('#renameThread');
+ assert.equal(await page.inputValue('#renameInput'),'整理首页布局');
+ await page.fill('#renameInput','  首页布局 v2 ');await page.click('#renameSave');
+ await page.waitForFunction(()=>!document.querySelector('#renameDialog').open);
+ assert.deepEqual(posts.at(-1),{path:`/api/codex/threads/${idle}/rename`,body:{title:'首页布局 v2'}});
+ assert.equal(await page.locator('#threadTitle').innerText(),'首页布局 v2');
+ await page.click('#forkThread');
+ assert.equal(await page.locator('#forkConfirmDescription').innerText(),'保留「首页布局 v2」的历史，创建一条独立的新会话。原会话会保留，不会自动发送指令。');
+ await page.fill('#forkTitleInput','首页布局 · 实验');await page.click('#forkConfirm');
+ await page.waitForFunction(()=>document.querySelector('#threadTitle').textContent==='首页布局 · 实验');
+ assert.deepEqual(posts.at(-1),{path:`/api/codex/threads/${idle}/fork`,body:{title:'首页布局 · 实验'}},'分叉 asks for a new session with that name, and opens it');
+ assert.equal(await page.evaluate(()=>selectedThread.id),forked);
+
  // A running conversation: still 发送 and the dialog, never ■ 停止 or 排队发送.
  await open(busy);
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false},'a running conversation keeps 发送');
@@ -116,41 +185,97 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
  await page.click('#send');assert.equal(await page.evaluate(()=>document.querySelector('#confirmDialog').open),true);
  await page.click('#confirmBack');await page.fill('#reply','');
+ // Settings: the themes, no 运行中发送.
+ await page.click('#settingsButton');
+ assert.equal(await shown('#runningSendOptions'),false,'no 运行中发送 setting');
+ await page.click('#settingsClose');
  await page.close();
 
- // Side by side with the admin's page, where git still has it: what is on screen must be the same.
- let admin=null;try{admin=execFileSync('git',['show','ac922ec:apps/mobile/index.html'],{encoding:'utf8',stdio:['ignore','pipe','ignore']})}catch{}
+ // His newer bridge: 'multi' with desktop_ui is still his page, with his rules for several tools.
+ usage=windows(35,62);
+ await start(ours,multi());
+ assert.deepEqual(await page.evaluate(()=>[cliMode(),cliBridge(),document.documentElement.className.split(' ').sort().join(' ')]),[true,false,'cli-mode desktop-multi']);
+ await page.waitForSelector('#runningTasks');await formNoticed();
+ assert.equal(await page.evaluate(()=>document.querySelector('#recentTasks')),null,'no 24 小时内');
+ assert.deepEqual([await shown('#refresh'),await shown('#runningSummary')],[true,true],'his refresh and notifications stay');
+ await open(idle);await setUsage(windows(10,85));
+ assert.deepEqual(await quota().then(q=>[q.number,q.rings,q.menuRows,q.dotShown]),['15%',0,0,false],'his weekly ring');
+ assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
+ assert.equal(await shown('#clear'),true,'his 清空 stays');
+ assert.deepEqual([await shown('#renameThread'),await shown('#forkThread')],[true,true]);
+ // A running Codex Desktop session cannot be stopped from the web; a Gemini one can.
+ await open(busy);await page.fill('#reply','继续');await frames();
+ assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false},'Codex Desktop: no 停止');
+ await page.fill('#reply','');await frames();
+ assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
+ await page.locator('#providerSwitch button[data-provider="gemini"]').click();
+ await open(gemini);await frames();
+ assert.deepEqual(await composer(),{tool:false,fit:false,send:'■ 停止',stop:false},'a stoppable session: an empty box\'s button stops it');
+ await page.fill('#reply','继续');await frames();
+ assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:true},'with text: 发送, never 排队发送, and 停止 beside it');
+ await page.click('#send');
+ assert.equal(await page.locator('input[name=deliveryMode][value="queue"]').isChecked(),true,'a running session defaults to 排队执行');
+ await page.click('#confirmBack');
+ await page.click('#settingsButton');
+ assert.equal(await shown('#runningSendOptions'),false,'no 运行中发送 setting');
+ await page.click('#settingsClose');
+ await page.close();
+
+ // Side by side with the admin's live page: what is on screen must be the same, in both shapes of his bridge.
+ let admin=null;try{admin=execFileSync('git',['show',ADMIN_LIVE+':apps/mobile/index.html'],{encoding:'utf8',stdio:['ignore','pipe','ignore']})}catch{}
  if(admin){
-  const capture=async(html,width)=>{
-   usage=windows(35,62);await start(html,{width,height:width<500?844:900});await page.waitForSelector('#runningTasks');
+  const capture=async(html,listing,width)=>{
+   usage=windows(35,62);await start(html,listing,{width,height:width<500?844:900});await page.waitForSelector('#runningTasks');await formNoticed();
    await page.evaluate(()=>loadUsage(true));await page.waitForFunction(()=>!usageBusy);await frames();
    const shot=async()=>{await settled();return page.evaluate(()=>{
     const shown=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden',box=e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join(',')};
-    return {sidebar:[...document.querySelectorAll('#projects .activity-heading,#projects .project-name,#projects .thread')].filter(shown).map(e=>(e.getAttribute('aria-label')||e.textContent).replace(/\s+/g,' ').trim()),
+    const text=e=>(e.innerText??e.textContent).replace(/\s+/g,' ').trim();
+    return {sidebar:[...document.querySelectorAll('#providerSwitch button,#projects .activity-heading,#projects .project-name,#projects .thread')].filter(shown).map(e=>(e.getAttribute('aria-label')||e.textContent).replace(/\s+/g,' ').trim()),
+     header:[...document.querySelectorAll('.chat-head button,.chat-head .chat-title,.chat-head .chat-subtitle,.chat-head #threadActivity')].filter(shown).map(e=>(e.id||e.className)+' '+box(e)+' '+text(e)),
      composer:[...document.querySelectorAll('.compose-actions > *, .compose-actions .model-button, .compose-actions .usage-week > *')].filter(shown).map(e=>(e.className||e.id)+' '+box(e)+' '+e.textContent.replace(/\s+/g,' ').trim()),
+     queue:[...document.querySelectorAll('#queuedInstructions .queued-instruction, #queuedInstructions button')].filter(shown).map(e=>box(e)+' '+(e.title||text(e))),
+     notes:[...document.querySelectorAll('#composeError,.handoff-note,#modelStatus')].filter(shown).map(e=>e.id+' '+text(e)),
      reply:box(document.querySelector('#reply')),menu:shown(document.querySelector('#modelMenu'))?document.querySelector('#modelMenu').innerText.replace(/\s+/g,' ').trim():null,
+     messages:[...document.querySelectorAll('#messages > *, #live > *')].filter(shown).map(e=>text(e).slice(0,60)),
      dialog:[...document.querySelectorAll('dialog')].filter(d=>d.open).map(d=>d.id+' '+box(d)+' '+d.innerText.replace(/\s+/g,' ').trim()),hint:document.querySelector('#jobStatus').textContent};
    })};
-   const states=[await shot()];
-   await open(idle);states.push(await shot());
-   await page.fill('#reply','嗯那个首页再整理下');await frames();states.push(await shot());
-   await page.click('#modelButton');await frames();states.push(await shot());await page.keyboard.press('Escape');
-   await page.click('#send');await frames();states.push(await shot());
-   await page.click('#rewrite');await page.waitForFunction(()=>!document.querySelector('#undoRewrite').classList.contains('hidden'));states.push(await shot());
-   await page.click('#confirmBack');await page.fill('#reply','');
-   await open(busy);await page.fill('#reply','继续');await frames();states.push(await shot());
+   // Settings and 新建 sit on the list (a phone hides it once a conversation is open); 近期会话 in the conversation's header.
+   const states={list:await shot()};
+   await page.click('#settingsButton');states.settings=await shot();await page.click('#settingsClose');
+   await page.click('#newButton');states['new task']=await shot();await page.click('#newCancel');
+   await open(asking,'q1');states.form=await shot();
+   await page.click('#runningSummary');states.popup=await shot();await page.click('#activityClose');
+   await open(idle);states.open=await shot();
+   await page.fill('#reply','嗯那个首页再整理下');await frames();states['with text']=await shot();
+   await page.click('#modelButton');await frames();states['model menu']=await shot();await page.keyboard.press('Escape');
+   await page.click('#send');await frames();states.confirm=await shot();
+   await page.click('#rewrite');await page.waitForFunction(()=>!document.querySelector('#undoRewrite').classList.contains('hidden'));states.rewritten=await shot();
+   await page.check('input[name=deliveryMode][value="queue"]');await page.click('#confirmSend');await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
+   await page.waitForSelector('.queued-instruction');states.queued=await shot();
+   await page.getByRole('button',{name:'取消排队'}).click();await page.waitForFunction(()=>document.querySelector('#queuedInstructions').classList.contains('hidden'));states['queue cancelled']=await shot();
+   await page.click('#renameThread');states.rename=await shot();
+   await page.fill('#renameInput','首页布局 v2');await page.click('#renameSave');await page.waitForFunction(()=>!document.querySelector('#renameDialog').open);states.renamed=await shot();
+   await page.click('#forkThread');states.fork=await shot();
+   await page.click('#forkConfirm');await page.waitForFunction(id=>selectedThread?.id===id,forked);await page.waitForSelector('[data-message-id="a1"]');states.forked=await shot();
+   await open(busy);await page.fill('#reply','继续');await frames();states['running with text']=await shot();await page.fill('#reply','');
+   if(listing.provider==='multi'){
+    if(width<500)await page.click('#back');
+    await page.locator('#providerSwitch button[data-provider="gemini"]').click();states.gemini=await shot();
+    await open(gemini);states['stoppable running']=await shot();
+    await page.fill('#reply','继续');await frames();states['stoppable with text']=await shot();
+   }
    await page.close();return states;
   };
-  for(const width of [390,1280]){
-   const theirs=await capture(admin,width),mine=await capture(ours,width);
-   const names=['list','open','with text','model menu','confirm','rewritten','running with text'];
-   for(const [i,name] of names.entries()){
-    const differs=Object.keys(theirs[i]).filter(key=>JSON.stringify(mine[i][key])!==JSON.stringify(theirs[i][key]));
-    assert.deepEqual(differs,[],`${name} at ${width}px looks as on the admin's page:\n`+differs.map(key=>key+'\n admin: '+JSON.stringify(theirs[i][key])+'\n ours:  '+JSON.stringify(mine[i][key])).join('\n'));
+  for(const [shape,listing] of [['desktop_bridge.py',plain],['multi + desktop_ui',multi]])for(const width of [390,1280]){
+   const theirs=await capture(admin,listing(),width),mine=await capture(ours,listing(),width);
+   assert.deepEqual(Object.keys(mine),Object.keys(theirs));
+   for(const name of Object.keys(theirs)){
+    const differs=Object.keys(theirs[name]).filter(key=>JSON.stringify(mine[name][key])!==JSON.stringify(theirs[name][key]));
+    assert.deepEqual(differs,[],`${shape}: ${name} at ${width}px looks as on the admin's page:\n`+differs.map(key=>key+'\n admin: '+JSON.stringify(theirs[name][key])+'\n ours:  '+JSON.stringify(mine[name][key])).join('\n'));
    }
   }
- }else console.log('note: ac922ec is not in this checkout; skipped the side-by-side comparison');
+ }else console.log(`note: ${ADMIN_LIVE} is not in this checkout; skipped the side-by-side comparison`);
  assert.deepEqual(errors,[]);
- console.log('PASS: desktop workspace is the admin\'s page: one weekly ring, no menu rows, no 整理 button, the confirmation dialog with 整理表达, no 24 小时内'+(admin?', same as ac922ec at 390/1280':''));
+ console.log('PASS: desktop workspace (no provider, or multi with desktop_ui) is the admin\'s live page: one weekly ring, no menu rows, no 整理 button, the confirmation dialog with 整理表达, no 24 小时内, his 重命名/分叉, queue strip and 待回答'+(admin?`; same as ${ADMIN_LIVE} at 390/1280`:''));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
