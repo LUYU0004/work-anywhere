@@ -1792,7 +1792,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     $('runningSummary').setAttribute('aria-label','共 '+running.length+' 个任务正在运行，查看近期会话'+(notices.length?'，'+notices.length+' 个会话有新消息':''));
     $('notificationCount').textContent=notices.length>99?'99+':String(notices.length);$('notificationCount').classList.toggle('hidden',!notices.length);$('runningSummary').classList.toggle('has-unread',notices.length>0);
     if(query)renderSearchResults(fragment,query);
-    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['未读消息',done,'completedTasks'],['24 小时内',recent,'recentTasks']]){
+    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['未读消息',done,'completedTasks'],[cliBridge()?'24 小时内':'近期会话',recent,'recentTasks']]){
       if(!items.length&&id!=='runningTasks')continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=(id==='runningTasks'?'运行中':title)+' · '+items.length;section.append(head);
       for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
     }
