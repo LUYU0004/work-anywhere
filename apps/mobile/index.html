@@ -1974,7 +1974,9 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
         if(!incomingIds.has(prev.dataset.messageId)&&prev._rawText)bubble(bubbleRole(prev.dataset.role||'assistant'),prev._rawText,fragment,prev.dataset.messageId,prev.dataset.phase||'',true);
       }
       // Hide the "load older" button before measuring: on the oldest page it disappears from above what is on screen.
-      if(older){$('older').classList.toggle('hidden',!data.next_cursor);box.prepend(fragment);viewport.scrollTop=oldTop+viewport.scrollHeight-oldHeight;lastScrollTop=viewport.scrollTop;updateJumpButton()}
+      // The older page joins the first copy group and its commands fold before the view is put back where the reader was:
+      // done later, those changes would move what is on screen (Safari has no scroll anchoring).
+      if(older){const anchor=firstVisibleMessage(box,viewport);$('older').classList.toggle('hidden',!data.next_cursor);box.prepend(fragment);refreshCopyGroups();foldCommands();if(anchor?.node.isConnected)viewport.scrollTop+=anchor.node.getBoundingClientRect().top-anchor.top;else viewport.scrollTop=oldTop+viewport.scrollHeight-oldHeight;lastScrollTop=viewport.scrollTop;updateJumpButton()}
       else{
         box.replaceChildren(fragment);scrollToBottom(false);
         if(deferredItems.length){
