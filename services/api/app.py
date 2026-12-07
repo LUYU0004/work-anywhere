@@ -14,6 +14,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from followup import Followups
 from project_archive import ArchiveFull, ArchiveStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
@@ -28,6 +29,8 @@ from codex_runner import MAX_TASK_BYTES, read_project  # noqa: E402
 REGISTRY = Path(os.environ.get("VOICEIDE_REGISTRY", "/var/lib/voiceide/registry.json"))
 RUNTIME = Path(os.environ.get("VOICEIDE_RUNTIME", "/var/lib/voiceide/runtime"))
 PREFERENCES = Path(os.environ.get("VOICEIDE_PREFERENCES", "/var/lib/voiceide/preferences"))
+JUDGE_CONFIG = Path(os.environ.get("VOICEIDE_JUDGE_CONFIG", "/etc/voiceide-judge.json"))
+FOLLOWUPS = Path(os.environ.get("VOICEIDE_FOLLOWUPS", "/var/lib/voiceide/followups"))
 RUNNER = ROOT / "services" / "runner" / "codex_runner.py"
 CODEX_BINARY = os.environ.get("VOICEIDE_CODEX_BINARY", "/var/lib/voiceide/bin/codex")
 CONTAINER_IMAGE = os.environ.get("VOICEIDE_CONTAINER_IMAGE", "docker.io/library/ubuntu:24.04")
@@ -94,6 +97,10 @@ def bridge_request(path: str, payload: dict | None = None, *, base: str, token_f
         return 503, {"error": "本机 Codex 未连接", "online": False}
 
 
+def bridge_fetch(machine: dict, path: str) -> tuple[int, dict]:
+    return bridge_request(path, base=machine["base"], token_file=machine["token_file"])
+
+
 def known_task(task_id: str) -> bool:
     return bool(TASK_ID.fullmatch(task_id)) and (
         (RUNTIME / "requests" / f"{task_id}.txt").exists()
@@ -105,6 +112,8 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
     archive_store = ArchiveStore(PREFERENCES)
+    # Judges whether finished sessions still need their user; None (feature off) without the jev config.
+    followups = Followups.from_config(JUDGE_CONFIG, FOLLOWUPS, bridge_fetch)
 
     @staticmethod
     def lookup_workspace(user):
@@ -246,6 +255,9 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             # An unknown machine (404) keeps machine-switch's error body; the page retries on the first machine.
             if isinstance(data, dict) and code != 404:
                 data["archived_projects"] = self.archive_store.get(self.workspace()[0])
+            # 待继续 is for CLI workspaces only: the Windows Codex Desktop bridge (no 'multi' provider) is never judged.
+            if self.followups and code == 200 and isinstance(data, dict) and data.get("provider") == "multi":
+                self.followups.annotate(self.workspace()[0], self.machine_target()[0], data)
             return self.send_json(code, data)
         file_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/file", path)
         if file_match:
@@ -387,6 +399,35 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             return
         if path == "/api/codex/archive":
             return self.archive_project()
+        followup = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/followup", path)
+        if followup:
+            return self.followup_done(followup.group(1))
+        fork_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/(fork|rename)", path)
+        if fork_match:
+            if self.headers.get('Origin') not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {'error': 'Invalid origin'})
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.send_json(415, {'error': 'JSON required'})
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 4096:
+                    raise ValueError()
+                payload = json.loads(self.rfile.read(length))
+                title = payload.get('title', '')
+                if not isinstance(title, str) or not title.strip() or len(title) > 200:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                return self.send_json(400, {'error': '请输入 1 至 200 字的会话名称'})
+            code, data = self.bridge_request('/threads/' + fork_match.group(1) + '/' + fork_match.group(2), {'title': title.strip()})
+            return self.send_json(code, data)
+        queue_action = re.fullmatch(r"/api/codex/jobs/([0-9a-f]{32})/(cancel|run)", path)
+        if queue_action:
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            code, data = self.bridge_request("/jobs/" + queue_action.group(1) + "/" + queue_action.group(2), {})
+            return self.send_json(code, data)
         stop = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/stop", path)
         if stop:
             # Stopping a task changes the machine like sending one does, so it gets the same guards.
@@ -498,6 +539,32 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
         except OSError:
             return self.send_json(503, {"error": "归档暂时无法保存"})
         return self.send_json(200, {"archived_projects": keys})
+
+    def followup_done(self, thread_id: str) -> None:
+        """完成: this login no longer wants the session's current turn kept on top."""
+        if not self.followups:
+            return self.send_json(404, {"error": "Not found"})
+        if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+            return self.send_json(403, {"error": "Invalid origin"})
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.send_json(415, {"error": "JSON required"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 2048:
+                raise ValueError("Invalid length")
+            rev = json.loads(self.rfile.read(length))["rev"]
+            if not isinstance(rev, str) or not 1 <= len(rev) <= 64:
+                raise ValueError("Invalid rev")
+        except (ValueError, TypeError, KeyError):
+            return self.send_json(400, {"error": "Invalid request"})
+        machine, _, error = self.machine_target()
+        if error:
+            return self.send_json(*error)
+        try:
+            self.followups.mark_done(self.workspace()[0], machine["id"], thread_id, rev)
+        except OSError:
+            return self.send_json(503, {"error": "暂时无法保存"})
+        return self.send_json(200, {"ok": True})
 
 
 class ApiHTTPServer(ThreadingHTTPServer):
