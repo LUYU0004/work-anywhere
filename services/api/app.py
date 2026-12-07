@@ -47,15 +47,6 @@ LAUNCH_LOCK = threading.Lock()
 MACHINE_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
 
 
-def workspace_page(user: str, entry: dict) -> str:
-    """Which page an account gets: "index" (the admin's desktop page, which he maintains) or "cli" (Jonty's
-    CLI page). A workspace entry may choose with "page"; otherwise the owner gets index and others cli."""
-    page = entry.get("page")
-    if page in ("index", "cli"):
-        return page
-    return "index" if user == OWNER_USER else "cli"
-
-
 def workspace_machines(entry: dict) -> list[dict]:
     """The bridges one account can reach, in config order.
 
@@ -264,8 +255,7 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             # An unknown machine (404) keeps machine-switch's error body; the page retries on the first machine.
             if isinstance(data, dict) and code != 404:
                 data["archived_projects"] = self.archive_store.get(self.workspace()[0])
-            # Only the CLI page shows 待继续, so only CLI workspaces are judged.
-            if self.followups and code == 200 and isinstance(data, dict) and workspace_page(*self.workspace()) == "cli":
+            if self.followups and code == 200 and isinstance(data, dict):
                 self.followups.annotate(self.workspace()[0], self.machine_target()[0], data)
             return self.send_json(code, data)
         file_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/file", path)
@@ -312,10 +302,7 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path == "/":
-            page = ROOT / "apps" / "mobile" / "cli.html"
-            if workspace_page(*self.workspace()) != "cli" or not page.is_file():
-                page = ROOT / "apps" / "mobile" / "index.html"
-            return self.send_file(page, "text/html; charset=utf-8")
+            return self.send_file(ROOT / "apps" / "mobile" / "index.html", "text/html; charset=utf-8")
         if path in ("/downloads/WorkAnywhere-iOS.zip", "/downloads/Working996-iOS.zip"):
             archive = Path("/var/lib/voiceide/downloads/WorkAnywhere-iOS.zip")
             return (self.send_file(archive, "application/zip", "WorkAnywhere-iOS.zip") if archive.is_file()
