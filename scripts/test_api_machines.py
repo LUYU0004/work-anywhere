@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
@@ -21,7 +22,7 @@ class FakeBridge:
 
     def __init__(self, name, token_file):
         self.name, self.token = name, Path(token_file).read_text().strip()
-        self.seen = []
+        self.seen, self.bodies, self.relays = [], [], None
         bridge = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -31,11 +32,13 @@ class FakeBridge:
             def reply(self):
                 bridge.seen.append((self.command, self.path, self.headers.get('X-Voiceide-Bridge-Token')))
                 if self.command == 'POST':
-                    self.rfile.read(int(self.headers.get('Content-Length', '0')))
-                if self.path.startswith('/events'):
+                    bridge.bodies.append(json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or b'null'))
+                if '/events' in self.path:
                     body, kind = ('event: ready\ndata: {"bridge": "%s"}\n\n' % bridge.name).encode(), 'text/event-stream'
                 else:
-                    body, kind = json.dumps({'bridge': bridge.name, 'device': bridge.name, 'projects': []}).encode(), 'application/json'
+                    # A relay machine lists its internal-network devices with its own projects (not a device's own list).
+                    relays = {'relays': bridge.relays} if bridge.relays is not None and not self.path.startswith('/relay/') else {}
+                    body, kind = json.dumps({'bridge': bridge.name, 'device': bridge.name, 'projects': [], **relays}).encode(), 'application/json'
                 self.send_response(200)
                 self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(body)))
@@ -168,6 +171,61 @@ class MachineRoutingTests(unittest.TestCase):
         self.assertIn('"bridge": "218"', text)
         self.assertEqual(self.b218.seen[0][1], f'/events?thread={THREAD}')
         self.assertEqual(self.b217.seen, [])
+
+    def test_devices_a_machine_relays_join_the_machine_list(self):
+        self.b217.relays = [{'id': '130', 'label': '130', 'online': True}, {'id': 'Bad/../x', 'label': 'x'}]
+        status, data = self.call_json('/api/codex/projects')
+        self.assertEqual(status, 200)
+        listing = [{'id': '217', 'label': '217'}, {'id': '218', 'label': '218'}, {'id': '217/130', 'label': '130'}]
+        self.assertEqual(data['machines'], listing, 'after the configured machines; malformed ids are left out')
+        # Another machine's answer lists them too, and a device dropped on its machine goes with the next list.
+        self.assertEqual(self.call_json('/api/codex/projects?machine=218')[1]['machines'], listing)
+        self.b217.relays = []
+        self.assertEqual(self.call_json('/api/codex/projects')[1]['machines'], listing[:2])
+
+    def test_a_relayed_device_is_reached_through_its_machine(self):
+        self.b217.relays = [{'id': '130', 'label': '130', 'online': True}]
+        self.call_json('/api/codex/projects')
+        self.b217.seen = []
+        status, data = self.call_json('/api/codex/projects?machine=217/130')
+        self.assertEqual((status, data['machine']), (200, '217/130'))
+        for path in ('/api/codex/usage', '/api/codex/models', f'/api/codex/threads/{THREAD}?limit=5', f'/api/codex/jobs/{JOB}?after=0'):
+            self.assertEqual(self.call_json(path + ('&' if '?' in path else '?') + 'machine=217%2F130')[0], 200, path)
+        self.call_json(f'/api/codex/threads/{THREAD}/turns?machine=217/130', {'confirmed': True, 'text': 'hi'})
+        self.call_json(f'/api/codex/threads/{THREAD}/stop?machine=217/130', {})
+        status, text = self.call(f'/api/codex/events?thread={THREAD}&machine=217/130')
+        self.assertIn('"bridge": "217"', text)
+        self.assertEqual([seen[1] for seen in self.b217.seen],
+                         ['/relay/130/projects', '/relay/130/usage', '/relay/130/models', f'/relay/130/threads/{THREAD}?limit=5',
+                          f'/relay/130/jobs/{JOB}?after=0', f'/relay/130/threads/{THREAD}/turns', f'/relay/130/threads/{THREAD}/stop',
+                          f'/relay/130/events?thread={THREAD}'])
+        self.assertTrue(all(seen[2] == 'secret-217' for seen in self.b217.seen), "with the relay machine's own token")
+        self.assertEqual(self.b218.seen, [])
+
+    def test_malformed_relayed_ids_are_404(self):
+        for wanted in ('217/', '217/..', '217/130/x', '219/130', '217/A', '/130'):
+            status, data = self.call_json('/api/codex/projects?machine=' + urllib.parse.quote(wanted, safe=''))
+            self.assertEqual((status, data['error']), (404, '没有这台机器'), wanted)
+        self.assertEqual(self.b217.seen + self.b218.seen, [])
+
+    def test_settings_manage_the_devices_of_a_machine(self):
+        self.assertEqual(self.call_json('/api/codex/relays?machine=218')[0], 200)
+        self.assertEqual(self.call_json('/api/codex/relays?machine=217', {'label': '130', 'address': 'jianguo@10.96.184.130'})[0], 200)
+        self.assertEqual(self.call_json('/api/codex/relays/130/remove?machine=217', {})[0], 200)
+        self.assertEqual([seen[:2] for seen in self.b218.seen], [('GET', '/relays')])
+        self.assertEqual([seen[:2] for seen in self.b217.seen], [('POST', '/relays'), ('POST', '/relays/130/remove')])
+        self.assertEqual(self.b217.bodies, [{'label': '130', 'address': 'jianguo@10.96.184.130'}, {}])
+        # A device cannot relay further, ids are checked, and the page's origin is required.
+        self.assertEqual(self.call_json('/api/codex/relays?machine=217/130', {'label': 'x', 'address': 'u@h'}),
+                         (400, {'error': '内网设备不能再做中转'}))
+        self.assertEqual(self.call_json('/api/codex/relays/..%2F/remove?machine=217', {})[0], 404)
+        request = urllib.request.Request(f'http://127.0.0.1:{self.api.server_address[1]}/api/codex/relays?machine=217',
+                                         data=b'{}', headers={'X-WorkAnywhere-User': 'jontyhuang', 'Content-Type': 'application/json',
+                                                              'Origin': 'https://evil.example'})
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(refused.exception.code, 403)
+        self.assertEqual(len(self.b217.seen), 2)
 
     def test_unknown_or_malformed_machine_is_404_with_the_list(self):
         listing = [{'id': '217', 'label': '217'}, {'id': '218', 'label': '218'}]
