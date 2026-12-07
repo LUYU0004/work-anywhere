@@ -621,3 +621,16 @@ Jonty 要求：一轮跑完后，用 hop-base 的 jev 模型判断会话是否�
 - 测试：Python scripts 193 项、api 60 项（新增 43 项）、runner 1 项，页面测试全部通过（新增 `test_mobile_followup.cjs`；`test_mobile_jobs.cjs` 补了 `querySelector`，它在 853cb59 后就坏了）。
 - 真实数据：217 和 218 最近 7 天 83 个会话。jev 判了 80 个，每个 1.2–2.5 秒；明显判错 3 个，有争议 7 个。约 40% 会进待继续（217 上 23/58，218 上 11/25）。
 - 未部署：需要管理员先把他线上的 app.py 和 index.html 提交进仓库，并在云端建 `/etc/voiceide-judge.json`（Jonty 的 key，权限 600）。217 上的 `~/.config/workanywhere/judge.json` 只用于测试，上线后删除。
+
+## 2026-12-07 合并管理员的线上版本；「待继续」接口上线
+
+- 管理员推送了 `admin-web-login`（a687759，他的线上 app.py 和网页，基于 12-05 的 f2fa7a1）和 `codex/resummarize-input`（ac922ec，整理表达）；`/etc/voiceide-judge.json` 由他配好（voiceide，600）。
+- 在 ac922ec 上合并 main（dfc183d），保留他的布局、主题、登录、会议、整理表达。按 Jonty 的决定又改了三处：
+  - 会话里直接发送，不弹确认框（307905b）；
+  - 整理表达挪进输入框，可撤销（4f4cacb）；
+  - 模型旁边放 5 小时和每周两个额度圆环（13700e2）。
+  主题、一直显示的「运行中」用他的。顺带修了他页面上的两个问题：排队后按钮状态不更新；Safari 加载更早消息时画面跳动。
+- 测试：Python 257 项，页面 38 个通过。
+- main 快进到 13700e2，已推送到 GitHub（推送前扫描过密钥）。
+- 发布（13:24）：只发了 `services/api/app.py` 和 `services/api/followup.py`，云端备份 `jonty-20261207T132456-011d19`；登录页仍是 200，`/` 是 302。
+- 网页未发布：线上 index.html 是 `902116aa…`。他 11:00 以后又在线上改过两次，没有提交，覆盖会丢失这些改动，先问 Jonty 或请管理员提交。
