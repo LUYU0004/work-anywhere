@@ -634,3 +634,15 @@ Jonty 要求：一轮跑完后，用 hop-base 的 jev 模型判断会话是否�
 - main 快进到 13700e2，已推送到 GitHub（推送前扫描过密钥）。
 - 发布（13:24）：只发了 `services/api/app.py` 和 `services/api/followup.py`，云端备份 `jonty-20261207T132456-011d19`；登录页仍是 200，`/` 是 302。
 - 网页未发布：线上 index.html 是 `902116aa…`。他 11:00 以后又在线上改过两次，没有提交，覆盖会丢失这些改动，先问 Jonty 或请管理员提交。
+
+## 2026-12-07 两个页面分开：管理员 index.html，CLI 用 cli.html
+
+Jonty 决定：只改他这一端（CLI），管理员用的桌面端不动。
+- app.py（3d6c67d）：`/` 给 CLI 工作区发 `apps/mobile/cli.html`（文件存在时），给管理员（`OWNER_USER`）发 `index.html`；工作区配置可用 `"page": "index"|"cli"` 指定。「待继续」只判定 CLI 工作区。
+- bb42448：
+  - 我们的页面（直接发送、输入框里的整理、两个额度圆环、待继续）改名为 `cli.html`；`index.html` 恢复为管理员提交的 ac922ec 版本，之后由他自己维护和发布。
+  - `publish_cloud.py` 只发布 `cli.html`，不再发布 `index.html`；页面测试都改测 `cli.html`。
+  - `deploy/publish_server.py` 允许 `cli.html`，这一改动需要管理员装到云端。
+- 测试：Python 262 项、页面测试全部通过。main 已推送到 GitHub（bb42448）。
+- 发布（14:06）：app.py，备份 `jonty-20261207T140631-0cb5ab`；登录页 200，`/` 302。云端还没有 `cli.html`，所以大家暂时仍拿到 index.html。
+- 发布 `cli.html` 时被云端拒绝（Path outside Work Anywhere deployment scope），要等管理员更新发布程序后再发。
