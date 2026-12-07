@@ -586,3 +586,12 @@ Jonty 要求直接发布。为了不动管理员的 `app.py`，只发布了 `app
     nginx -t && systemctl reload nginx
 
 他原来的网页在同一备份的 `apps/mobile/index.html`。`publish-baseline.json` 未更新，下次整套 `--deploy` 会因 `app.py` 不同而拒绝，需先合并管理员的 `app.py`。
+
+## 以后的发布方式（2026-12-07）
+
+`scripts/publish_cloud.py` 新增 `--only PATH ...`：只发布列出的文件，其余线上文件不动，基线只更新发布的那几个；发布前后各读一次 `/login`（匿名），登录方式变了就报警并给出云端备份名。
+
+- 只改网页：`publish_cloud.py --deploy --from-head --only apps/mobile/index.html`。
+- 线上 `services/api/app.py` 是管理员的版本（`c4edb3d2…`，不在 git 里），`publish-baseline.json` 里的 `app.py` 故意保持旧值，所以不带 `--only` 的整套发布会被拒绝；改后端前先拿到并合并他的 `app.py`，再 `--prepare` 后整套发布。
+- 管理员把他的 Nginx 同时放进 `/usr/local/share/workanywhere-publisher/996.nginx` 之前，任何发布都会把线上 Nginx 换回模板；脚本会在发布后报警。
+- 基线里的 `apps/mobile/index.html` 已改为线上 `b254ffa` 的哈希（`43dce218…`）。

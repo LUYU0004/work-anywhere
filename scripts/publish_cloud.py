@@ -4,6 +4,8 @@ import base64
 import json
 from pathlib import Path
 import subprocess
+import urllib.error
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path.home()
@@ -11,6 +13,21 @@ STATE = HOME / '.config/workanywhere/publish-baseline.json'
 SSH = ['ssh', '-i', str(HOME / '.ssh/workanywhere_publish'), '-o', 'BatchMode=yes',
        '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(HOME / '.ssh/workanywhere_publish_known_hosts'),
        '-o', 'ConnectTimeout=10', 'workanywhere-publisher@47.250.220.160']
+SITE = 'https://996.oridock.com/login'
+
+
+def login_mode():
+    """What an anonymous visitor gets at /login: the login form (200) or a Basic-auth realm (401).
+
+    Every deploy also rewrites the live Nginx from the publisher's template when they differ, so a deploy can
+    silently switch the site's login. Compare this before and after."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(SITE, method='HEAD'), timeout=10) as response:
+            return str(response.status)
+    except urllib.error.HTTPError as error:
+        return '%s %s' % (error.code, error.headers.get('WWW-Authenticate', ''))
+    except OSError as error:
+        return 'unreachable: %s' % error
 
 
 def call(payload):
@@ -30,6 +47,7 @@ def main():
     actions.add_argument('--deploy', action='store_true', help='Publish files against the saved online baseline')
     actions.add_argument('--prepare', action='store_true', help='Accept current online hashes after reviewing/merging other changes')
     parser.add_argument('--from-head', action='store_true', help='Publish committed HEAD rather than working files')
+    parser.add_argument('--only', nargs='+', metavar='PATH', help='With --deploy: publish just these files and leave the others online as they are')
     args = parser.parse_args()
     paths = ['apps/mobile/index.html', 'apps/mobile/vendor/markdown-it.min.js']
     for folder in ['services/api', 'services/runner']:
@@ -44,14 +62,27 @@ def main():
         return
     if not STATE.exists():
         raise SystemExit('Run --prepare after reviewing the current online version first')
+    if args.only:
+        unknown = sorted(set(args.only) - set(paths))
+        if unknown:
+            raise SystemExit('Not a published file: ' + ', '.join(unknown))
+        paths = args.only
     files = {}
     for name in paths:
         raw = subprocess.check_output(['git', '-C', str(ROOT), 'show', 'HEAD:' + name]) if args.from_head else (ROOT / name).read_bytes()
         files[name] = base64.b64encode(raw).decode()
-    result = call({'action': 'deploy', 'expected': json.loads(STATE.read_text()), 'files': files})
-    STATE.write_text(json.dumps(result['hashes']))
+    before = login_mode()
+    baseline = json.loads(STATE.read_text())
+    result = call({'action': 'deploy', 'expected': baseline, 'files': files})
+    STATE.write_text(json.dumps({**baseline, **result['hashes']}))
     STATE.chmod(0o600)
     print(json.dumps(result, indent=2))
+    after = login_mode()
+    print('Login page before: %s, after: %s' % (before, after))
+    if after != before:
+        raise SystemExit('WARNING: the login changed with this deploy (the live Nginx was probably replaced by the '
+                         'publisher template). The previous Nginx is nginx.conf in cloud backup %s; the cloud admin '
+                         'has to restore it and copy it to the template too.' % result['backup'])
 
 
 if __name__ == '__main__':
