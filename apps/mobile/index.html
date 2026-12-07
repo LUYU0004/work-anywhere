@@ -1505,9 +1505,10 @@ html[data-theme="orange"] #followupTasks .thread.active{background:#dfd0dc}
   function byRecent(a,b){return activityTime(b)-activityTime(a)}
   function latestActivity(project){return project.threads.reduce((latest,thread)=>Math.max(latest,activityTime(thread)),0)}
   // The cloud's judgement of a finished session that still needs the user, {kind, rev}; 完成 on this page hides it
-  // at once (dismissedFollowups, by session: the rev it was given for) while the cloud stores it.
+  // at once (dismissedFollowups, by session: the rev it was given for) while the cloud stores it. CLI workspaces only:
+  // the desktop workspace is the admin's page and never shows 待继续, whatever a listing carries.
   const followupLabels={question:'等你回答',confirm:'等你确认',blocked:'出错了',unfinished:'还没做完'},dismissedFollowups=new Map();
-  function followupOf(thread){const followup=thread.followup;return followup&&followupLabels[followup.kind]&&!isRunning(thread)&&dismissedFollowups.get(thread.id)!==followup.rev?followup:null}
+  function followupOf(thread){const followup=thread.followup;return cliMode()&&followup&&followupLabels[followup.kind]&&!isRunning(thread)&&dismissedFollowups.get(thread.id)!==followup.rev?followup:null}
   // 待继续: read sessions that still need the user. Unlike unread ones they stay until 完成 or the next turn.
   function waitsForUser(thread){return Boolean(followupOf(thread))&&!completionUnread[thread.id]}
   // Running, finished-but-unread and 待继续 tasks have their own sections above the projects; list them only there.
