@@ -18,7 +18,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   if(!sessionStorage.getItem('seeded')){sessionStorage.setItem('seeded','1');localStorage.setItem('working996-unread',JSON.stringify(marks));localStorage.setItem('working996-seen','{}')}},unread);
  await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects')return route.fulfill({json:listing});
   if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[{id:'a1',role:'assistant',text:'done'}],next_cursor:null}});

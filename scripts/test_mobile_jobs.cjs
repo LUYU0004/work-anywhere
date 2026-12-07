@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const html=fs.readFileSync('apps/mobile/index.html','utf8');
+const html=fs.readFileSync('apps/mobile/cli.html','utf8');
 let code=html.split('<script>')[1].split('</script>')[0];
 code=code.replace(/  loadProjects\(\)\.then\(.*\);\n/, '').replace(/  startEvents\(\);\s*$/, '');
 const nodes=new Map();const node=()=>({disabled:false,value:'',textContent:'',children:[],classList:{add(){},remove(){},toggle(){},contains(){return true}},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},add(){},addEventListener(){}});

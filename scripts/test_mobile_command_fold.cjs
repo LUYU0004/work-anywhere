@@ -34,7 +34,7 @@ async function newPage(browser,mode,viewport){
  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
  await page.route('**/*',async route=>{
   const url=new URL(route.request().url()),path=url.pathname,id=path.split('/')[4];
-  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects')return route.fulfill({json:listing(mode)});
   if(path==='/api/codex/threads/'+T3)return route.fulfill({json:url.searchParams.get('cursor')?{messages:older3,next_cursor:null}:{messages:page3,next_cursor:'older'}});

@@ -33,7 +33,7 @@ function backend(browser,kind){
   await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};if(!localStorage.getItem('workanywhere-provider'))localStorage.setItem('workanywhere-provider','claude')});
   await page.route('**/*',async route=>{
    const path=new URL(route.request().url()).pathname;
-   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
    if(path==='/api/codex/projects'){
     mock.listHits++;if(mock.holdList)await mock.holdList;
@@ -349,7 +349,7 @@ async function twoMachines(browser){
  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
  await page.route('**/*',async route=>{
   const url=new URL(route.request().url()),path=url.pathname,machine=url.searchParams.get('machine');
-  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects'){mock.listHits++;return route.fulfill({json:{provider:'multi',providers:[{id:'claude',name:'Claude Code',ready:true}],machines:both,machine:machine||'217',projects:lists[machine||'217'],archived_projects:[...mock.cloud]}}).catch(()=>{})}
   if(path==='/api/codex/archive'){

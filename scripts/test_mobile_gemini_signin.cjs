@@ -13,7 +13,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
   await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};if(!sessionStorage.getItem('seeded')){sessionStorage.setItem('seeded','1');localStorage.setItem('workanywhere-provider','gemini')}});
   await page.route('**/*',async route=>{
    const path=new URL(route.request().url()).pathname;
-   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
    if(path==='/api/codex/projects')return route.fulfill({json:{provider:'multi',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},gemini],projects:[
     {id:'c',name:'codex_proj',provider:'codex',root:'/c',threads:[thread('22222222-2222-2222-2222-222222222222','codex','Codex chat')]},

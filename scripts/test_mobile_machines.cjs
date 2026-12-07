@@ -24,7 +24,7 @@ const lists={
   },storage);
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url()),path=url.pathname,machine=url.searchParams.get('machine');
-   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
    requests.push({path,machine,method:route.request().method()});
    const name=machine||machines[0].id;

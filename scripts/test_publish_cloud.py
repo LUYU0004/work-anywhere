@@ -34,20 +34,26 @@ class DeployTest(unittest.TestCase):
             return sent, json.loads(state.read_text()), error
 
     def test_only_sends_the_named_files_and_keeps_the_rest_of_the_baseline(self):
-        baseline = {'apps/mobile/index.html': 'old-page', 'services/api/app.py': 'admin-api'}
-        sent, saved, error = self.deploy(['--only', 'apps/mobile/index.html'], baseline)
+        baseline = {'apps/mobile/cli.html': 'old-page', 'services/api/app.py': 'admin-api'}
+        sent, saved, error = self.deploy(['--only', 'apps/mobile/cli.html'], baseline)
         self.assertIsNone(error)
-        self.assertEqual(list(sent[0]['files']), ['apps/mobile/index.html'])
-        self.assertTrue(base64.b64decode(sent[0]['files']['apps/mobile/index.html']).lower().startswith(b'<!doctype html>'))
-        self.assertEqual(saved, {'apps/mobile/index.html': 'new-apps/mobile/index.html', 'services/api/app.py': 'admin-api'})
+        self.assertEqual(list(sent[0]['files']), ['apps/mobile/cli.html'])
+        self.assertTrue(base64.b64decode(sent[0]['files']['apps/mobile/cli.html']).lower().startswith(b'<!doctype html>'))
+        self.assertEqual(saved, {'apps/mobile/cli.html': 'new-apps/mobile/cli.html', 'services/api/app.py': 'admin-api'})
 
     def test_only_refuses_a_file_outside_the_published_set(self):
         sent, _, error = self.deploy(['--only', 'services/bridge/claude_bridge.py'], {})
         self.assertEqual(sent, [])
         self.assertIn('Not a published file', error)
 
+    def test_the_admins_page_is_never_published_from_here(self):
+        # index.html is the admin's desktop page; he maintains and publishes it himself.
+        sent, _, error = self.deploy(['--only', 'apps/mobile/index.html'], {})
+        self.assertEqual(sent, [])
+        self.assertIn('Not a published file', error)
+
     def test_a_deploy_that_changes_the_login_page_says_so(self):
-        _, _, error = self.deploy(['--only', 'apps/mobile/index.html'], {'apps/mobile/index.html': 'old-page'},
+        _, _, error = self.deploy(['--only', 'apps/mobile/cli.html'], {'apps/mobile/cli.html': 'old-page'},
                                   logins=('200', '401 Basic realm="996 private preview"'))
         self.assertIn('login changed', error)
         self.assertIn('jonty-test', error)
