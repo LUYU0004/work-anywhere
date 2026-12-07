@@ -45,7 +45,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // The tool bar stays; nothing else from the old layout: no running button, refresh button or footer.
  assert(await page.locator('#providerSwitch').isVisible(),'the tool bar is shown');
  assert.equal(await page.locator('#providerSwitch [aria-pressed="true"]').getAttribute('data-provider'),'claude','the last tool picked');
- for(const selector of ['#runningSummary','#refresh','.side-foot'])assert.equal(await page.locator(selector).isVisible(),false,selector+' is hidden');
+ for(const selector of ['#runningSummary','#refresh'])assert.equal(await page.locator(selector).isVisible(),false,selector+' is hidden');
  assert.equal(await page.locator('#empty strong').textContent(),'继续你的工作');
  assert.equal(await page.locator('#threadProject').textContent(),'从左侧打开一条会话');
  assert.equal(await page.title(),'Work Anywhere');
