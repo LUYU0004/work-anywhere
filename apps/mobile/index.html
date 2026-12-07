@@ -357,7 +357,7 @@
     .theme-swatch[data-swatch="auto"]:after{left:59%;background:#a8c7fa}
     .settings-note{margin:14px 2px 0;font-size:12px;color:var(--muted)}
     .running-send-options{border:0;margin:18px 0 0;padding:0;min-width:0}.running-send-options legend{padding:0;margin-bottom:10px;font-size:13px;font-weight:600;color:var(--ink-2)}.running-send-options .delivery-modes{margin-top:0}
-    html:not(.cli-mode) .cli-only,html.desktop-multi .cli-only{display:none}
+    html:not(.cli-mode) .cli-only{display:none}
     .relay-settings{margin-top:22px}.relay-settings h3{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--ink-2)}
     .relay-hint{margin:0 0 10px;font-size:12px;line-height:1.6;color:var(--muted)}
     .relay-list{display:grid;gap:6px;margin:0 0 10px;padding:0;list-style:none}
@@ -469,13 +469,9 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 
 .usage-week{display:flex;align-items:center;gap:12px;padding:4px 0;color:var(--accent)}.usage-week.warning{color:var(--warn)}.weekly-ring{position:relative;display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.weekly-ring:before{content:"";position:absolute;inset:5px;background:var(--card);border-radius:50%}.weekly-ring span{position:relative;font-size:11px;font-weight:600;line-height:1;color:var(--ink)}.weekly-copy{display:flex;flex-direction:column;gap:4px;min-width:0}.weekly-label{font-size:12px;color:var(--ink-2);font-weight:500}.weekly-reset{font-size:11px;color:var(--muted)}.weekly-reset:empty{display:none}
 
-.compose-actions .usage-inline{display:flex;align-items:center;flex:none;margin:0 4px 0 0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{padding:0;gap:0}.usage-inline .weekly-ring{width:32px;height:32px}.usage-inline .weekly-ring:before{inset:4px;background:var(--composer-bg,var(--card))}.usage-inline .weekly-ring span{font-size:9px}.usage-inline .weekly-copy{display:none}
+.compose-actions .usage-inline{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:2px;flex:none;margin:0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{display:flex;align-items:center;padding:0;gap:5px;line-height:1}.usage-inline .weekly-ring{width:12px;height:12px}.usage-inline .weekly-ring:before{display:none}.usage-inline .weekly-copy{display:none}.usage-inline .weekly-label-short{font-size:10px;color:var(--muted);line-height:1}.usage-inline .weekly-number{font-size:11px;font-weight:500;line-height:1;color:var(--ink-2);font-variant-numeric:tabular-nums}.usage-inline .usage-week.warning .weekly-number{color:var(--warn)}
 
 #runningTasks,#completedTasks{border-radius:14px}
-
-.usage-inline .usage-week{gap:5px}.usage-inline .weekly-ring{width:16px;height:16px}.usage-inline .weekly-ring:before{display:none}.usage-inline .weekly-number{font-size:11px;font-weight:500;line-height:1;color:var(--ink-2);font-variant-numeric:tabular-nums}
-
-.compose-actions .usage-inline{margin:0 0 0 6px}
 
 /* CLI workspace: the 5-hour and weekly rings next to the model button (#quota); short of room the labels go, then the numbers, then the rings (fitComposerRow). The desktop workspace keeps the admin's weekly ring (#usage) above. */
 .compose-actions .quota-inline{display:flex;align-items:center;gap:8px;flex:none;min-height:36px;margin:0;padding:4px 8px;border:0;border-radius:999px;background:transparent;color:var(--ink-2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -564,10 +560,14 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
 .compose-actions{align-items:center}
 .compose-actions .model-picker{height:40px;align-items:center}
 .compose-actions #modelButton,.compose-actions #clear,.compose-actions #send{display:inline-flex;align-items:center;justify-content:center;height:40px;min-height:40px;box-sizing:border-box;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0;font-size:13px;line-height:20px}
-.compose-actions .usage-inline{height:40px;align-items:center}
-.usage-inline .usage-week{height:40px;align-items:center}
-.usage-inline .weekly-number{font-size:13px;line-height:20px}
+.compose-actions .usage-inline{height:40px;align-items:flex-start;justify-content:center}
+.usage-inline .usage-week{height:auto;align-items:center}
+.usage-inline .weekly-number{font-size:11px;line-height:1.15}
 .compose-actions .model-button-icon,.compose-actions .weekly-ring{align-self:center}
+html.desktop-multi .compose-actions .draft-tool{width:36px;min-width:36px;height:40px;min-height:40px;padding:0;border:0;background:transparent;color:var(--ink-2);box-shadow:none}
+html.desktop-multi .compose-actions .draft-tool:hover,html.desktop-multi .compose-actions .draft-tool:active{background:transparent;transform:none;color:var(--accent)}
+html.desktop-multi .compose-actions .draft-tool #rewriteDraftLabel{display:none}
+html.desktop-multi .compose-actions .draft-tool:not([data-state="undo"]) .draft-icon-rewrite,html.desktop-multi .compose-actions .draft-tool[data-state="undo"] .draft-icon-undo{display:block}
 
 /* Space visible controls, including the complete Send capsule. */
 .compose-actions{justify-content:flex-start;gap:12px;padding-left:16px;padding-right:8px}
@@ -794,6 +794,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   function persistWorkspaceSnapshot(data){
     try{
       localStorage.setItem('workanywhere-workspace-provider',data.provider||'codex');
+      localStorage.setItem('workanywhere-desktop-ui',data.desktop_ui?'1':'');
       const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
       if(payload.length<=131072)localStorage.setItem(machineKey('workanywhere-swr-projects'),payload);
     }catch{}
@@ -1681,7 +1682,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   // 24 小时内: sessions active in the last day stay at the top in CLI workspaces (the desktop workspace is the admin's
   // page and has no such section). Activity is the session's last write, a message from the user or the agent.
   const recentWindow=864e5;
-  function isRecent(thread){return cliBridge()&&Date.now()-activityTime(thread)<recentWindow}
+  function isRecent(thread){return Date.now()-activityTime(thread)<recentWindow}
   // Running sessions, sessions with news (finished unread, or a form to answer) and recent ones have their own sections
   // above the projects; list them only there.
   function listedAbove(thread){return isRunning(thread)||hasThreadNotice(thread.id)||isRecent(thread)}
@@ -1944,21 +1945,25 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   function renderWeeklyUsage(payload,provider){
     const data=payload.usageByProvider?(payload.usageByProvider[provider]||{}):payload,limits=Object.values(data.rateLimitsByLimitId||{});
       if(!limits.length&&data.rateLimits)limits.push(data.rateLimits);
-    // Display only the first account-wide weekly window as remaining quota.
-    const windows=limits.flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
+    const windows=limits.filter(limit=>!limit.extra).flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
     const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+'月'+at.getDate()+'日 ')+two(at.getHours())+':'+two(at.getMinutes())+' 重置'};
-    const week=windows.find(window=>window.windowDurationMins===10080&&Number.isFinite(window.usedPercent));
-    const rows=[];
-    if(week){
-      const remaining=Math.max(0,Math.min(100,100-week.usedPercent)),display=Math.round(remaining);
+    const rows=[],tips=[];
+    // Two stacked rows in desktop mode: weekly quota on row 1, 5-hour quota on row 2; pie rings have no inner text.
+    for(const [minutes,shortLabel,fullLabel] of [[10080,'周','本周剩余额度'],[300,'5h','5 小时剩余额度']]){
+      const win=windows.find(window=>window.windowDurationMins===minutes&&Number.isFinite(window.usedPercent));
+      if(!win)continue;
+      const refilled=!!(win.resetsAt&&win.resetsAt*1000<=Date.now());
+      const remaining=refilled?100:Math.max(0,Math.min(100,100-win.usedPercent)),display=Math.round(remaining);
       const row=document.createElement('div');row.className='usage-week'+(remaining<=20?' warning':'');
-      row.innerHTML='<div class="weekly-ring" role="progressbar" aria-label="本周剩余额度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+remaining+'"></div><span class="weekly-number" aria-hidden="true">'+display+'%</span><div class="weekly-copy"><span class="weekly-label">本周剩余</span><span class="weekly-reset"></span></div>';
+      row.innerHTML='<div class="weekly-ring" role="progressbar" aria-label="'+fullLabel+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+remaining+'"></div><span class="weekly-label-short" aria-hidden="true">'+shortLabel+'</span><span class="weekly-number" aria-hidden="true">'+(refilled?'待更新':display+'%')+'</span>';
       row.querySelector('.weekly-ring').style.setProperty('--remaining',remaining+'%');
-      row.querySelector('.weekly-reset').textContent=week.resetsAt?resetText(week.resetsAt):'';
       rows.push(row);
+      tips.push(fullLabel+'：'+(refilled?'待更新':display+'%')+(win.resetsAt&&!refilled?'（'+resetText(win.resetsAt)+'）':''));
     }
     $('usage').replaceChildren(...rows);
-    $('usage').title=data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'';
+    $('usage').setAttribute('aria-label',tips.join('；')||'剩余额度');
+    const note=data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'';
+    $('usage').title=[...tips,note].filter(Boolean).join('\n');
     $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
   }
 
@@ -2370,7 +2375,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   function rewriteError(text){$('rewriteError').textContent=text;$('rewriteError').classList.toggle('hidden',!text)}
   // owner: what the rewrite belongs to, gone once the conversation changes or the dialog closes.
   const rewriteSpots={
-    reply:{owner:()=>!cliBridge()||$('composerWrap').classList.contains('hidden')?null:selectedThread?.id||null,error:composeError,failed:message=>'整理失败：'+message+'，原文已保留。'},
+    reply:{owner:()=>!cliMode()||$('composerWrap').classList.contains('hidden')?null:selectedThread?.id||null,error:composeError,failed:message=>'整理失败：'+message+'，原文已保留。'},
     confirmText:{owner:()=>$('confirmDialog').open&&!$('confirmSend').disabled?pending:null,error:rewriteError,failed:message=>message}
   };
   function setRewriteText(id,text){$(id).value=text;if(id==='confirmText')$('confirmText').oninput();resizeReply();refreshComposerMode()}
@@ -2394,8 +2399,8 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   function refreshDraftTool(){
     const text=$('reply').value,expected=rewriteUndo?.id==='reply'?rewriteUndo.result:rewriteSource?.id==='reply'?rewriteSource.original:null;
     if(expected!==null&&text!==expected){cancelRewrite();return}
-    // 整理 in the composer is the CLI workspace's; the desktop workspace rewrites in the confirmation dialog only.
-    $('rewriteDraft').classList.toggle('hidden',!cliBridge()||!text.trim());
+    // 整理 in the composer is available whenever the multi-tool composer is active.
+    $('rewriteDraft').classList.toggle('hidden',!cliMode()||!text.trim());
   }
   async function rewriteDraft(id){
     const spot=rewriteSpots[id],editor=$(id),owner=spot.owner();
@@ -2466,7 +2471,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   $('stop').onclick=()=>void stopTask();
   $('openContinuation').onclick=()=>{const found=selectedThread&&latestContinuation(selectedThread.id);if(found)void openThread(found.project,found.thread)};
   $('send').onclick=()=>{cancelRewrite();if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliBridge())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':composerBusy()&&steersInto(selectedThread)?'steer':'queue');else showConfirmation()};
-  function showConfirmation(){cancelRewrite();rewriteError('');$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+((cliMode()&&!document.documentElement.classList.contains('desktop-multi'))||isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
+  function showConfirmation(){cancelRewrite();rewriteError('');$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi'){const defaultMode=(isRunning(selectedThread)&&!steersInto(selectedThread))?'queue':'immediate';document.querySelector('input[name=deliveryMode][value="'+defaultMode+'"]').checked=true}$('confirmDialog').showModal()}
   $('confirmText').oninput=()=>{cancelRewrite();rewriteError('');
     $('confirmText').setCustomValidity('');
     if(pending){pending.text=$('confirmText').value;$(pending.kind==='new'&&!pending.continueFrom?'newTask':'reply').value=pending.text}
@@ -2661,7 +2666,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   }
   // Start in CLI mode when the last answer came from a CLI workspace, even when its list was too large to cache.
   // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
-  try{if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
+  try{if(localStorage.getItem('workanywhere-desktop-ui')==='1')document.documentElement.classList.add('desktop-multi');if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
   renderMachineSwitch();hydrateFromCache();
   let threadDbLoaded=loadStoredThreads();
   // The reopened session is requested alongside the list instead of after it.
