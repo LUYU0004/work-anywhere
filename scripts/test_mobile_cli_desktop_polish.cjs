@@ -15,7 +15,7 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
 
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
- const errors=[];let usageFails=false,usageHits=0;
+ const errors=[],posts=[];let usageFails=false,usageHits=0;
  // A fresh context per page: no storage leaks from one workspace into the next.
  const open=async(options,listing=cliListing())=>{
   const context=await browser.newContext(options),page=await context.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
@@ -24,6 +24,7 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
    const path=new URL(route.request().url()).pathname;
    if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
+   if(route.request().method()==='POST'){posts.push({path,body:route.request().postDataJSON()});return route.fulfill({status:202,json:{job_id:'a'.repeat(32),thread_id:path.split('/')[4],status:'waiting'}})}
    if(path==='/api/codex/projects')return route.fulfill({json:listing});
    if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
    if(path==='/api/codex/usage'&&(usageHits++,usageFails))return route.fulfill({status:500,json:{error:'boom'}});
@@ -163,7 +164,28 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
   assert.deepEqual([seen.list,seen.chat],[true,true],'the desktop workspace keeps its layout on a sideways phone');
   await page.context().close();
 
+  // 8. A touch tablet wider than a phone (an iPad) shows the composer hint: Enter stays a new line there (the page cannot tell a
+  // keyboard case from the on-screen keyboard, and a stray Enter would send half an instruction), Ctrl/⌘+Enter sends.
+  const hint=page=>page.locator('#jobStatus').innerText();
+  const typeAndPress=async(page,key)=>{posts.length=0;await page.fill('#reply','第一行');await page.locator('#reply').press(key);await page.waitForTimeout(300);return {posts:posts.length,draft:await page.inputValue('#reply')}};
+  page=await open({viewport:{width:1024,height:768},isMobile:true,hasTouch:true});
+  await page.evaluate(i=>{const f=findThread(i);return openThread(f.project,f.thread)},id(IDLE));await page.waitForSelector('[data-message-id="a1"]');
+  assert.equal(await hint(page),'Ctrl/⌘+Enter 发送，Enter 换行。','a touch tablet says how to send from a keyboard');
+  assert.deepEqual(await typeAndPress(page,'Enter'),{posts:0,draft:'第一行\n'},'Enter is a new line on a touch screen');
+  assert.deepEqual(await typeAndPress(page,'Control+Enter'),{posts:1,draft:''},'Ctrl+Enter sends');
+  assert.equal(posts.length,1);
+  await page.context().close();
+  page=await open({viewport:{width:1280,height:900}});
+  await page.evaluate(i=>{const f=findThread(i);return openThread(f.project,f.thread)},id(IDLE));await page.waitForSelector('[data-message-id="a1"]');
+  assert.equal(await hint(page),'Enter 发送，Shift+Enter 换行。','a computer keeps Enter to send');
+  assert.deepEqual(await typeAndPress(page,'Enter'),{posts:1,draft:''},'and Enter sends there');
+  await page.context().close();
+  page=await open({viewport:{width:1024,height:768},isMobile:true,hasTouch:true},{...cliListing(),desktop_ui:true});
+  await page.evaluate(i=>{const f=findThread(i);return openThread(f.project,f.thread)},id(IDLE));await page.waitForSelector('[data-message-id="a1"]');
+  assert.match(await hint(page),/^可以用手机输入法的语音输入/,'the desktop workspace keeps its hint');
+  await page.context().close();
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap; a failed quota read shows and is retried on open; a sideways phone gets the phone layout');
+  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap; a failed quota read shows and is retried on open; a sideways phone gets the phone layout; a touch tablet\'s hint says Ctrl/⌘+Enter');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});
