@@ -573,3 +573,16 @@ Jonty 2026-12-06 确认的 15 项全部完成。由 4 个后台进程分组做�
 - 218：替换 `claude_bridge.py`、`native_sessions.py`、`claude_account.py` 并重启，备份 `backup-20261207-023654-gemini-batch2`。
 - 217：`deploy-bridge-when-idle.sh`，用 `at` 任务，空闲时替换并重启。
 - 网页未发布：原因同上一节，线上是管理员单独发布的网页登录版本。以下页面改动等管理员把他的修改提交过来、合并后再发布：额度区的原因和「待更新」、Claude/GPT 额度行、「待登录」、桌面版标签、打开接续、禁用在网页继续、新建对话框取消。新 bridge 只增加字段，和现在的线上网页兼容；模型列表、历史里的提示和命令说明、登录失败的中文原因，都由 bridge 提供，不用等网页。
+
+## 只发布网页，管理员的登录配置被发布闸门换回旧版（2026-12-07 08:49）
+
+Jonty 要求直接发布。为了不动管理员的 `app.py`，只发布了 `apps/mobile/index.html`（main `b254ffa`：5 小时额度行、Gemini 第二批的页面部分，以及任何 401 都回到 `/login`，兼容管理员 Nginx 的 HTML 401）。返回哈希 `43dce218…` 与 `b254ffa` 一致，`app.py` 仍是管理员的 `c4edb3d2…`，云端备份 `jonty-20261207T084930-809e0e`。
+
+但发布闸门每次部署都会在线上 Nginx 与模板 `/usr/local/share/workanywhere-publisher/996.nginx` 不同时用模板覆盖线上配置。管理员只改了线上配置，模板还是旧的 Basic 版，于是网站回到 `Basic realm="996 private preview"`（`/login` 也是 401）。他的配置在备份里的 `nginx.conf`。恢复（root）：
+
+    B=/opt/voice-ide-backups/jonty-20261207T084930-809e0e
+    cp $B/nginx.conf /etc/nginx/sites-available/voiceide-996
+    cp $B/nginx.conf /usr/local/share/workanywhere-publisher/996.nginx   # 以后发布不会再被换回
+    nginx -t && systemctl reload nginx
+
+他原来的网页在同一备份的 `apps/mobile/index.html`。`publish-baseline.json` 未更新，下次整套 `--deploy` 会因 `app.py` 不同而拒绝，需先合并管理员的 `app.py`。
