@@ -125,10 +125,11 @@ class InputTests(unittest.TestCase):
         self.assertEqual(turn_inputs(messages)["reply"], "说明二")
 
     def test_failed_and_stopped_turns_need_no_model(self):
-        self.assertEqual(turn_inputs([user("问"), reply("开始", "commentary"), ending("turn_failed")]), {"kind": "blocked"})
-        self.assertEqual(turn_inputs([user("问"), ending("turn_interrupted")]), {"kind": "done"})
-        self.assertEqual(turn_inputs([user("问"), reply("答"), ending("turn_failed"), {"id": "n", "role": "system", "text": "提示"}]),
-                         {"kind": "blocked"})
+        self.assertEqual(turn_inputs([user("问"), reply("开始", "commentary"), ending("turn_failed")]),
+                         {"kind": "blocked", "turn": "e", "user": "问"})
+        self.assertEqual(turn_inputs([user("问"), ending("turn_interrupted")])["kind"], "done")
+        self.assertEqual(turn_inputs([user("问"), reply("答"), ending("turn_failed"), {"id": "n", "role": "system", "text": "提示"}])["kind"],
+                         "blocked")
         # An earlier turn's failure does not count for the latest turn.
         self.assertEqual(turn_inputs([user("问"), ending("turn_failed"), user("再问"), reply("好了")]),
                          {"user": "再问", "reply": "好了"})
@@ -407,6 +408,21 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(shown["kind"], "blocked")
         self.assertNotEqual(shown["rev"], rev)
 
+    def test_done_on_one_failure_does_not_hide_the_next(self):
+        self.bridge.messages[THREAD] = [user("问"), {**ending("turn_failed"), "id": "job1:end"}]
+        self.annotate()
+        self.followups.drain()
+        first = self.annotate()[0]
+        self.followups.mark_done("alice", "217", THREAD, first["rev"])
+        self.assertEqual(self.annotate(), [None])
+        self.bridge.messages[THREAD] = [user("问"), {**ending("turn_failed"), "id": "job1:end"},
+                                        user("问"), {**ending("turn_failed"), "id": "job2:end"}]
+        self.annotate(thread(updated=NOW))
+        self.followups.drain()
+        second = self.annotate(thread(updated=NOW))[0]
+        self.assertEqual(second["kind"], "blocked")
+        self.assertNotEqual(second["rev"], first["rev"])
+
     def test_judgements_are_kept_per_bridge(self):
         self.annotate()
         self.followups.drain()
@@ -447,6 +463,15 @@ class ConfigTests(unittest.TestCase):
             self.path.write_text(content, encoding="utf-8")
             self.assertIsNone(load_config(self.path), content)
         self.assertFalse((Path(self.tmp.name) / "f").exists())
+
+    def test_a_config_that_cannot_be_used_is_reported(self):
+        log = io.StringIO()
+        with mock.patch.object(followup.sys, "stderr", log):
+            self.assertIsNone(Followups.from_config(self.path, Path(self.tmp.name) / "f", FakeBridge()))
+            self.assertEqual(log.getvalue(), "", "no config is the normal way to leave it off")
+            self.path.write_text('{"base_url": "https://jev.example"}', encoding="utf-8")
+            self.assertIsNone(Followups.from_config(self.path, Path(self.tmp.name) / "f", FakeBridge()))
+        self.assertEqual(log.getvalue(), f"followup: {self.path} is unreadable or incomplete; the judgement stays off\n")
 
     def test_config_starts_the_feature(self):
         self.path.write_text(json.dumps({"base_url": "https://jev.example", "api_key": "k"}), encoding="utf-8")

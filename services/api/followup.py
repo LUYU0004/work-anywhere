@@ -117,23 +117,24 @@ def turn_inputs(messages):
     """What jev reads about a session's latest turn, from the bridge's /threads/<id> messages.
 
     {"user", "reply"}: the last message the user wrote and the assistant's last reply after it, final_answer
-    preferred. {"kind"}: the turn's own end decides — a failure needs the user, a stop was the user's own doing.
-    None: there is no reply to judge.
+    preferred. {"kind", "turn", "user"}: the turn's own end decides — a failure needs the user, a stop was the
+    user's own doing; turn is the end message's id, so each such turn is told apart. None: no reply to judge.
     """
     messages = [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
     last_user = max((i for i, m in enumerate(messages) if said_by_user(m)), default=-1)
+    user_text = message_text(messages[last_user])[:USER_CHARS] if last_user >= 0 else ""
     tail = messages[last_user + 1:]
     replies = [i for i, m in enumerate(tail) if m.get("role") == "assistant" and reply_text(m)]
     ends = [i for i, m in enumerate(tail) if m.get("role") == "system" and m.get("phase") in TURN_ENDS]
     if ends and (not replies or ends[-1] > replies[-1]):
-        phase = tail[ends[-1]]["phase"]
-        if phase != "turn_completed":
-            return {"kind": "blocked" if phase == "turn_failed" else "done"}
+        end = tail[ends[-1]]
+        if end["phase"] != "turn_completed":
+            return {"kind": "blocked" if end["phase"] == "turn_failed" else "done", "turn": str(end.get("id") or ""),
+                    "user": user_text}
     if not replies:
         return None
     finals = [i for i in replies if tail[i].get("phase") == "final_answer"]
-    return {"user": message_text(messages[last_user])[:USER_CHARS] if last_user >= 0 else "",
-            "reply": reply_text(tail[(finals or replies)[-1]])[-REPLY_CHARS:]}
+    return {"user": user_text, "reply": reply_text(tail[(finals or replies)[-1]])[-REPLY_CHARS:]}
 
 
 def epoch(value):
@@ -247,6 +248,8 @@ class Followups:
     def from_config(cls, config_path, directory, fetch):
         """Running Followups, or None when there is no usable judge config."""
         config = load_config(config_path)
+        if config is None and Path(config_path).exists():
+            print(f"followup: {config_path} is unreadable or incomplete; the judgement stays off", file=sys.stderr)
         return cls(directory, JudgeClient(**config), fetch) if config else None
 
     def annotate(self, user, machine, data):
