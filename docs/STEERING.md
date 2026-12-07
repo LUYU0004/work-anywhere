@@ -1,6 +1,6 @@
 # 运行中发送（steering）
 
-网页 CLI 模式下，一轮还在运行时再发一条消息：「直接输入」把它送进正在运行的这一轮，代理在下一步就能看到，不打断；「排队」则等这一轮结束再作为新一轮执行（以前的唯一做法）。设置在网页「设置」里，只对 CLI 工作区生效。
+网页 CLI 模式下，一轮还在运行时再发一条消息：「直接插入」把它送进正在运行的这一轮，代理在下一步就能看到，不打断；「排队」则等这一轮结束再作为新一轮执行（以前的唯一做法）。设置在网页「设置」里，只对 CLI 工作区生效。
 
 ## 可行性（2026-12-07 在 217 上实测）
 
@@ -27,7 +27,7 @@
 
 ### Gemini（agy 1.5.24）：不可以，改为排队
 
-`agy --input-format stream-json --output-format stream-json --model gemini-4-hydrogen-low …`，第 1 个命令结束后（9.3 s）再写一行 `{"event":"user",…}`：这一轮照常以 `done` 结束（`result` #1，23.4 s），然后 agy 把第二行作为**下一轮**执行（step 8 `user_input`，`result` #2 `done BANANA`）。agy 的更新说明也写明 stream-json 输入是 "runs one turn per message in a single conversation"。没有找到插入当前轮的办法，所以 Gemini 的「直接输入」按排队处理。实验会话用 `agy conversations clean -y <id>` 删除，它留下的 `brain/<id>` 目录另行删除。
+`agy --input-format stream-json --output-format stream-json --model gemini-4-hydrogen-low …`，第 1 个命令结束后（9.3 s）再写一行 `{"event":"user",…}`：这一轮照常以 `done` 结束（`result` #1，23.4 s），然后 agy 把第二行作为**下一轮**执行（step 8 `user_input`，`result` #2 `done BANANA`）。agy 的更新说明也写明 stream-json 输入是 "runs one turn per message in a single conversation"。没有找到插入当前轮的办法，所以 Gemini 的「直接插入」按排队处理。实验会话用 `agy conversations clean -y <id>` 删除，它留下的 `brain/<id>` 目录另行删除。
 
 
 ## 桥接（services/bridge/claude_bridge.py）
@@ -41,8 +41,8 @@
 
 ## 页面（apps/mobile/index.html）
 
-- 设置里新增「运行中发送：直接输入 / 排队」，只在 CLI 工作区显示（`.cli-only`），存在 `localStorage['workanywhere-running-send']`（`queued` 为排队，其它为直接输入，默认直接输入），和配色一样退出登录也保留。桌面工作区（管理员的页面）不变，`scripts/test_desktop_matches_admin.cjs` 不用改。
-- 直接输入：会话在运行（或有排队任务）且输入框有字时按钮是「发送」（不是「排队发送」），Enter 立即发送 `mode: "steer"`；桥接回答 `steered` 就把消息作为已发送的用户消息立刻显示（`local:steer:<message_id>`，历史里有了以后按文字对上，换成桥接的 id），不显示「任务已收到，等待执行」；回答 `waiting`（`steer: "queued"`）就和以前排队一样显示。空输入框时仍是「■ 停止」。会话空闲时仍发 `queue`，和以前完全一样。
+- 设置里新增「运行中发送：直接插入 / 排队」，只在 CLI 工作区显示（`.cli-only`），存在 `localStorage['workanywhere-running-send']`（`steer` 为直接插入，其它为排队，默认排队），和配色一样退出登录也保留。桌面工作区（管理员的页面）不变，`scripts/test_desktop_matches_admin.cjs` 不用改。
+- 直接插入：会话在运行（或有排队任务）且输入框有字时按钮是「发送」（不是「排队发送」），Enter 立即发送 `mode: "steer"`；桥接回答 `steered` 就把消息作为已发送的用户消息立刻显示（`local:steer:<message_id>`，历史里有了以后按文字对上，换成桥接的 id），不显示「任务已收到，等待执行」；回答 `waiting`（`steer: "queued"`）就和以前排队一样显示。空输入框时仍是「■ 停止」。会话空闲时仍发 `queue`，和以前完全一样。
 - Gemini 会话做不到插入，所以运行中仍显示「排队发送」、发 `queue`。
 - 排队：和以前完全一样（「排队发送」、`queue`）。
 - 旧桥接不认识 `steer`，会以 400「无效模型或执行模式」拒绝且不收下消息；页面这时自动改用 `queue` 再发一次。

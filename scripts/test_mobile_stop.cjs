@@ -2,7 +2,7 @@ const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // Like the official apps: while a web task runs, an empty composer's button stops it; once there is text the
 // button queues it and a small stop button stays beside it. Stopping hands queued messages back to the box.
-// This is 运行中发送 · 排队; the default, 直接输入, is in test_mobile_steer.cjs.
+// This is 运行中发送 · 排队 (the default); 直接插入 is in test_mobile_steer.cjs.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{

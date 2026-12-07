@@ -1,8 +1,8 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// 运行中发送 (Settings, CLI workspaces only). 直接输入, the default: while a turn runs the button reads 发送 and Enter puts the
-// message into that turn at once (mode 'steer'); it shows as sent right away, or as queued when the bridge queued it
-// instead. Gemini (agy cannot take a message mid-turn) and 排队 keep 排队发送 and mode 'queue'.
+// 运行中发送 (Settings, CLI workspaces only). 排队 is the default. With 直接插入, while a turn runs the button reads 发送 and
+// Enter puts the message into that turn at once (mode 'steer'); it shows as sent right away, or as queued when the bridge
+// queued it instead. Gemini (agy cannot take a message mid-turn) and 排队 keep 排队发送 and mode 'queue'.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -52,12 +52,20 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const steered=(id,mid)=>()=>({status:202,json:{job_id:'r'.repeat(32),thread_id:id,status:'steered',message_id:mid}});
 
  let page=await openPage();
- // Settings: 运行中发送, 直接输入 by default.
+ // Settings: 运行中发送, 排队 by default.
  await page.click('#settingsButton');
  assert.equal(await page.locator('#runningSendOptions').isVisible(),true,'the CLI workspace offers the choice');
  assert.equal(await page.locator('#runningSendOptions legend').innerText(),'运行中发送');
  assert.deepEqual(await page.locator('#runningSendOptions label').evaluateAll(list=>list.map(l=>[l.querySelector('input').value,l.querySelector('input').checked,l.firstChild.nextSibling.firstChild.textContent])),
-  [['steer',true,'直接输入'],['queued',false,'排队']]);
+  [['queued',true,'排队'],['steer',false,'直接插入']]);
+ await page.click('#settingsClose');
+ await open(page,busy);await page.waitForSelector('[data-message-id="a1"]');
+ await page.fill('#reply','默认排队');
+ assert.equal(await sendText(page),'排队发送','排队 is the default');
+ await page.fill('#reply','');
+ // 直接插入 is chosen in Settings and applies at once.
+ await page.click('#settingsButton');await page.locator('#runningSendOptions input[value="steer"]').check();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-running-send')),'steer');
  await page.click('#settingsClose');
 
  // A running session: an empty box still stops it; with text the button reads 发送, with the small stop button beside it.
@@ -187,6 +195,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.close();
 
  assert.deepEqual(errors,[]);
- console.log('PASS: 运行中发送 · 直接输入 sends into the running turn at once (发送, shown as sent, or as queued when the bridge queued it; a stop gives it back; old bridges fall back to queue); Gemini and 排队 queue; idle sessions unchanged; setting kept across reload and sign-out; not on the desktop workspace');
+ console.log('PASS: 运行中发送 defaults to 排队; 直接插入 sends into the running turn at once (发送, shown as sent, or as queued when the bridge queued it; a stop gives it back; old bridges fall back to queue); Gemini and 排队 queue; idle sessions unchanged; setting kept across reload and sign-out; not on the desktop workspace');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

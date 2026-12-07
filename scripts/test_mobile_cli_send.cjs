@@ -10,7 +10,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const errors=[],dialogs=[],posts=[];let failNext=null,hold=null;
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>{dialogs.push(d.message());void d.dismiss()});
- await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude')});
+ await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','claude');localStorage.setItem('workanywhere-running-send','steer')});
  const idle='11111111-1111-1111-1111-111111111111',busy='22222222-2222-2222-2222-222222222222',local='12121212-1212-1212-1212-121212121212';
  const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
   {id:'claude-mat',name:'mat_llm',provider:'claude',root:'/home/u/mat_llm',threads:[
@@ -94,7 +94,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.waitForSelector('#composeError:not(.hidden)');
  assert.equal(await page.locator('#composeError').innerText(),'发送失败：这条会话正在本机工具中运行，请等待完成后再续聊');
  assert.equal(await page.inputValue('#reply'),'再试一次');
- assert.equal(posts.at(-1).body.mode,'steer','a running session takes it into its turn (运行中发送 · 直接输入, the default)');
+ assert.equal(posts.at(-1).body.mode,'steer','a running session takes it into its turn (运行中发送 · 直接插入, chosen in Settings)');
  assert.deepEqual(dialogs,[],'no browser dialogs');
  await page.locator('#reply').press('End');await page.keyboard.type('！');
  assert.equal(await page.locator('#composeError').isVisible(),false,'typing clears the error');
