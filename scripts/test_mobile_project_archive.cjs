@@ -2,7 +2,8 @@ const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // Archived project groups wait in a collapsed "已归档 · N" group at the bottom of the sidebar; every other
 // group is listed. The archive is kept by the cloud and comes back with the project list. A right-click menu
-// (desktop) or a left swipe (phone) archives a group at once, and a failed request puts it back.
+// (desktop) or a left swipe (phone) archives a group at once, and a failed request puts it back. The CLI workspace also shows a
+// 归档 / 取消归档 button on a row under the mouse or on keyboard focus, as the phone's swipe does.
 const now=Math.floor(Date.now()/1000);
 // Every session is older than a day, so none is listed in 24 小时内 above the groups (CLI workspaces).
 const old=now-2*86400;
@@ -22,7 +23,7 @@ const backends={
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
  try{for(const kind of Object.keys(backends)){await sidebar(browser,kind);await actions(browser,kind)}await twoMachines(browser)}finally{await browser.close()}
- console.log('PASS: archived groups fold at the bottom for codex and multi, no automatic folding, cloud list and cache drive the first paint, fold state is the user\'s; right-click menu and left swipe archive and unarchive, failures roll back, pending changes survive refreshes; each machine keeps its own archived groups');
+ console.log('PASS: archived groups fold at the bottom for codex and multi, no automatic folding, cloud list and cache drive the first paint, fold state is the user\'s; right-click menu, left swipe and the CLI rows\' hover/keyboard 归档 button archive and unarchive, failures roll back, pending changes survive refreshes; each machine keeps its own archived groups');
 })().catch(error=>{console.error(error);process.exit(1)});
 
 // A mocked cloud: the project list carries the archive, and POST /api/codex/archive changes it unless told to fail.
@@ -261,7 +262,45 @@ async function actions(browser,kind){
  mock.cloud=[key(8)];await sync();
  assert.deepEqual(await archivedNames(),['P8'],label+'a change from another device shows on the next refresh');
 
+ const rowButton=name=>row(name).locator('.project-archive');
+ if(kind!=='multi')assert.equal(await page.locator('.project-archive').count(),0,label+'the desktop workspace has no 归档 button on its rows');
  if(kind==='multi'){
+  // The CLI workspace with a mouse: hovering a row shows 归档 (取消归档 in 已归档) in place of its time, as the phone's slide does.
+  // Out of sight is a 1px clipped box (it stays in the Tab order), so "shown" means wider than that.
+  const shown=name=>rowButton(name).evaluate(e=>e.getBoundingClientRect().width>2);
+  assert.equal(await shown('P2'),false,label+'the 归档 button waits for the pointer');
+  await row('P2').hover();
+  assert.equal(await rowButton('P2').innerText(),'归档',label+'hovering a row shows 归档');
+  assert.equal(await row('P2').locator('.project-time').isVisible(),false,label+'in place of the row\'s time');
+  assert.equal(await shown('P3'),false,label+'only on the hovered row');
+  const spot=await rowButton('P2').boundingBox(),x=spot.x+spot.width/2,y=spot.y+spot.height/2;
+  await page.mouse.click(x,y);await page.mouse.click(x,y);
+  await settled();
+  assert.deepEqual(await archivedNames(),['P2','P8'],label+'归档 archives the row at once');
+  assert.deepEqual(await topNames(),['P1','P3','P4','P5','P6','P7'],label+'a quick second click does not archive the row that moved under the pointer');
+  assert.deepEqual(mock.posts.at(-1),{project:key(2),archived:true});
+  assert.equal(await group('P2').evaluate(e=>e.open),false,label+'the button does not open the project');
+  await row('P2').hover();
+  assert.equal(await rowButton('P2').innerText(),'取消归档',label+'an archived row offers 取消归档');
+  await page.waitForTimeout(500);await rowButton('P2').click();await settled();
+  assert.deepEqual(await topNames(),['P1','P2','P3','P4','P5','P6','P7'],label+'取消归档 lists it again');
+  assert.deepEqual(mock.posts.at(-1),{project:key(2),archived:false});
+  // Keyboard: Tab goes from a row to its button, which shows while it has focus; Enter archives and focus follows the row.
+  await page.mouse.move(900,450);
+  await row('P1').focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
+  assert.equal(await focusedKey(),key(1));
+  assert.equal(await shown('P1'),false,label+'a focused row alone keeps its button out of sight');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.className),'project-archive',label+'Tab reaches the button');
+  assert.equal(await shown('P1'),true,label+'which shows while it has keyboard focus');
+  assert.equal(await row('P1').locator('.project-time').isVisible(),false);
+  await page.keyboard.press('Enter');await settled();
+  assert.deepEqual(await archivedNames(),['P1','P8'],label+'Enter on it archives');
+  assert.equal(await focusedKey(),key(1),label+'focus follows the row into the open archived group');
+  await page.waitForTimeout(500);await page.keyboard.press('Tab');
+  assert.equal(await rowButton('P1').innerText(),'取消归档');
+  await page.keyboard.press('Enter');await settled();
+  assert.deepEqual(await archivedNames(),['P8'],label+'and 取消归档 the same way');
   // A folder archived under Claude is archived under Codex too.
   await row('P2').click({button:'right'});await item.click();await settled();
   assert.deepEqual(mock.posts.at(-1),{project:'folder:/home/u/p2',archived:true});
@@ -320,6 +359,7 @@ async function actions(browser,kind){
  await tap(row('P5').locator('.project-name'));
  assert.equal(await shift('P5'),0,label+'tapping the open row closes it');
  assert.equal(await group('P5').evaluate(e=>e.open),false,label+'without opening the project');
+ assert.equal(await page.locator('.project-archive').evaluateAll(list=>list.filter(e=>e.getBoundingClientRect().width>2).length),0,label+'a tapped row shows no hover 归档 button: phones slide');
  await drag('P5',-120);
  await tap(page.locator('#sessionSearch'));
  assert.equal(await shift('P5'),0,label+'tapping elsewhere closes the open row');

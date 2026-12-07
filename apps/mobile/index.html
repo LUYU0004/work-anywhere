@@ -95,6 +95,11 @@
     .project.swiping{overflow-x:clip}
     .project.swiping>summary{position:relative;transition:transform .18s cubic-bezier(.2,.8,.2,1),background .15s}
     .project-swipe{position:absolute;top:0;bottom:0;left:100%;width:88px;padding:0 6px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:13px;font-weight:600;white-space:nowrap}
+    /* CLI workspace: a row's 归档 button stays in the Tab order, out of sight until the row is hovered or the button has keyboard focus. */
+    .project-archive{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);flex:none;align-items:center;border:0;border-radius:999px;background:var(--surface-strong);color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
+    .project-archive:focus-visible{position:static;display:inline-flex;width:auto;height:28px;margin:-2px 0;padding:0 12px;clip-path:none}
+    .project>summary:has(.project-archive:focus-visible) .project-time{display:none}
+    @media(hover:hover){.project>summary:hover .project-archive{position:static;display:inline-flex;width:auto;height:28px;margin:-2px 0;padding:0 12px;clip-path:none}.project>summary:hover:has(.project-archive) .project-time{display:none}.project-archive:hover{background:var(--accent);color:var(--on-accent)}}
     .project-menu{position:fixed;z-index:30;min-width:168px;padding:6px;background:var(--card);color:var(--ink);border:1px solid var(--dialog-border);border-radius:18px;box-shadow:var(--shadow-lg);animation:menu-in .14s cubic-bezier(.2,.8,.2,1) both}
     .project-menu button{display:flex;align-items:center;width:100%;min-height:40px;padding:8px 14px;border:0;border-radius:12px;background:transparent;color:var(--ink);font-size:14px;text-align:left}
     .project-menu button:hover{background:var(--surface-hover)}
@@ -1745,6 +1750,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     const group=document.createElement('details'),head=document.createElement('summary'),label=document.createElement('span'),count=document.createElement('span'),latest=latestActivity(project);group.className='project';group.dataset.projectId=project.id;
     group.open=openProjects.has(project.id);label.className='project-name';label.textContent=project.name;count.className='project-count';count.textContent=String(listed.length);head.append(label);
     if(latest){const time=document.createElement('span');time.className='project-time';time.dataset.time=String(latest);time.textContent=relativeTime(latest);head.append(time)}
+    if(cliBridge())head.append(archiveButton(project));
     head.append(count);group.append(head);
     if(group.open)populateProjectGroup(group,project);
     head.addEventListener('click',()=>populateProjectGroup(group,project));// fill before the group opens, so it never shows empty
@@ -1861,6 +1867,20 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   };
   $('projectMenu').addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeProjectMenu(true)}else if(event.key==='Tab')closeProjectMenu(false)});
   window.addEventListener('blur',()=>closeProjectMenu(false));
+  // CLI workspace with a mouse or a keyboard: 归档 (取消归档 in 已归档) on the row itself, shown on hover or keyboard focus; the same
+  // action as the phone's slide. The row that moves up under the pointer ignores a quick second click (keys have detail 0).
+  let archiveClickAt=0;
+  function archiveButton(project){
+    const key=archiveKey(project.id),archive=!archivedProjects.has(key),button=document.createElement('button');
+    button.type='button';button.className='project-archive';button.textContent=archive?'归档':'取消归档';button.setAttribute('aria-label',button.textContent+' '+project.name);
+    button.onclick=event=>{
+      event.preventDefault();if(event.detail){if(Date.now()-archiveClickAt<400)return;archiveClickAt=Date.now()}
+      const keyboard=button.matches(':focus-visible');void setArchived(key,archive);
+      // Keep keyboard focus on the row, or on the archived group when the row went into it collapsed.
+      if(keyboard){const head=projectHead(project.id);(head?.getClientRects().length?head:$('archivedProjects')?.querySelector('summary'))?.focus({preventScroll:true})}
+    };
+    return button;
+  }
   // Phones: slide a project row left to uncover one button. Only touch counts; vertical moves stay the browser's scroll.
   const swipeWidth=88;let swipe=null,swipeOpen=null,swipeEndedAt=0;
   function swipeTo(head,offset,animate){
