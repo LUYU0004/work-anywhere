@@ -1,8 +1,9 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// 整理表达 rewrites a draft through /api/draft/rewrite and never sends anything by itself. In an existing conversation it is
-// the composer's 整理 button (撤销 after a rewrite, until the box is edited again); on the desktop Codex workspace (no
-// 'multi' provider) replies and new tasks also go through the confirmation dialog, which keeps its own 整理表达.
+// 整理表达 rewrites a draft through /api/draft/rewrite and never sends anything by itself. In an existing conversation on
+// the CLI workspace it is the composer's 整理 button (撤销 after a rewrite, until the box is edited again); the desktop Codex
+// workspace (no 'multi' provider) is the admin's page: no 整理 in the composer, and replies and new tasks go through his
+// confirmation dialog, which has 整理表达.
 // Covered: success, undo, failure, edits/clearing/sending/switching during a rewrite, cancelling, and phone layouts.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
@@ -136,7 +137,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await open(idle);await page.waitForSelector('[data-message-id="a1"]');
  await page.fill('#reply','嗯那个，加个整理按钮，不要自动发送。');
  const original=await page.inputValue('#reply');
- assert.deepEqual(await tool(),idleTool,'the composer offers 整理 here as well');
+ assert.equal((await tool()).shown,false,'no 整理 in the desktop composer, as on the admin\'s page: his dialog has 整理表达');
  await page.click('#send');assert.equal(await confirmOpen(),true);assert.equal(posts.length,0);
  assert.equal(await page.locator('#confirmDialog #rewrite').count(),1);
  await page.click('#rewrite');await page.waitForSelector('#undoRewrite:visible');
@@ -189,6 +190,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.close();
 
  assert.deepEqual(dialogs,[],'no browser dialogs');
- assert.deepEqual(errors,[]);console.log('PASS: 整理 in the composer (CLI and desktop) and 整理表达 in the confirmation dialog (desktop Codex replies and new tasks): rewrite, undo, failure, editing, clearing, sending, switching, no auto-send, 320/390 layouts');
+ assert.deepEqual(errors,[]);console.log('PASS: 整理 in the CLI composer (none on desktop) and 整理表达 in the confirmation dialog (desktop Codex replies and new tasks): rewrite, undo, failure, editing, clearing, sending, switching, no auto-send, 320/390 layouts');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,6 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
-// The model is picked from a pill inside the composer: the menu lists the models, marks the current one, shows the quota and remembers the choice per chat.
+// The model is picked from a pill inside the composer: the menu lists the models, marks the current one and remembers the choice per chat.
+// This is the desktop workspace (no 'multi' provider), the admin's page: the quota is his weekly ring beside the pill, not rows in the menu.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
@@ -34,9 +35,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await page.locator('#modelOptions [role="menuitemradio"]').allTextContents(),['Model A','Model B','Model C']);
  assert.equal(await item('model-a').getAttribute('aria-checked'),'true','the current model is checked');
  assert.equal(await item('model-b').getAttribute('aria-checked'),'false');
- await page.waitForFunction(()=>/周额度 已用 85%/.test(document.querySelector('#modelMenu').textContent));
- assert.equal(await page.locator('#usageDetail [role="progressbar"][aria-label="周额度"] span').evaluate(e=>e.style.width),'85%','the quota bar shows the weekly use');
- assert.equal(await page.locator('#usage .quota-item.warning .quota-value').innerText(),'85%','80% and above warns on the weekly ring next to the pill');
+ await page.waitForFunction(()=>document.querySelector('#usage .weekly-number'));
+ assert.equal(await page.locator('#usageDetail').evaluate(e=>e.childElementCount),0,'no quota rows in the menu');
+ assert.equal(await page.locator('#usage .usage-week.warning .weekly-number').innerText(),'15%','85% used leaves 15% on the weekly ring, which warns');
  assert.equal(await page.locator('#modelButton').evaluate(e=>e.classList.contains('quota-warning')),true,'and puts the warning dot on the pill');
 
  await item('model-b').click();

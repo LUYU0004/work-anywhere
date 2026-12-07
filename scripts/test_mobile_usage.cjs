@@ -1,6 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
-// The model menu shows the 5-hour and the weekly quota as two rows, each with its own bar.
+// On the CLI workspace the model menu shows the 5-hour and the weekly quota as two rows, each with its own bar. The desktop
+// workspace's menu has none, as on the admin's page (test_desktop_matches_admin.cjs).
 // A row is shown only when its window has a number; either row at 80% or more turns that row and the model button's dot to the warning colour.
 // The composer's rings next to the model, one per window, are checked in test_mobile_quota_chip.cjs.
 (async()=>{
@@ -10,7 +11,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  const win=(windowDurationMins,usedPercent,resetsAt)=>({windowDurationMins,...(usedPercent===undefined?{}:{usedPercent}),...(resetsAt?{resetsAt:at(resetsAt)}:{})});
  const both=(session,weekly)=>({rateLimitsByLimitId:{0:{limitName:'Codex',primary:session,secondary:weekly}}});
  const today='2026-12-05T09:05:00+08:00',later='2026-12-09T12:00:00+08:00';
- let workspace={},usage={},usageStatus=200,page;const errors=[];
+ const cli={provider:'multi',providers:[{id:'claude',name:'Claude Code',ready:true}]};
+ let workspace=cli,usage={},usageStatus=200,page;const errors=[];
  // A fresh browser per workspace: local and session storage from one workspace must not leak into the next.
  const open=async()=>{
  const context=await browser.newContext({viewport:{width:1280,height:800},timezoneId:'Asia/Singapore'});
