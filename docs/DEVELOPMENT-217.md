@@ -661,3 +661,12 @@ Jonty：「不用分两个事情，只需要识别桌面端还是 CLI 版」。
 - app.py（b541dbd）只给 `provider == 'multi'` 的列表做「待继续」判定；14:48 已发布，备份 `jonty-20261207T144820-d7ce53`。
 - 测试：Python 258 项、页面 39 个通过；main 已推送（d2256f2）。
 - index.html 未发布：线上又变了（902116aa → a27cf912），管理员一直在线上直接改、不提交。发布会覆盖他这些改动，等 Jonty 决定。
+
+## 2026-12-07 「24 小时内」代替 jev 的「待继续」（`e561870`）
+
+Jonty 决定不接 jev：最近 24 小时有活动的会话默认放在顶部。设计见 `docs/superpowers/specs/2026-12-07-recent-24h-design.md`。
+- 页面：CLI 工作区顶部依次为 运行中 → 已结束 · 未读 → 24 小时内 · N → 各项目；按 `updated_at` 判断，新到旧，不在项目里重复，过 24 小时回到项目。桌面工作区不变。
+- 去掉 jev：待继续分组、标签、「完成」，`app.py` 的判定钩子和 `/followup` 接口，`followup.py` 及其测试。217 上测试用的 key 文件 `~/.config/workanywhere/judge.json` 已删除。
+- 测试：Python 与 API 测试通过（在 `unshare` 里跑），浏览器测试除单独运行必失败的 `test_web_login.cjs` 外全部通过。
+- 发布（18:01）：只发 `apps/mobile/index.html`，返回哈希 `69984aec…` 与 `e561870` 一致，云端备份 `jonty-20261207T180139-1d6242`（内含被覆盖的管理员线上网页 `3a474c56…`，Jonty 同意覆盖）；`/login` 前后都是 200，`/` 仍 302。
+- 后端未发布：线上 `app.py` 是管理员的 `f74576ff…`（不在 git 里），可能仍带 jev 判定并用 Jonty 的 key 调用。请管理员删除云端 `/etc/voiceide-judge.json`，判定即关闭；下次合并他的 `app.py` 时去掉钩子。
