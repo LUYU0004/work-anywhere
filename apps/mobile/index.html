@@ -358,6 +358,7 @@
     .settings-note{margin:14px 2px 0;font-size:12px;color:var(--muted)}
     .running-send-options{border:0;margin:18px 0 0;padding:0;min-width:0}.running-send-options legend{padding:0;margin-bottom:10px;font-size:13px;font-weight:600;color:var(--ink-2)}.running-send-options .delivery-modes{margin-top:0}
     html:not(.cli-mode) .cli-only,html:not(.desktop-multi) .desktop-only,html.desktop-multi #runningSendOptions{display:none}
+    html.desktop-multi .provider-switch .tool-running{display:none!important}
     .fast-sub-options{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
     .fast-sub-label{font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:8px}
     .relay-settings{margin-top:22px}.relay-settings h3{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--ink-2)}
@@ -697,7 +698,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
 /* The CLI bridges' page keeps the model button's warning dot (a window running low, see renderUsage) and the
    roomier 运行中发送 choices in Settings; the admin's page dropped the dot and made the send dialog's choices compact. */
 .cli-mode:not(.desktop-multi) .model-button.quota-warning:after{content:"";display:block;order:-1;width:7px;height:7px;flex:none;border-radius:50%;background:var(--warn)}
-.running-send-options .delivery-modes label{gap:8px;min-height:46px;padding:12px 9px;border-radius:16px;font-size:14px}
+.running-send-options .delivery-modes label{align-items:flex-start;justify-content:flex-start;text-align:left;gap:8px;min-height:46px;padding:12px 14px;border-radius:16px;font-size:14px}
 /* The CLI row holds more than the admin's four controls (two rings, 整理, 停止 beside 发送/排队发送), so it keeps its own
    spacing and the model button its padding; fitComposerRow gives way from there. His control heights and type apply. */
 .cli-mode:not(.desktop-multi) .compose-actions{justify-content:flex-end;gap:4px;padding-left:10px;padding-right:8px}
@@ -2155,6 +2156,17 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
       const prefetched=(!older&&!automatic)?prefetchCache.get(id):null;
       const data=(prefetched&&(await prefetched))||await api('/api/codex/threads/'+id+query);
       if(version!==historyVersion||selectedThread?.id!==id)return;
+      if(!cliBridge()){
+        const waitingJobs=new Set();
+        for(const item of data.messages)if(item.id?.endsWith(':waiting'))waitingJobs.add(item.id.slice(0,-8));
+        for(const [jid,job] of Object.entries(trackedJobs))if(job.status==='waiting'&&job.threadId===id&&job.machine===currentMachine)waitingJobs.add(jid);
+        if(waitingJobs.size){
+          const hide=mid=>!!mid&&/:(user|waiting)$/.test(mid)&&waitingJobs.has(mid.replace(/:(user|waiting)$/,''));
+          data.messages=data.messages.filter(item=>!hide(item.id));
+          for(const node of [...$('messages').children])if(hide(node.dataset.messageId))node.remove();
+          const cached=threadCache.get(id);if(cached)cached.messages=cached.messages.filter(item=>!hide(item.id));
+        }
+      }
       const unconfirmed=new Set(data.unconfirmed_end_ids||[]);
       if(unconfirmed.size){
         for(const node of [...$('messages').children])if(unconfirmed.has(node.dataset.messageId))node.remove();
