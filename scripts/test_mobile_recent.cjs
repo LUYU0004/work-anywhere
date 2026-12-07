@@ -43,8 +43,8 @@ const shots='/tmp/wa-recent-shots';
 
  await page.goto('http://workanywhere.test/');await page.waitForSelector('#recentTasks');await frames();
 
- // 运行中 → 已结束 · 未读 → 24 小时内 → the projects.
- assert.deepEqual(await sections(),['runningTasks:运行中 · 1','completedTasks:已结束 · 未读 · 1','recentTasks:24 小时内 · 3']);
+ // 运行中 → 未读消息 → 24 小时内 → the projects.
+ assert.deepEqual(await sections(),['runningTasks:运行中 · 1','completedTasks:未读消息 · 1','recentTasks:24 小时内 · 3']);
  const order=await page.locator('#projects > *').evaluateAll(nodes=>nodes.map(n=>n.id||n.className));
  assert.deepEqual(order.slice(0,3),['runningTasks','completedTasks','recentTasks']);
  assert(order.slice(3).every(name=>name==='project'),'the projects follow');

@@ -135,7 +135,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await state(1280,false),fits('',1280,full),'1280: whole');
  assert.deepEqual(await state(1280,true),fits('',1280,full),'1280 running with text: whole');
  assert.deepEqual(await state(390,false),fits('',390,full),'390: whole');
- assert.deepEqual(await state(390,true),fits('labels tool values caret',390,bare),'390 running with text: the rings alone, 整理 an icon, no caret');
+ // The trimmed caret (8px, the admin's) leaves room to keep it at 390.
+ assert.deepEqual(await state(390,true),fits('labels tool values',390,bare),'390 running with text: the rings alone, 整理 an icon');
  assert.deepEqual(await state(360,false),fits('labels',360,values),'360: numbers only');
  assert.deepEqual(await state(320,false),fits('labels tool values',320,bare),'320: the rings alone');
  assert.deepEqual(await state(320,true),fits('labels tool values caret tight quota',320,[]),'320 running with text: 整理 an icon, no caret, a tighter row, and no rings');
@@ -145,7 +146,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#quota').getAttribute('aria-label'),said);
  // A longer model name in a tight row: the rings give way, the name stays whole.
  const named=async name=>{await page.evaluate(name=>{document.querySelector('#modelButtonLabel').textContent=name},name);await frames();await frames();const {fit,labelCut}=await layout();return {fit,labelCut,rings:(await rings()).items.map(i=>i.text||'○')}};
- assert.deepEqual(await named('Opus 5.5 · 1M context'),{fit:'labels tool values caret',labelCut:false,rings:bare},'a longer model name takes the room back: the rings alone, no caret');
+ assert.deepEqual(await named('Opus 5.5 · 1M context'),{fit:'labels tool values',labelCut:false,rings:bare},'a longer model name takes the room back: the rings alone');
  assert.deepEqual(await named('Opus 5.5 · 1M context · extended'),{fit:'labels tool values caret tight quota',labelCut:false,rings:[]},'longer still: the rings go too');
  assert.deepEqual(await named('Opus 5.5'),{fit:'labels',labelCut:false,rings:values},'and returns it');
 

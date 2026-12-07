@@ -39,8 +39,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await page.locator('#settingsDialog input[name="theme"]').evaluateAll(list=>list.map(input=>input.value)),['gemini-light','gemini-dark','classic','orange']);
  await choose('orange');
  assert.equal(await theme(),'orange');
- assert.equal(await metaColor(),'#fff3e8');
- assert.equal(await token('--accent'),'#b8522b');
+ assert.equal(await metaColor(),'#eeeae3');
+ assert.equal(await token('--accent'),'#aa4d32');
  assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-theme')),'orange');
 
  await choose('classic');

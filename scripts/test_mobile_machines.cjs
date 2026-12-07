@@ -14,7 +14,7 @@ const lists={
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
- let machines=both;const offline=new Set(),held=new Map(),errors=[];let requests=[],postHold=null;
+ let machines=both;const offline=new Set(),held=new Map(),errors=[];let requests=[],postHold=null,withForm=false;
  const openPage=async(storage={})=>{
   const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -37,7 +37,8 @@ const lists={
    if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
    if(path.startsWith('/api/codex/jobs/'))return route.fulfill({json:{status:'waiting',thread_id:id(2)}});
    if(path.endsWith('/turns')&&route.request().method()==='POST'){if(postHold)await postHold;return route.fulfill({json:{job_id:'c'.repeat(32),thread_id:id(1)}}).catch(()=>{})}
-   if(path==='/api/codex/threads/'+id(1))return route.fulfill({json:{messages:[{id:'q1',role:'assistant',text:'Pick one',questions:[{title:'Which?',options:['A','B']}]}],next_cursor:null}});
+   // A form to answer puts its session under 未读消息, so only the last part, about forms, has one.
+   if(path==='/api/codex/threads/'+id(1)&&withForm)return route.fulfill({json:{messages:[{id:'q1',role:'assistant',text:'Pick one',questions:[{title:'Which?',options:['A','B']}]}],next_cursor:null}});
    if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});
    return route.fulfill({json:{}});
   });
@@ -138,7 +139,7 @@ const lists={
  assert.equal(await dot(page,'218'),'offline');
  offline.delete('218');
 
- // Switching to 218 puts that finished session in 已结束 · 未读.
+ // Switching to 218 puts that finished session in 未读消息.
  await page.locator('#machineSwitch button[data-machine="218"]').click();
  await page.waitForFunction(()=>document.querySelector('#connection').textContent==='218 已连接');
  assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Train on 218']);
@@ -184,10 +185,13 @@ const lists={
  await page.close();
 
  // A question form posted on 217 is recorded on 217 even when the user switches to 218 during the POST.
- page=await openPage();await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
+ // Once the list's prefetch has read it, the session waiting for an answer sits under 未读消息 as 待回答.
+ withForm=true;
+ page=await openPage();await page.goto('http://workanywhere.test/');
  await page.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.startsWith('workanywhere-answered'))localStorage.removeItem(key)});
- await page.locator('.project summary').first().click();
- await page.locator('.thread, [data-thread-id]').first().click();
+ const waiting=page.locator('#completedTasks .thread[data-thread-id="'+id(1)+'"]');
+ assert.match(await waiting.innerText(),/待回答/);
+ await waiting.click();
  await page.waitForSelector('.question-form');
  await page.locator('.question-form input[type=radio]').first().check();
  let releasePost;postHold=new Promise(resolve=>releasePost=resolve);

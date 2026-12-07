@@ -45,11 +45,11 @@ const GEMINI='rgb(66, 133, 244)',CLASSIC='rgb(30, 113, 80)';
  assert.ok((await favicon()).includes('1e7150'),'the tab icon turns green with the classic theme');
  await page.reload();await page.waitForSelector('.project summary');
  assert.ok((await favicon()).includes('1e7150'),'a reload in classic starts with the green tab icon');
- // The orange theme paints the sidebar mark with its own sunset gradient and uses the Gemini tab icon.
+ // The orange (Claude) theme paints the sidebar mark in its flat terracotta (the admin's palette) and uses the Gemini tab icon.
  await choose('orange');
  const orange=await mark('.brand');
  assert.ok(orange.mask.startsWith('url("data:image/svg+xml'),'orange: the mark keeps its shape');
- assert.ok(orange.image.startsWith('linear-gradient(')&&orange.image.includes('rgb(195, 87, 107)'),'orange: the mark is painted with the orange gradient');
+ assert.deepEqual([orange.image,orange.colour],['none','rgb(183, 92, 61)'],'orange: the mark is painted terracotta');
  assert.ok((await favicon()).includes('4285f4'),'orange uses the Gemini tab icon');
  await choose('gemini-light');
  await expectLogo(GEMINI,'back to gemini-light');

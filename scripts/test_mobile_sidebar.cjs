@@ -1,6 +1,6 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
-// A task listed under "正在运行" or "已结束 · 未读" is not listed again inside its project group,
+// A task listed under "正在运行" or "未读消息" is not listed again inside its project group,
 // and opening or finishing such a task never expands a project group the user left collapsed.
 const freshListing=()=>({projects:[
  {id:'p',name:'Project',threads:[

@@ -387,6 +387,32 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             return
         if path == "/api/codex/archive":
             return self.archive_project()
+        fork_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/(fork|rename)", path)
+        if fork_match:
+            if self.headers.get('Origin') not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {'error': 'Invalid origin'})
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.send_json(415, {'error': 'JSON required'})
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 4096:
+                    raise ValueError()
+                payload = json.loads(self.rfile.read(length))
+                title = payload.get('title', '')
+                if not isinstance(title, str) or not title.strip() or len(title) > 200:
+                    raise ValueError()
+            except (ValueError, TypeError, AttributeError):
+                return self.send_json(400, {'error': '请输入 1 至 200 字的会话名称'})
+            code, data = self.bridge_request('/threads/' + fork_match.group(1) + '/' + fork_match.group(2), {'title': title.strip()})
+            return self.send_json(code, data)
+        queue_action = re.fullmatch(r"/api/codex/jobs/([0-9a-f]{32})/(cancel|run)", path)
+        if queue_action:
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            code, data = self.bridge_request("/jobs/" + queue_action.group(1) + "/" + queue_action.group(2), {})
+            return self.send_json(code, data)
         stop = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/stop", path)
         if stop:
             # Stopping a task changes the machine like sending one does, so it gets the same guards.
