@@ -474,7 +474,7 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 
 .usage-week{display:flex;align-items:center;gap:12px;padding:4px 0;color:var(--accent)}.usage-week.warning{color:var(--warn)}.weekly-ring{position:relative;display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.weekly-ring:before{content:"";position:absolute;inset:5px;background:var(--card);border-radius:50%}.weekly-ring span{position:relative;font-size:11px;font-weight:600;line-height:1;color:var(--ink)}.weekly-copy{display:flex;flex-direction:column;gap:4px;min-width:0}.weekly-label{font-size:12px;color:var(--ink-2);font-weight:500}.weekly-reset{font-size:11px;color:var(--muted)}.weekly-reset:empty{display:none}
 
-.compose-actions .usage-inline{display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:6px;flex:none;margin:0;padding:0;border:0;background:transparent}.usage-inline:empty{display:none}.usage-inline .usage-week{display:flex;align-items:center;padding:0;gap:0;line-height:1}.usage-inline .weekly-ring{position:relative;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.usage-inline .weekly-ring:before{content:"";display:block;position:absolute;inset:3.5px;border-radius:50%;background:var(--composer-bg,var(--card))}.usage-inline .weekly-ring span{position:relative;z-index:1;font-size:11px;font-weight:600;line-height:1;letter-spacing:-.3px;color:var(--ink-2)}.usage-inline .usage-week.warning .weekly-ring span{color:var(--warn)}.usage-inline .weekly-copy{display:none}
+.compose-actions .usage-inline{display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:6px;flex:none;margin:0;padding:0;border:0;background:transparent;cursor:pointer}.usage-inline:empty{display:none}.usage-inline .usage-week{display:flex;align-items:center;padding:0;gap:0;line-height:1}.usage-inline .weekly-ring{position:relative;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:conic-gradient(currentColor var(--remaining,0%),var(--surface-strong) 0)}.usage-inline .weekly-ring:before{content:"";display:block;position:absolute;inset:3.5px;border-radius:50%;background:var(--composer-bg,var(--card))}.usage-inline .weekly-ring span{position:relative;z-index:1;font-size:11px;font-weight:600;line-height:1;letter-spacing:-.3px;color:var(--ink-2)}.usage-inline .usage-week.warning .weekly-ring span{color:var(--warn)}.usage-inline .weekly-copy{display:none}
 
 #runningTasks,#completedTasks{border-radius:14px}
 
@@ -1538,7 +1538,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     if(focusButton)$('modelButton').focus();
   }
   $('modelMenu').tabIndex=-1;
-  $('modelButton').onclick=$('quota').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
+  $('modelButton').onclick=$('quota').onclick=$('usage').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
   $('modelBackdrop').onclick=()=>closeModelMenu(true);
   $('modelOptions').addEventListener('click',event=>{
     const item=event.target.closest('[role="menuitemradio"]');if(!item)return;
@@ -1905,10 +1905,6 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   });
   $('sessionSearch').addEventListener('keydown',event=>{if(event.key==='Escape'&&$('sessionSearch').value){event.preventDefault();$('sessionSearch').value='';renderSidebar()}});
   function renderUsage(payload,provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)){
-    // The quota as the CLI workspace shows it: rows in the model menu and two rings next to the model (#quota).
-    // The desktop workspace keeps the admin's single weekly ring (#usage, renderWeeklyUsage).
-    if(!cliBridge()){usageSaid='';for(const id of ['quota','usageDetail']){$(id).replaceChildren();$(id).title=''}renderWeeklyUsage(payload,provider);return}
-    $('usage').replaceChildren();$('usage').title='';
     const data=payload.usageByProvider?(payload.usageByProvider[provider]||{}):payload,limits=Object.values(data.rateLimitsByLimitId||{});
       if(!limits.length&&data.rateLimits)limits.push(data.rateLimits);
     // The first 5-hour and weekly windows with a number win; scoped weekly limits (e.g. Claude · Fable) come later and are left out.
@@ -1930,6 +1926,13 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     // Gemini says a failed or signed-out read in a visible line, even before any number was read; old numbers get a short hint.
     if(provider==='gemini'&&data.error&&(data.stale||!rows.length)){const note=document.createElement('div');note.className='usage-note';note.textContent=(rows.length?'（未能刷新）':'')+data.error;rows.push(note)}
     $('usageDetail').replaceChildren(...rows);
+    if(!cliBridge()){
+      usageSaid='';$('quota').replaceChildren();$('quota').title='';
+      $('usageDetail').title=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
+      renderWeeklyUsage(payload,provider);
+      return;
+    }
+    $('usage').replaceChildren();$('usage').title='';
     // Next to the model: the tool's own 5-hour and weekly windows as small rings with what the menu rows say (已用 n%,
     // 待更新, 无此限制). An extra group never stands in for them; with no number at all there are no rings.
     const main=numbered(limits.filter(limit=>!limit.extra)),rings=[],said=[];
