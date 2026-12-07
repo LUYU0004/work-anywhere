@@ -29,3 +29,11 @@
 
 `agy --input-format stream-json --output-format stream-json --model gemini-4-hydrogen-low …`，第 1 个命令结束后（9.3 s）再写一行 `{"event":"user",…}`：这一轮照常以 `done` 结束（`result` #1，23.4 s），然后 agy 把第二行作为**下一轮**执行（step 8 `user_input`，`result` #2 `done BANANA`）。agy 的更新说明也写明 stream-json 输入是 "runs one turn per message in a single conversation"。没有找到插入当前轮的办法，所以 Gemini 的「直接输入」按排队处理。实验会话用 `agy conversations clean -y <id>` 删除，它留下的 `brain/<id>` 目录另行删除。
 
+
+## 桥接（services/bridge/claude_bridge.py）
+
+- `POST /threads/<id>/turns` 新增 `mode: "steer"`（`immediate`、`queue` 不变，旧页面不受影响）。这条会话有正在运行、能接收的任务时，消息送进这一轮，返回 `202 {"status":"steered","job_id":<运行中的任务>,"message_id":…}`；送不进去（Gemini；任务还没开始或正在停止；Claude 已经给出这一轮的 `result`；Codex 还没拿到 turn id 或回答 `no active turn to steer`）就按 `queue` 排队，返回 `{"status":"waiting","steer":"queued","job_id":<新排队任务>}`。会话空闲时 `steer` 和 `immediate` 一样直接开始。
+- Claude：命令行改为 `--input-format stream-json --replay-user-messages`，第一条和之后插入的消息都以 stream-json 行写进 stdin，插入的带上 `uuid`。收到第一个 `result` 就关 stdin（和插入共用一把锁，关了之后的插入一律排队），然后读到进程退出，以最后一个 `result` 为准。Claude 回放（`isReplay`）某条消息即表示这一轮收下了它。
+- Codex：拿到 `turn/start` 的 turn id 后才接收插入，发 `turn/steer`（请求 id 从 100 起）。`POST` 在锁外最多等 5 秒（`STEER_CONFIRM_WAIT`）等 Codex 回答：成功就是 `steered`；报错就把这条改成排队任务，返回 `queued`。`turn/completed` 时如果还有 `turn/steer` 没回答，继续读到它们都有回答再结束。
+- 记录：插入的消息立即以 `{"id": message_id, "role": "user"}` 加进会话的 `messages`（页面马上能看到，位置就是发送时），同时记在任务的 `steers` 里（`delivered` / `dropped` / `queued_as`）。历史来自会话文件时，这一轮还没收下的插入消息补在最后；收下以后只出现在会话文件里它被收下的位置（Claude 用同一个 id，见上；Codex 在 rollout 里是普通用户消息）。
+- 结束：Claude 正常结束时它读到的都已处理；失败的任务里没被收下的插入消息改为排队任务（和排队消息一样在下一轮执行）；Codex 没回答的也一样。停止时没被收下的插入消息和排队消息一起按发送顺序放回 `cancelled`，页面会放回输入框。

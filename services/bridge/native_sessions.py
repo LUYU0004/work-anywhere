@@ -684,13 +684,27 @@ def _claude_history(key, path):
     return messages
 
 
+def claude_queued_prompt(row):
+    """(id, text) of a message the user sent while Claude was working and that it took into the running turn, else None.
+    Claude Code records it as a queued_command attachment, not as a user row; its id is the one it was sent with."""
+    attachment = row.get('attachment') if row.get('type') == 'attachment' else None
+    if not isinstance(attachment, dict) or attachment.get('type') != 'queued_command' or attachment.get('commandMode', 'prompt') != 'prompt':
+        return None
+    text = text_parts(attachment.get('prompt'))
+    return (str(attachment.get('source_uuid') or row['uuid']), text[:30000]) if text else None
+
+
 def _claude_node(row):
-    """uuid and (parentUuid, type, isMeta, text, stop_reason, shown role, tool calls, written by the web, timestamp)
+    """uuid and (parentUuid, type, isMeta, text, stop_reason, shown role, tool calls, written by the web, timestamp, shown id)
     of a row history keeps, else None. Tool calls are (id, name, summary)."""
     if row.get('isSidechain') or not row.get('uuid'):
         return None
-    role, meta, text, stop, shown, tools = row.get('type'), bool(row.get('isMeta')), '', None, row.get('type'), ()
-    if role in ('user', 'assistant') and not meta:
+    role, meta, text, stop, shown, tools, shown_id = row.get('type'), bool(row.get('isMeta')), '', None, row.get('type'), (), None
+    queued = claude_queued_prompt(row)
+    if queued:
+        role = shown = 'user'
+        shown_id, text = queued
+    elif role in ('user', 'assistant') and not meta:
         message = row.get('message', {})
         if isinstance(message, dict):
             text, stop = claude_text(row)[:30000], message.get('stop_reason')
@@ -701,7 +715,7 @@ def _claude_node(row):
                 tools = tuple((part['id'], part.get('name'), format_tool_summary(part.get('name'), part.get('input')))
                               for part in message['content'] if isinstance(part, dict) and part.get('type') == 'tool_use' and part.get('id'))
     return row['uuid'], (row.get('parentUuid'), role, meta, text, stop, shown, tools,
-                         row.get('entrypoint') == 'sdk-cli', str(row.get('timestamp') or ''))
+                         row.get('entrypoint') == 'sdk-cli', str(row.get('timestamp') or ''), shown_id)
 
 
 def _claude_ingest(lines, nodes, last, outputs, weights=None):
@@ -821,12 +835,12 @@ def _claude_messages(nodes, last, outputs):
         order += waiting
     messages = []
     for uid in order:
-        _, role, meta, text, stop, shown, tools, _, _ = nodes[uid]
+        _, role, meta, text, stop, shown, tools, _, _, shown_id = nodes[uid]
         if role not in ('user', 'assistant') or meta:
             continue
         if text:
             phase = 'final_answer' if stop == 'end_turn' else 'commentary'
-            messages.append({'id': uid, 'role': shown, 'text': text, 'phase': phase if shown == 'assistant' else None})
+            messages.append({'id': shown_id or uid, 'role': shown, 'text': text, 'phase': phase if shown == 'assistant' else None})
         for tool_id, name, summary in tools:
             messages.append({'id': 'tool:' + tool_id, 'role': 'command', 'text': command_text(summary, name, outputs.get(tool_id)),
                              'phase': 'command'})
@@ -1333,6 +1347,10 @@ def _parse_claude_tail_lines(lines):
         except ValueError:
             continue
         if row.get('isSidechain') or row.get('isMeta') or not row.get('uuid'):
+            continue
+        queued = claude_queued_prompt(row)
+        if queued:
+            messages.append({'id': queued[0], 'role': 'user', 'text': queued[1], 'phase': None})
             continue
         role = row.get('type')
         if role not in ('user', 'assistant'):

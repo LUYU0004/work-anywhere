@@ -1043,6 +1043,40 @@ class IncrementalClaudeHistoryTests(unittest.TestCase):
         self.assertEqual(result, native._read_history(item))
         return result
 
+    def test_a_message_sent_while_claude_worked_shows_where_the_turn_took_it(self):
+        # Claude Code 2.1.301 records a message taken into the running turn as a queued_command attachment (not a user
+        # row), under the uuid it was sent with; one that became a turn of its own is a plain user row.
+        def queued(uid, parent, text, source, **attachment):
+            return {'uuid': uid, 'parentUuid': parent, 'type': 'attachment', 'entrypoint': 'sdk-cli',
+                    'attachment': {'type': 'queued_command', 'prompt': text, 'source_uuid': source, 'commandMode': 'prompt', **attachment}}
+        tool = {'uuid': 'a1', 'parentUuid': 'u1', 'type': 'assistant',
+                'message': {'content': [{'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'sleep 4'}}]}}
+        result = {'uuid': 'r1', 'parentUuid': 'a1', 'type': 'user',
+                  'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': ''}]}}
+        rows = [claude_row('u1', None, 'user', 'Run sleep 4 three times'), tool, result,
+                queued('q1', 'r1', 'Also say BANANA', 'steer-1'),
+                {'uuid': 'x1', 'parentUuid': 'q1', 'type': 'attachment', 'attachment': {'type': 'total_tokens_reminder', 'text': 'n'}},
+                queued('q2', 'x1', 'ls', 'bash-1', commandMode='bash'),  # not a message to the model
+                claude_row('a2', 'q2', text='done BANANA', stop='end_turn'),
+                claude_row('steer-2', 'a2', 'user', 'One more thing'),
+                claude_row('a3', 'steer-2', text='Sure', stop='end_turn')]
+        self.path.write_bytes(jsonl(*rows[:3]))
+        self.assertMatchesFullRead()
+        self.append(jsonl(*rows[3:]))
+        shown = [(m['id'], m['role'], m['text']) for m in self.assertMatchesFullRead()]
+        self.assertEqual(shown, [('u1', 'user', 'Run sleep 4 three times'), ('tool:t1', 'command', shown[1][2]),
+                                 ('steer-1', 'user', 'Also say BANANA'), ('a2', 'assistant', 'done BANANA'),
+                                 ('steer-2', 'user', 'One more thing'), ('a3', 'assistant', 'Sure')])
+        # A live tail of the same rows shows it too.
+        state = {}
+        self.path.write_bytes(jsonl(*rows[:3]))
+        native.tail_native({**self.item, 'id': 's'}, state)
+        self.append(jsonl(*rows[3:]))
+        tail, reset = native.tail_native({**self.item, 'id': 's'}, state)
+        self.assertFalse(reset)
+        self.assertEqual([(m['id'], m['role'], m['text']) for m in tail if m['role'] == 'user'],
+                         [('steer-1', 'user', 'Also say BANANA'), ('steer-2', 'user', 'One more thing')])
+
     def test_appends_match_a_full_read(self):
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
         self.assertMatchesFullRead()
