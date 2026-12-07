@@ -185,7 +185,22 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
   assert.match(await hint(page),/^可以用手机输入法的语音输入/,'the desktop workspace keeps its hint');
   await page.context().close();
 
+  // 9. A long session title wraps to a second line in the conversation's header instead of being cut at one; past two
+  // lines it ends in "…". The header grows to hold it, above the history.
+  const header=page=>page.evaluate(()=>{const title=document.getElementById('threadTitle'),line=parseFloat(getComputedStyle(title).lineHeight)||parseFloat(getComputedStyle(title).fontSize)*1.3,head=document.querySelector('.chat-head').getBoundingClientRect(),history=document.getElementById('history').getBoundingClientRect(),subtitle=document.getElementById('threadProject').getBoundingClientRect();
+   return {lines:Math.round(title.clientHeight/line),cut:title.scrollHeight>title.clientHeight+1||title.scrollWidth>title.clientWidth+1,fits:subtitle.bottom<=head.bottom&&head.bottom<=history.top+0.5}});
+  for(const [options,lines] of [[phone,2],[{viewport:{width:1280,height:900}},1]]){
+   page=await open(options);await openRunning(page);
+   assert.deepEqual(await header(page),{lines,cut:false,fits:true},`at ${options.viewport.width}px the title shows in full on ${lines} line(s)`);
+   await page.evaluate(()=>{document.getElementById('threadTitle').textContent='一个非常长的会话标题'.repeat(12)});await frames(page);
+   assert.deepEqual(await header(page),{lines:2,cut:true,fits:true},`at ${options.viewport.width}px a longer title stops at two lines`);
+   await page.context().close();
+  }
+  page=await open(phone,{...cliListing(),desktop_ui:true});await openRunning(page);
+  assert.equal((await header(page)).lines,1,'the desktop workspace keeps its one-line title');
+  await page.context().close();
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap; a failed quota read shows and is retried on open; a sideways phone gets the phone layout; a touch tablet\'s hint says Ctrl/⌘+Enter');
+  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap; a failed quota read shows and is retried on open; a sideways phone gets the phone layout; a touch tablet\'s hint says Ctrl/⌘+Enter; a long title takes two lines');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

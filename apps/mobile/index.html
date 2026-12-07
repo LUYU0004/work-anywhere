@@ -723,6 +723,12 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
 /* CLI workspace on a computer: the list grows to a phone's width (390px at 1280px, at most 400px), so a session's title reads as
    on the phone; below about 780px it stays 300px and the conversation keeps 400px or more. */
 .cli-mode:not(.desktop-multi) .shell{grid-template-columns:clamp(300px,calc(160px + 18vw),400px) minmax(0,1fr)}
+/* CLI workspace: a long session title wraps to a second line in the header (then ends in "…") instead of being cut at one on
+   a phone; the header grows to hold it. */
+.cli-mode:not(.desktop-multi) .chat-head{height:auto;min-height:64px;padding-top:6px;padding-bottom:6px}
+.cli-mode:not(.desktop-multi) .chat-title-line .chat-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+@media(max-width:700px){.cli-mode:not(.desktop-multi) .chat-head{min-height:60px}}
+@media(pointer:coarse) and (max-height:500px){.cli-mode:not(.desktop-multi) .chat-head{min-height:60px}}
 </style>
 </head>
 <body>
