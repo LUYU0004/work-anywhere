@@ -52,10 +52,14 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await sendText(page),'排队发送');
  assert.equal(await stopShown(page),true);
  assert.equal(await page.locator('#stop').getAttribute('aria-label'),'停止');
- await page.click('#send');
+ // 排队发送 opens the confirmation dialog first, set to queue.
+ await page.click('#send');await page.waitForFunction(()=>document.querySelector('#confirmDialog').open);
+ assert.equal(await page.locator('input[name=deliveryMode]:checked').inputValue(),'queue');
+ await page.click('#confirmSend');
  await page.waitForFunction(()=>[...document.querySelectorAll('#messages .bubble.user')].some(n=>n.textContent.includes('再加一个测试')));
  const queuedJob='1'.repeat(32);
  assert.equal(posts.at(-1).body.mode,'queue');
+ await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
  assert.equal(await sendText(page),'■ 停止','the box is empty again after queueing');
 
  // Stopping: the queued message comes back to the box and its pending bubble goes away.
