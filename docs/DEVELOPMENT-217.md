@@ -601,3 +601,23 @@ Jonty 要求直接发布。为了不动管理员的 `app.py`，只发布了 `app
 设计见 `docs/superpowers/specs/2026-12-07-quota-chip-design.md`。模型按钮右边显示「5h 15% · 周 70%」，≥80% 的一项变橙色，点它打开模型菜单；行内放不下时先去掉标签、再隐藏，模型名不截断。去掉模型按钮上的额度橙点。新增 `test_mobile_quota_chip.cjs`，浏览器测试全部通过（除单独运行必失败的 `test_web_login.cjs`）。
 
 已部署（2026-12-07 09:31）：管理员此前已恢复他的 Nginx 和网页（线上 `index.html` 又是 `8ff26df5…`）。Jonty 要求直接发布，`publish_cloud.py --deploy --from-head --only apps/mobile/index.html`，返回哈希 `a0955043…` 与 `853cb59` 一致，云端备份 `jonty-20261207T093155-5cee9e`（含管理员的网页）。发布后 `/login` 仍为 200、`/` 仍 302，说明管理员已把配置放进发布模板，Nginx 没有被换回。发布脚本的登录检查原来用 HEAD，API 对 HEAD 返回 501，改为 GET。
+
+## 2026-12-07 会话「待继续」判定（jev，云端功能，未部署）
+
+Jonty 要求：一轮跑完后，用 hop-base 的 jev 模型判断会话是否还需要他接着处理。需要的会话即使看过也留在列表顶部，并且做成整个平台的功能，放在云端。设计见 `docs/superpowers/specs/2026-12-07-followup-judge-design.md`。
+
+- jev 不是对话接口。它用 `POST /v1/systemone`，请求体只有 `model`、`state`、`questions`；这里用 `choice` 题，分 5 类：question / confirm / blocked / unfinished / done。
+- 云端 `services/api/followup.py`：
+  - 列表请求时，把 7 天内、已经停下的会话排进后台队列，单线程逐个判定。
+  - 从 bridge 取这一轮的用户消息和最后回复。失败的轮次直接算「出错了」，用户停掉的算完成，这两种都不调用模型。
+  - 判定结果和「完成」都存在 `/var/lib/voiceide/followups/`，「完成」按登录用户存。
+  - rev 用这一轮内容的哈希，不用 `updated_at`，因为会话改名也会改变 `updated_at`。
+  - 没有 `/etc/voiceide-judge.json` 就整个功能关闭。
+- app.py 接入是单独一个提交（`1b4e442`），以后要手工合到管理员的 app.py 上。
+- 页面：
+  - 顶部分组顺序：正在运行 → 已结束 · 未读 → 待继续 · N → 各项目。
+  - 待继续里的行带标签：等你回答 / 等你确认 / 出错了 / 还没做完。
+  - 「完成」先在页面上移走，接口失败就恢复。
+- 测试：Python scripts 193 项、api 60 项（新增 43 项）、runner 1 项，页面测试全部通过（新增 `test_mobile_followup.cjs`；`test_mobile_jobs.cjs` 补了 `querySelector`，它在 853cb59 后就坏了）。
+- 真实数据：217 和 218 最近 7 天 83 个会话。jev 判了 80 个，每个 1.2–2.5 秒；明显判错 3 个，有争议 7 个。约 40% 会进待继续（217 上 23/58，218 上 11/25）。
+- 未部署：需要管理员先把他线上的 app.py 和 index.html 提交进仓库，并在云端建 `/etc/voiceide-judge.json`（Jonty 的 key，权限 600）。217 上的 `~/.config/workanywhere/judge.json` 只用于测试，上线后删除。
