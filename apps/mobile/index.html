@@ -588,7 +588,8 @@
     const stale=()=>own&&controller&&epoch!==machineEpoch?Object.assign(new Error('已切换机器'),{stale:true}):null;
     try{
       const response=await fetch(machineUrl(path,own?currentMachine:machine),{cache:'no-store',...init,...(controller?{signal:controller.signal}:{})});
-      if(response.status===401&&response.headers.get('X-WorkAnywhere-Login-Page')==='/login'&&!authRedirecting){authRedirecting=true;eventStream?.close();location.replace('/login')}
+      // Any 401 means the login is gone: our Nginx adds X-WorkAnywhere-Login-Page, the admin's answers with plain HTML.
+      if(response.status===401&&!authRedirecting){authRedirecting=true;eventStream?.close();location.replace('/login')}
       const data=await response.json(),dropped=stale();if(dropped)throw dropped;
       if(!response.ok){const error=new Error(data.error||'请求失败');error.status=response.status;error.data=data;throw error}return data;
     }catch(error){if(error.stale)throw error;const dropped=stale();if(dropped)throw dropped;if(controller?.signal.aborted)throw new Error('请求超时，请检查网络后重试');throw error}
