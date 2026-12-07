@@ -358,7 +358,12 @@
     .model-button-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .model-caret{width:14px;height:14px;flex:none;opacity:.7;transition:transform .15s}
     .model-button[aria-expanded="true"] .model-caret{transform:rotate(180deg)}
-    .model-button.quota-warning:after{content:"";order:-1;width:7px;height:7px;flex:none;border-radius:50%;background:var(--warn)}
+    .quota-chip{display:inline-flex;align-items:center;flex:none;min-height:36px;padding:6px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
+    .quota-chip:hover,.quota-chip[aria-expanded="true"]{background:var(--surface-hover);color:var(--ink-2)}
+    .quota-part.warning{color:var(--warn)}
+    .quota-sep{white-space:pre;opacity:.7}
+    .quota-chip[data-fit="compact"] .quota-label{display:none}
+    .quota-chip[data-fit="none"]{display:none}
     .model-menu{position:absolute;left:0;bottom:calc(100% + 10px);z-index:30;width:320px;max-width:calc(100vw - 24px);max-height:min(440px,60dvh);overflow:auto;overscroll-behavior:contain;padding:8px;background:var(--card);color:var(--ink);border:1px solid var(--dialog-border);border-radius:22px;box-shadow:var(--shadow-lg);animation:menu-in .14s cubic-bezier(.2,.8,.2,1) both}
     .model-backdrop{display:none}
     .usage-box{display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:baseline;column-gap:12px;padding:12px 14px;margin-bottom:6px;border-radius:16px;background:var(--surface);color:var(--ink-2);font-size:12px;line-height:1.5}
@@ -418,7 +423,7 @@
       <div id="modelStatus" class="model-status hidden" role="status"></div>
       <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
-      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usage" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><span class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div>
+      <div id="composeError" class="compose-error hidden" role="alert"></div><div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usage" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><button id="quotaChip" class="quota-chip hidden" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -1127,18 +1132,18 @@
   function focusCheckedModel(){(modelItems().find(item=>item.getAttribute('aria-checked')==='true')||modelItems()[0]||$('modelMenu')).focus()}
   function openModelMenu(){
     renderModelOptions();
-    $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');
+    $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');$('quotaChip').setAttribute('aria-expanded','true');
     focusCheckedModel();
     void loadModels().then(()=>{if(modelMenuOpen()&&!$('modelOptions').contains(document.activeElement))focusCheckedModel()});
     void loadUsage();
   }
   function closeModelMenu(focusButton){
     if(!modelMenuOpen())return;
-    $('modelMenu').classList.add('hidden');$('modelBackdrop').classList.add('hidden');$('modelButton').setAttribute('aria-expanded','false');
+    $('modelMenu').classList.add('hidden');$('modelBackdrop').classList.add('hidden');$('modelButton').setAttribute('aria-expanded','false');$('quotaChip').setAttribute('aria-expanded','false');
     if(focusButton)$('modelButton').focus();
   }
   $('modelMenu').tabIndex=-1;
-  $('modelButton').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
+  $('modelButton').onclick=$('quotaChip').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
   $('modelBackdrop').onclick=()=>closeModelMenu(true);
   $('modelOptions').addEventListener('click',event=>{
     const item=event.target.closest('[role="menuitemradio"]');if(!item)return;
@@ -1464,12 +1469,13 @@
     // An extra group (agy's Claude/GPT models) is not a scope but a quota of its own: its pair follows, under its name.
     const numbered=list=>list.flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
     const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+'月'+at.getDate()+'日 ')+two(at.getHours())+':'+two(at.getMinutes())+' 重置'};
+    // Past its reset time the window was refilled: its old percent would mislead until the next read.
+    const reading=win=>{const refilled=!!(win.resetsAt&&win.resetsAt*1000<=Date.now());return {refilled,used:refilled?0:win.usedPercent}};
     const pair=(windows,prefix='')=>[[300,'5 小时额度'],[10080,'周额度']].flatMap(([minutes,name])=>{
       const win=windows.find(window=>window.windowDurationMins===minutes),label=prefix+name;
       // A tool that reports one window but not the other (Codex has no 5-hour limit) still gets both rows.
       if(!win){if(!windows.length)return [];const row=document.createElement('div');row.className='usage-row unlimited';row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">无此限制</span> <span class="usage-reset"></span>';return [row]}
-      // Past its reset time the window was refilled: its old percent would mislead until the next read.
-      const refilled=win.resetsAt&&win.resetsAt*1000<=Date.now(),used=refilled?0:win.usedPercent;
+      const {refilled,used}=reading(win);
       const row=document.createElement('div'),value=Math.max(0,Math.min(100,used));row.className='usage-row'+(used>=80?' warning':'');
       row.innerHTML='<span class="usage-label">'+label+'</span> <span class="usage-used">'+(refilled?'待更新':'已用 '+used+'%')+'</span> <span class="usage-reset">'+(win.resetsAt&&!refilled?resetText(win.resetsAt):'')+'</span><div class="usage-bar" role="progressbar" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+value+'"><span></span></div>';
       row.querySelector('.usage-bar span').style.width=value+'%';return [row];
@@ -1479,8 +1485,27 @@
     if(provider==='gemini'&&data.error&&(data.stale||!rows.length)){const note=document.createElement('div');note.className='usage-note';note.textContent=(rows.length?'（未能刷新）':'')+data.error;rows.push(note)}
     $('usage').replaceChildren(...rows);
     $('usage').title=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
-    $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
+    // The composer's chip next to the model: the main pair at a glance, a window the tool doesn't report left out.
+    const main=numbered(limits.filter(limit=>!limit.extra)),parts=[[300,'5h','5 小时额度'],[10080,'周','周额度']].flatMap(([minutes,short,name])=>{
+      const win=main.find(window=>window.windowDurationMins===minutes);if(!win)return [];
+      const {refilled,used}=reading(win);
+      return [{short,used,text:name+(refilled?'已重置，待更新':'已用 '+used+'%'+(win.resetsAt?'，'+resetText(win.resetsAt):''))}];
+    });
+    const chip=$('quotaChip'),said=parts.map(part=>part.text).join('；');chip.classList.toggle('hidden',!parts.length);
+    chip.innerHTML=parts.map(part=>'<span class="quota-part'+(part.used>=80?' warning':'')+'"><span class="quota-label">'+part.short+' </span>'+part.used+'%</span>').join('<span class="quota-sep"> · </span>');
+    chip.setAttribute('aria-label',said);chip.title=said+(data.stale?'（上次读取结果）':'');
+    fitQuotaChip();
   }
+  // Short of room, the chip drops its labels, then hides, so the model name is never cut.
+  function fitQuotaChip(){
+    const chip=$('quotaChip'),label=$('modelButtonLabel');if(chip.classList.contains('hidden'))return;
+    for(const fit of ['full','compact','none']){chip.dataset.fit=fit;if(fit==='none'||$('composeSpacer').getBoundingClientRect().width>=1||label.scrollWidth<=label.clientWidth)break}
+  }
+  // The room left changes with the row's width (also when the composer first shows) and with what sits in it: the model name,
+  // the stop button, 发送/排队发送. Refit on the next frame, outside the observers; fitting itself only touches data-fit.
+  let quotaFitFrame=0;const refitQuotaChip=()=>{if(!quotaFitFrame)quotaFitFrame=requestAnimationFrame(()=>{quotaFitFrame=0;fitQuotaChip()})};
+  new ResizeObserver(refitQuotaChip).observe(document.querySelector('.compose-actions'));
+  new MutationObserver(refitQuotaChip).observe(document.querySelector('.compose-actions'),{subtree:true,childList:true,characterData:true,attributeFilter:['class']});
 
   let usageCheckedAt=0,usageBusy=false;
   async function loadUsage(force=false){
@@ -1536,7 +1561,7 @@
     projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
     // The old machine's prefetch round and reopened session end here; stored sessions of every machine come back into memory, keyed by their UUIDs.
     prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;threadDbLoaded=loadStoredThreads();
-    usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';
+    usageData=null;usageCheckedAt=0;$('usage').textContent='';$('usage').title='';$('quotaChip').classList.add('hidden');
   }
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.

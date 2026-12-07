@@ -1,7 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
 // The model menu shows the 5-hour and the weekly quota as two rows, each with its own bar.
-// A row is shown only when its window has a number; either row at 80% or more turns that row and the pill's dot to the warning colour.
+// A row is shown only when its window has a number; either row at 80% or more turns that row, and its part of the composer's quota chip, to the warning colour.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
@@ -32,7 +32,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  const view=()=>page.evaluate(()=>{
   const probe=document.body.appendChild(document.createElement('i'));probe.style.color='var(--warn)';const warn=getComputedStyle(probe).color;probe.remove();
   const box=document.querySelector('.usage-box');
-  return {hidden:getComputedStyle(box).display==='none',title:box.title,pill:document.querySelector('#modelButton').classList.contains('quota-warning'),
+  return {hidden:getComputedStyle(box).display==='none',title:box.title,pill:!!document.querySelector('#quotaChip .quota-part.warning'),
    rows:[...box.querySelectorAll('.usage-row')].filter(row=>getComputedStyle(row).display!=='none').map(row=>{
     const bar=row.querySelector('[role="progressbar"]');if(!bar)return {text:row.textContent.replace(/\s+/g,' ').trim(),bar:null,warn:null};
     const fill=bar.firstElementChild,texts=[...row.querySelectorAll('span')].filter(e=>e!==fill&&e.textContent);

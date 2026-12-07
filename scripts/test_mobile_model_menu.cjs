@@ -36,7 +36,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await item('model-b').getAttribute('aria-checked'),'false');
  await page.waitForFunction(()=>/周额度 已用 85%/.test(document.querySelector('#modelMenu').textContent));
  assert.equal(await page.locator('#usage [role="progressbar"][aria-label="周额度"] span').evaluate(e=>e.style.width),'85%','the quota bar shows the weekly use');
- assert.equal(await page.locator('#modelButton').evaluate(e=>e.classList.contains('quota-warning')),true,'80% and above warns on the pill');
+ assert.equal(await page.locator('#quotaChip .quota-part.warning').innerText(),'周 85%','80% and above warns on the quota chip next to the pill');
 
  await item('model-b').click();
  assert.equal(await page.locator('#modelMenu').isVisible(),false,'a pick closes the menu');
