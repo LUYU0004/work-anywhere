@@ -549,27 +549,56 @@ def submit(thread_id, payload, project=None):
 
 def steer_running_job(thread_id, text, model):
     """Put a message into the thread's running turn, like typing while the CLI works; None when that turn cannot take it.
-    Called under LOCK. Claude reads it from the stdin it keeps open; Codex gets turn/steer. agy runs every message it
-    reads as a turn of its own, so Gemini turns take none. The message is kept with the job until the CLI shows that
-    the turn took it (Claude replays it, Codex adds its userMessage item); Codex first answers turn/steer, accepting
-    or turning it down, which the response may wait for (see _confirm)."""
+    Called under LOCK, and only records the message: `_deliver` writes it to the CLI afterwards, outside LOCK (see
+    post_turn). Claude reads it from the stdin it keeps open; Codex gets turn/steer. agy runs every message it reads as
+    a turn of its own, so Gemini turns take none. The message is kept with the job until the CLI shows that the turn
+    took it (Claude replays it, Codex adds its userMessage item)."""
     running = next((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id and j['status'] == 'running'), None)
     handle = RUNNING.get(running['id']) if running and not running.get('cancel_requested') else None
     if not handle or not handle.get('steer'):
         return None
     # Claude records the message under the id it was sent with, so history finds this copy in the session file.
-    message_id = str(uuid.uuid4())
-    accepted = handle['steer'](text, message_id)
-    if not accepted:
-        return None
+    message_id, steer = str(uuid.uuid4()), handle['steer']
     STATE['threads'][thread_id]['messages'].append({'id': message_id, 'role': 'user', 'text': text})
     STATE['threads'][thread_id]['updated_at'] = time.time()
-    running.setdefault('steers', []).append({'id': message_id, 'text': text, 'model': model, 'at': time.time()})
+    running.setdefault('steers', []).append({'id': message_id, 'text': text, 'model': model, 'at': time.time(), 'writing': True})
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
-    response = {'job_id': running['id'], 'thread_id': thread_id, 'status': 'steered', 'message_id': message_id}
-    if isinstance(accepted, threading.Event):
-        response['_confirm'] = accepted
-    return response
+    return {'job_id': running['id'], 'thread_id': thread_id, 'status': 'steered', 'message_id': message_id,
+            '_deliver': lambda: steer(text, message_id)}
+
+
+def post_turn(thread_id, payload, project=None):
+    """Take a message the page sent (POST .../turns). One for the running turn is written to its CLI outside LOCK: a CLI
+    that is not reading its input must not hold up every other request."""
+    with LOCK:
+        response = submit(thread_id, payload, project)
+    deliver = response.pop('_deliver', None)
+    if deliver is None:
+        return response
+    # False: the turn could no longer take it. Codex hands back an Event that its answer to turn/steer sets.
+    taken = False
+    try:
+        taken = deliver()
+    finally:
+        with LOCK:
+            steer_written(STATE['jobs'].get(response['job_id'], {}), response['message_id'], taken)
+    if isinstance(taken, threading.Event):
+        taken.wait(STEER_CONFIRM_WAIT)  # Codex answers at once; the answer needs LOCK
+    with LOCK:
+        return steer_outcome(response)
+
+
+def steer_written(job, message_id, taken):
+    """Settle a message once writing it into the running turn is over. Called under LOCK."""
+    record = next((s for s in job.get('steers', ()) if s['id'] == message_id), None)
+    if record is None:
+        return
+    record.pop('writing', None)
+    if not taken:
+        requeue_steer(job, message_id)
+    elif job['status'] != 'running':
+        settle_steers(job)  # the job ended while the message was being written
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={job['thread_id']})
 
 
 def steer_outcome(response):
@@ -601,6 +630,19 @@ def requeue_steer(job, message_id):
                                 'model': record.get('model') or job['model'], 'created_at': record['at']}
     record['queued_as'] = queued_id
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={job['thread_id']})
+
+
+def settle_steers(job):
+    """Once a job has ended, messages put into its turn that it did not take wait for the next turn; a stop gave them
+    back already. One still being written is left to its writer (steer_written). Called under LOCK."""
+    claude = STATE['threads'].get(job['thread_id'], {}).get('provider', 'claude') == 'claude'
+    for record in unsettled_steers(job):
+        if record.get('writing'):
+            continue
+        if job['status'] == 'completed' and claude:
+            record['delivered'] = True  # Claude answers everything it has read before it exits
+        elif job['status'] != 'cancelled':
+            requeue_steer(job, record['id'])
 
 
 def mark_steer_delivered(job, message_id):
@@ -694,25 +736,28 @@ def execute(job):
                 'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}})
             send_rpc({'method': 'initialized'})
             codex_thread_id, turn_id = native_id, None
-            steer_lock = threading.Lock()
+            steer_lock = threading.Lock()  # held while a steer is written, so none goes to the stdin closed below
+            calls_lock = threading.Lock()  # for steer_state and steer_calls; never held while writing
             steer_state = {'open': False, 'next': 100}  # turn/steer request ids start above the fixed ones
             turn_over = False
             def steer(text, message_id):
                 # The same turn/steer the official clients send for a message typed while Codex works. Codex answers
-                # at once; the answer (in the loop below) settles the message, and the steer request waits for it.
+                # at once (in the loop below), and the steer request waits for that answer.
                 with steer_lock:
-                    if not steer_state['open']:
-                        return False
-                    call = steer_state['next']
-                    steer_state['next'] += 1
-                    confirmed = threading.Event()
-                    steer_calls[call] = (message_id, confirmed)
+                    with calls_lock:
+                        if not steer_state['open']:
+                            return False
+                        call = steer_state['next']
+                        steer_state['next'] += 1
+                        confirmed = threading.Event()
+                        steer_calls[call] = (message_id, confirmed)
                     try:
                         send_rpc({'id': call, 'method': 'turn/steer', 'params': {
                             'threadId': codex_thread_id, 'expectedTurnId': turn_id, 'clientUserMessageId': message_id,
                             'input': [{'type': 'text', 'text': text}]}})
                     except (OSError, ValueError):
-                        steer_calls.pop(call, None)
+                        with calls_lock:
+                            steer_calls.pop(call, None)
                         return False
                     return confirmed
             def open_thread():
@@ -736,7 +781,7 @@ def execute(job):
                     except OSError:
                         pass
                     continue
-                with steer_lock:
+                with calls_lock:
                     answered = steer_calls.pop(event.get('id'), None) if 'method' not in event else None
                     steers_left = bool(steer_calls)
                 if answered:
@@ -803,7 +848,7 @@ def execute(job):
                         save({})
                     if turn_id:
                         interrupt = {'id': 4, 'method': 'turn/interrupt', 'params': {'threadId': codex_thread_id, 'turnId': turn_id}}
-                        with steer_lock:
+                        with calls_lock:
                             steer_state['open'] = True
                         with LOCK:
                             handle['interrupt'] = lambda: send_rpc(interrupt)
@@ -883,7 +928,7 @@ def execute(job):
                     err_obj = turn_info.get('error') or {}
                     result = {'is_error': status != 'completed',
                               **({'error': str(err_obj.get('message') or err_obj)} if err_obj else {})}
-                    with steer_lock:
+                    with calls_lock:
                         steer_state['open'] = False
                         steers_left = bool(steer_calls)
                     if not steers_left:
@@ -893,7 +938,7 @@ def execute(job):
                 elif method == 'error' and not params.get('willRetry'):
                     err_obj = params.get('error') or params
                     result = {'is_error': True, 'error': str(err_obj.get('message') if isinstance(err_obj, dict) else err_obj)}
-            with steer_lock:
+            with steer_lock, calls_lock:  # waits for a steer being written
                 steer_state['open'] = False
             try:
                 process.stdin.close()
@@ -1197,12 +1242,7 @@ def execute(job):
         if provider == 'gemini' and GEMINI_ACCOUNT is not None:
             GEMINI_ACCOUNT.refresh_soon()  # the task used quota (or found agy signed out): show it now, not in 5 minutes
         with LOCK:
-            # Messages put into the turn that it did not take wait for the next turn; a stop gave them back already.
-            for record in unsettled_steers(job):
-                if job['status'] == 'completed' and provider == 'claude':
-                    record['delivered'] = True  # Claude answers everything it has read before it exits
-                elif job['status'] != 'cancelled':
-                    requeue_steer(job, record['id'])
+            settle_steers(job)
             item['updated_at'] = item['bridge_finished_at'] = time.time()
             phase, text = {'completed': ('turn_completed', '本轮已完成'), 'cancelled': ('turn_interrupted', '已停止')}.get(
                 job['status'], ('turn_failed', job.get('error', '执行失败')))
@@ -1479,14 +1519,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 1 <= length <= 34000:
                 raise ValueError('Invalid length')
             payload = json.loads(self.rfile.read(length))
-            with LOCK:
-                response = submit(None if create else match[1], payload, project)
-            confirm = response.pop('_confirm', None)
-            if confirm is not None:
-                # Codex answers turn/steer at once; wait for it outside LOCK, which its answer needs.
-                confirm.wait(STEER_CONFIRM_WAIT)
-                with LOCK:
-                    response = steer_outcome(response)
+            response = post_turn(None if create else match[1], payload, project)
         except (ValueError, TypeError) as exc:
             return self.send_json(400, {'error': str(exc)})
         except KeyError:
