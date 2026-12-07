@@ -17,6 +17,7 @@ from pathlib import Path
 from project_archive import ArchiveFull, ArchiveStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
+from meetings import MeetingMixin
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,7 +100,7 @@ def known_task(task_id: str) -> bool:
     )
 
 
-class Handler(WebAuthMixin, BaseHTTPRequestHandler):
+class Handler(MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
     archive_store = ArchiveStore(PREFERENCES)
@@ -201,6 +202,8 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
             return
         if not self.allow_request(path):
             return
+        if self.meeting_get(path, ROOT):
+            return
         if path == '/api/codex/events':
             machine, _, error = self.machine_target()
             if error:
@@ -242,6 +245,13 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
             # An unknown machine (404) keeps machine-switch's error body; the page retries on the first machine.
             if isinstance(data, dict) and code != 404:
                 data["archived_projects"] = self.archive_store.get(self.workspace()[0])
+            return self.send_json(code, data)
+        file_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/file", path)
+        if file_match:
+            target = parse_qs(url.query).get('path', [''])[0]
+            if not target or len(target) > 4096:
+                return self.send_json(400, {'error': '无效文件路径'})
+            code, data = self.bridge_request('/threads/' + file_match.group(1) + '/file?' + urlencode({'path': target}))
             return self.send_json(code, data)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})", path)
         if match:
@@ -355,14 +365,34 @@ class Handler(WebAuthMixin, BaseHTTPRequestHandler):
             return self.send_json(200, {"files": files[:20000], "diff": diff[:200000]})
         return self.send_json(200, status)
 
+    def dispatch_meeting(self, room):
+        machine = next((m for m in self.machines() if m['id'] == room['machine']), None)
+        if machine is None:
+            raise ValueError('会议绑定的电脑不可用')
+        return bridge_request('/projects/' + room['project'] + '/threads',
+                              {'confirmed': True, 'mode': 'immediate',
+                               'text': '执行以下经主持人确认的会议方案。遇到待确认问题先询问，不自行扩展范围。\n\n' + room['plan']},
+                              base=machine['base'], token_file=machine['token_file'])
+
     def do_POST(self) -> None:
         if self.auth_post(urlsplit(self.path).path):
             return
         if not self.allow_request(urlsplit(self.path).path):
             return
         path = urlsplit(self.path).path
+        if self.meeting_post(path, self.dispatch_meeting):
+            return
         if path == "/api/codex/archive":
             return self.archive_project()
+        stop = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/stop", path)
+        if stop:
+            # Stopping a task changes the machine like sending one does, so it gets the same guards.
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            code, data = self.bridge_request("/threads/" + stop.group(1) + "/stop", {})
+            return self.send_json(code, data)
         new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", path)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", path)
         if match or new_match:

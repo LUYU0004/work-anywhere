@@ -1,12 +1,3 @@
-# Loaded in the http context by sites-enabled. Password checks retain the
-# existing root-managed htpasswd file; browser sessions live in the API.
-limit_req_zone $binary_remote_addr zone=workanywhere_login:1m rate=10r/m;
-map $http_cookie $workanywhere_legacy_authorization {
-    default $http_authorization;
-    "~(^|;\s*)__Host-workanywhere-browser=1(;|$)" "";
-    "~(^|;\s*)__Host-workanywhere-session=[^;]+" "";
-}
-
 server {
     listen 80;
     listen [::]:80;
@@ -27,89 +18,25 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 2m;
 
-    location = /login {
-        proxy_pass http://127.0.0.1:18996;
-        proxy_set_header X-WorkAnywhere-User "";
-        proxy_set_header X-WorkAnywhere-Login "";
-    }
-
-    location = /api/auth/login {
-        limit_req zone=workanywhere_login burst=5 nodelay;
-        limit_req_status 429;
-        auth_basic "996 private preview";
-        auth_basic_user_file /etc/nginx/voiceide.htpasswd;
-        # Return a form error without opening the browser's Basic-auth dialog.
-        error_page 401 = @login_failed;
-        proxy_pass http://127.0.0.1:18996;
-        proxy_set_header X-WorkAnywhere-User $remote_user;
-        proxy_set_header X-WorkAnywhere-Login "1";
-    }
-    location @login_failed {
-        default_type application/json;
-        add_header Cache-Control no-store always;
-        return 403 '{"error":"Invalid credentials"}';
-    }
-
-    location = /api/auth/logout {
-        proxy_pass http://127.0.0.1:18996;
-        proxy_set_header X-WorkAnywhere-User "";
-        proxy_set_header X-WorkAnywhere-Login "";
-    }
-    location = /api/auth/verify { return 404; }
-    location = /_workanywhere_session {
-        internal;
-        proxy_pass http://127.0.0.1:18996/api/auth/verify;
-        proxy_pass_request_body off;
-        proxy_set_header Content-Length "";
-        proxy_set_header X-WorkAnywhere-User "";
-        proxy_set_header X-WorkAnywhere-Login "";
-    }
-
-    # Header-auth clients still use the original htpasswd authentication.
-    # Keep this independent of cookie auth: an unverified Basic username must
-    # never override a verified cookie identity (or vice versa).
-    location @basic_authenticated {
-        auth_basic "996 private preview";
-        auth_basic_user_file /etc/nginx/voiceide.htpasswd;
-        proxy_pass http://127.0.0.1:18996;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-WorkAnywhere-User $remote_user;
-        proxy_set_header X-WorkAnywhere-Login "";
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_buffering off;
-        proxy_cache off;
-        gzip off;
-        proxy_read_timeout 3600s;
-        proxy_connect_timeout 5s;
-    }
-
-    location @session_required {
-        default_type application/json;
-        add_header Cache-Control no-store always;
-        add_header X-WorkAnywhere-Login-Page /login always;
-        return 401 '{"error":"Session expired"}';
-    }
-    location @login_required {
-        add_header Cache-Control no-store always;
-        return 303 /login;
-    }
-
+location = /_wa_verify { internal; proxy_pass http://127.0.0.1:18996/api/auth/verify; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Cookie $http_cookie; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /api/auth/verify { return 404; }
+location = /login { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /api/auth/session { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /api/auth/logout { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /api/auth/login { auth_basic "Work Anywhere login"; auth_basic_user_file /etc/nginx/voiceide.htpasswd; error_page 401 = @failed; proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User $remote_user; proxy_set_header X-WorkAnywhere-Login "1"; }
+location @failed { return 403; }
+location @signin { return 302 /login; }
     location = /api/codex/events {
-        error_page 418 = @basic_authenticated;
-        if ($workanywhere_legacy_authorization != "") { return 418; }
-        auth_request /_workanywhere_session;
-        auth_request_set $session_user $upstream_http_x_workanywhere_user;
-        error_page 401 = @session_required;
+        auth_request /_wa_verify;
+        auth_request_set $wa_user $upstream_http_x_workanywhere_user;
+        
         proxy_pass http://127.0.0.1:18996;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
-        proxy_set_header X-WorkAnywhere-User $session_user;
+        proxy_set_header X-WorkAnywhere-User $wa_user;
         proxy_set_header X-WorkAnywhere-Login "";
+        proxy_set_header Authorization "";
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -117,44 +44,24 @@ server {
         proxy_cache off;
         gzip off;
         proxy_read_timeout 3600s;
-        proxy_connect_timeout 5s;
-    }
-
-    location /api/ {
-        error_page 418 = @basic_authenticated;
-        if ($workanywhere_legacy_authorization != "") { return 418; }
-        auth_request /_workanywhere_session;
-        auth_request_set $session_user $upstream_http_x_workanywhere_user;
-        error_page 401 = @session_required;
-        proxy_pass http://127.0.0.1:18996;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-WorkAnywhere-User $session_user;
-        proxy_set_header X-WorkAnywhere-Login "";
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 60s;
         proxy_connect_timeout 5s;
     }
 
     location / {
-        error_page 418 = @basic_authenticated;
-        if ($workanywhere_legacy_authorization != "") { return 418; }
-        auth_request /_workanywhere_session;
-        auth_request_set $session_user $upstream_http_x_workanywhere_user;
-        error_page 401 = @login_required;
+        error_page 401 = @signin;
+        auth_request /_wa_verify;
+        auth_request_set $wa_user $upstream_http_x_workanywhere_user;
+        
         proxy_pass http://127.0.0.1:18996;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
         proxy_set_header Host $host;
-        proxy_set_header X-WorkAnywhere-User $session_user;
+        proxy_set_header X-WorkAnywhere-User $wa_user;
         proxy_set_header X-WorkAnywhere-Login "";
+        proxy_set_header Authorization "";
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 60s;
         proxy_connect_timeout 5s;
     }
+location /api/ { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; auth_request /_wa_verify; auth_request_set $wa_api_user $upstream_http_x_workanywhere_user; proxy_set_header X-WorkAnywhere-User $wa_api_user; proxy_set_header X-WorkAnywhere-Login ""; proxy_read_timeout 60s;}
 }

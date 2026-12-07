@@ -16,3 +16,6 @@ artifacts/
 __pycache__/
 .superpowers/
 .claude/
+
+# Server-only Judge credentials
+voiceide-judge.json
