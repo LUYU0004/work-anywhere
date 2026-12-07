@@ -1,0 +1,66 @@
+const fs=require('fs'),assert=require('assert');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+// The CLI workspace in a computer's browser follows the phone page: the session list is about as wide as a phone, so a
+// running session's title reads as on a phone. The desktop workspace (the admin's page) keeps its 300px list
+// (test_desktop_matches_admin.cjs).
+const now=Math.floor(Date.now()/1000);
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const RUN=1,IDLE=2;
+const thread=(n,title,extra={})=>({id:id(n),title,provider:'claude',model:'default',status:{type:'idle'},updated_at:now-3*86400,...extra});
+const cliListing=()=>({provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:true}],projects:[
+ {id:'claude-mat',name:'mat_llm',provider:'claude',root:'/home/u/mat_llm',threads:[
+  thread(RUN,'Running analysis of the very long experiment name that will not fit',{status:{type:'active'},runtime_phase:'running',updated_at:now-60}),
+  thread(IDLE,'Idle chat')]}]});
+const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
+
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
+ const errors=[];
+ // A fresh context per page: no storage leaks from one workspace into the next.
+ const open=async(options,listing=cliListing())=>{
+  const context=await browser.newContext(options),page=await context.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
+  await page.route('**/*',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
+   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
+   if(path==='/api/codex/projects')return route.fulfill({json:listing});
+   if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
+   if(path==='/api/codex/usage')return route.fulfill({json:{usageByProvider:{claude:{rateLimitsByLimitId:{0:{limitName:'Claude',primary:{windowDurationMins:300,usedPercent:35,resetsAt:now+7200},secondary:{windowDurationMins:10080,usedPercent:82,resetsAt:now+3*86400}}}}}}});
+   if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[{id:'u1',role:'user',text:'你好'},{id:'a1',role:'assistant',phase:'final_answer',text:'好的'}],next_cursor:null}});
+   return route.fulfill({json:{}});
+  });
+  await page.goto('http://workanywhere.test/');await page.waitForSelector('#runningTasks .thread');await frames(page);
+  return page;
+ };
+ const frames=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+ const openRunning=async page=>{await page.locator('#runningTasks .thread').first().click();await page.waitForSelector('[data-message-id="a1"]');await frames(page)};
+ const box=(page,selector)=>page.locator(selector).first().evaluate(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width}});
+ const titleRoom=page=>page.locator('#runningTasks .thread-title').first().evaluate(e=>e.clientWidth);
+ try{
+  // 1. The list is as wide as a phone from 1280px up, never above 400px, and leaves a narrow window's conversation as it was.
+  let page=await open(phone);
+  const phoneRoom=await titleRoom(page);await page.context().close();
+  for(const width of [1280,1440,1920]){
+   page=await open({viewport:{width,height:900}});
+   const sidebar=(await box(page,'.sidebar')).width,room=await titleRoom(page);
+   assert.ok(sidebar>=380&&sidebar<=400,`at ${width}px the list is 380–400px wide (got ${sidebar})`);
+   assert.ok(room>=phoneRoom-4,`at ${width}px a running title gets the phone's room (${room}px vs ${phoneRoom}px)`);
+   await page.context().close();
+  }
+  for(const width of [701,800,1024]){
+   page=await open({viewport:{width,height:768}});await openRunning(page);
+   const sidebar=(await box(page,'.sidebar')).width,chat=(await box(page,'.chat')).width;
+   assert.ok(sidebar>=300&&chat>=400,`at ${width}px the conversation keeps at least 400px (list ${sidebar}, chat ${chat})`);
+   const row=await page.evaluate(()=>{const actions=document.querySelector('.compose-actions'),send=document.getElementById('send').getBoundingClientRect(),c=actions.getBoundingClientRect();return {fits:actions.scrollWidth<=actions.clientWidth,send:send.right<=c.right+0.5&&send.width>0}});
+   assert.deepEqual(row,{fits:true,send:true},`at ${width}px the composer row fits`);
+   await page.context().close();
+  }
+  page=await open({viewport:{width:1280,height:900}},{...cliListing(),desktop_ui:true});
+  assert.equal((await box(page,'.sidebar')).width,300,'the desktop workspace keeps its 300px list');
+  await page.context().close();
+
+  assert.deepEqual(errors,[]);
+  console.log('PASS: CLI workspace on a computer: phone-wide list');
+ }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exit(1)});
