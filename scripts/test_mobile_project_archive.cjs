@@ -5,13 +5,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // (desktop) or a left swipe (phone) archives a group at once, and a failed request puts it back. The CLI workspace also shows a
 // 归档 / 取消归档 button on a row under the mouse or on keyboard focus, as the phone's swipe does.
 const now=Math.floor(Date.now()/1000);
-// Every session is older than a day, so none is listed in 24 小时内 above the groups (CLI workspaces).
-const old=now-2*86400;
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const range=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k);
-// Project i has one idle task, last active i hours before `old`, so P1 is the most recent.
+// Project i has one idle task, last active i hours ago, so P1 is the most recent.
 const project=(i,provider,n=i)=>({id:(provider?provider+'-':'')+'p'+i,name:'P'+i,...(provider?{provider,root:'/home/u/p'+i}:{}),
- threads:[{id:id(n),title:(provider==='codex'?'Codex ':'Task ')+i,status:{type:'idle'},updated_at:old-i*3600,...(provider?{provider}:{})}]});
+ threads:[{id:id(n),title:(provider==='codex'?'Codex ':'Task ')+i,status:{type:'idle'},updated_at:now-i*3600,...(provider?{provider}:{})}]});
 // Codex Desktop keys a group by project id. A CLI workspace keys it by folder, shared by every tool that ran there:
 // Claude has P1–P8, Codex has P2 and P3.
 const backends={
@@ -88,7 +86,7 @@ async function sidebar(browser,kind){
  assert.equal(await foldOpen(),false,label+'the archived group starts collapsed');
  assert.equal(await page.locator('#projects > details.project-fold').last().getAttribute('id'),'archivedProjects','it is the last item');
 
- mock.listing.projects.find(p=>p.name==='P7').threads[0].updated_at=old+3600;await sync();
+ mock.listing.projects.find(p=>p.name==='P7').threads[0].updated_at=now;await sync();
  assert.deepEqual((await archivedNames()).sort(),['P3','P7'],label+'new activity does not take a project out of the archive');
 
  await page.locator('#archivedProjects > summary').click();
@@ -384,7 +382,7 @@ async function actions(browser,kind){
 // adds its own id in front ('218:folder:/home/u/x'), and each machine's sidebar only reads its own keys.
 async function twoMachines(browser){
  const both=[{id:'217',label:'217'},{id:'218',label:'218'}];
- const folder=(name,n)=>({id:'claude-'+name,name,provider:'claude',root:'/home/u/'+name,threads:[{id:id(n),title:'Task '+name+n,provider:'claude',status:{type:'idle'},updated_at:old-n*3600}]});
+ const folder=(name,n)=>({id:'claude-'+name,name,provider:'claude',root:'/home/u/'+name,threads:[{id:id(n),title:'Task '+name+n,provider:'claude',status:{type:'idle'},updated_at:now-n*3600}]});
  const lists={'217':[folder('x',1),folder('y',2)],'218':[folder('x',3),folder('y',4),folder('z',5)]};
  const mock={cloud:[],posts:[],hold:false,held:[],listHits:0},errors=[];
  const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));

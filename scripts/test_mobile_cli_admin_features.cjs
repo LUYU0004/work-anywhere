@@ -6,7 +6,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 //   conversation (任务已收到，等待执行), as the CLI bridge lists it, and ■ 停止 still takes queued ones back.
 // - 待回答 (a form to answer), 未读消息 and 清空 in 新建任务 need nothing from the bridge and work here too. 近期会话 opens from
 //   the notifications button, which the CLI page has hidden since before (as 刷新).
-// - Our own features stay: 24 小时内 under 未读消息, the quota rings with the model button's warning dot, 整理, 运行中发送.
+// - Our own features stay: 最近 at the top right instead of a section of recent sessions, the quota rings with the model button's warning dot, 整理, 运行中发送.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -54,16 +54,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length>0);
  assert.deepEqual(await page.evaluate(()=>[cliMode(),cliBridge(),document.documentElement.className]),[true,true,'cli-mode'],'the CLI bridges\' page');
 
- // 待回答: once the prefetch has read the question, the session sits under 未读消息 (not 24 小时内) and is counted.
+ // 待回答: once the prefetch has read the question, the session sits under 未读消息 and is counted.
  await page.waitForSelector(`#completedTasks .thread[data-thread-id="${id(2)}"] .task-label`);
- assert.deepEqual(await sections(),['runningTasks:运行中 · 1','completedTasks:未读消息 · 1','recentTasks:24 小时内 · 1'],'未读消息, then 24 小时内');
- assert.deepEqual(await page.locator('#recentTasks .thread-title').allTextContents(),['刚刚的会话']);
+ assert.deepEqual(await sections(),['runningTasks:运行中 · 1','completedTasks:未读消息 · 1'],'未读消息, and no section of recent sessions');
  assert.equal(await page.locator(`#completedTasks .thread[data-thread-id="${id(2)}"]`).getAttribute('aria-label'),'问一个问题，有新消息');
  assert.equal(await page.locator(`#completedTasks .thread[data-thread-id="${id(2)}"] .task-label`).innerText(),'待回答');
  assert.equal(await page.locator('#notificationCount').innerText(),'1');
  assert.equal(await page.locator('#back').evaluate(()=>renderBackLabel()||document.querySelector('#back').getAttribute('aria-label')),'返回会话列表，1 个会话有新消息');
  await open(1,'a1');
- assert.equal(await shown('#runningSummary'),false,'the CLI page keeps its notifications button hidden');
+ assert.equal(await shown('#runningSummary'),true,'最近 at the top right of a conversation, as on the desktop page');
 
  // No 重命名/分叉 for any tool, and no queue strip: the CLI bridges have no such endpoints.
  const header=async()=>[await shown('#renameThread'),await shown('#forkThread')];

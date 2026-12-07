@@ -3,7 +3,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // The desktop workspace (the admin's Windows bridge) must stay the admin's page: his commit 1c726df on main
 // (2026-12-08). His bridge comes in two shapes: desktop_bridge.py lists no provider, and his newer bridge lists several
 // tools ('multi') but asks for his page (desktop_ui). Either way: his two rings (周, 5H) with the quota detailed in the
-// model menu, no 整理 button in the composer, sends through his confirmation dialog with 整理表达, his 近期会话 section,
+// model menu, no 整理 button in the composer, sends through his confirmation dialog with 整理表达, no section of recent sessions in the list,
 // no 运行中发送 setting, his 重命名/分叉 in the header, his queue strip (取消排队/立即执行), 待回答 for a form to answer,
 // and none of the CLI rings. The page is also compared with his, side by side, in both shapes: that comparison is the
 // guard; re-pin ADMIN_LIVE when he changes his page.
@@ -74,10 +74,12 @@ const ADMIN_LIVE='1c726df';
  assert.equal(await page.evaluate(()=>cliMode()),false,'a listing without the multi provider is the desktop workspace');
  assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('cli-mode')),false);
 
- // His 近期会话 (44d21b7, 18b697c): today's sessions sit above the projects instead of in them.
- await page.waitForSelector('#recentTasks');
- assert.match(await page.locator('#recentTasks .activity-heading').innerText(),/^近期会话 · \d+$/);
- assert.equal(await page.locator('#recentTasks .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','a session from today is in 近期会话');
+ // No section of recent sessions in the list (Jonty, 2026-12-08: 最近 at the top right replaces his 近期会话 section);
+ // a session from today stays in its project.
+ await page.waitForSelector('#runningTasks');
+ assert.equal(await page.locator('#recentTasks').count(),0,'no 近期会话 section in the list');
+ await page.locator('.project summary').first().click();
+ assert.equal(await page.locator('#projects .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','listed in its project');
  // A question to answer: 待回答 under 未读消息, counted on the notifications, and first in 近期会话.
  await formNoticed();
  assert.equal(await page.locator('#completedTasks .activity-heading').innerText(),'未读消息 · 1');
@@ -181,8 +183,9 @@ const ADMIN_LIVE='1c726df';
  await start(ours,multi());
  assert.deepEqual(await page.evaluate(()=>[cliMode(),cliBridge(),document.documentElement.className.split(' ').sort().join(' ')]),[true,false,'cli-mode desktop-multi']);
  await page.waitForSelector('#runningTasks');await formNoticed();
- assert.match(await page.locator('#recentTasks .activity-heading').innerText(),/^近期会话 · \d+$/,'his 近期会话, not the CLI 24 小时内');
+ assert.equal(await page.locator('#recentTasks').count(),0,'no 近期会话 section either');
  assert.deepEqual([await shown('#refresh'),await shown('#runningSummary')],[true,true],'his refresh and notifications stay');
+ assert.equal(await page.locator('#runningLabel').innerText(),'最近 · 运行 1','his notifications button reads 最近 now, as on every page');
  await open(idle);await setUsage(windows(10,85));
  assert.deepEqual(await quota().then(q=>[q.rings.map(r=>r[1]),q.warning,q.cliRings]),[['15','90'],[true,false],0],'his two rings');
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
@@ -215,7 +218,7 @@ const ADMIN_LIVE='1c726df';
    const shot=async()=>{await settled();return page.evaluate(()=>{
     const shown=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden',box=e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join(',')};
     const text=e=>(e.innerText??e.textContent).replace(/\s+/g,' ').trim();
-    return {sidebar:[...document.querySelectorAll('#providerSwitch button,#projects .activity-heading,#projects .project-name,#projects .thread')].filter(shown).map(e=>(e.getAttribute('aria-label')||e.textContent).replace(/\s+/g,' ').trim()),
+    return {recentRows:[...document.querySelectorAll('#recentTasks .thread')].filter(shown).map(e=>(e.getAttribute('aria-label')||e.textContent).replace(/\s+/g,' ').trim()),sidebar:[...document.querySelectorAll('#providerSwitch button,#projects .activity-heading,#projects .project-name,#projects .thread')].filter(shown).map(e=>(e.classList.contains('project-name')?'project: ':'')+(e.getAttribute('aria-label')||e.textContent).replace(/\s+/g,' ').trim()),
      header:[...document.querySelectorAll('.chat-head button,.chat-head .chat-title,.chat-head .chat-subtitle,.chat-head #threadActivity')].filter(shown).map(e=>(e.id||e.className)+' '+box(e)+' '+text(e)),
      composer:[...document.querySelectorAll('.compose-actions > *, .compose-actions .model-button, .compose-actions .usage-week > *')].filter(shown).map(e=>(e.className||e.id)+' '+box(e)+' '+e.textContent.replace(/\s+/g,' ').trim()),
      queue:[...document.querySelectorAll('#queuedInstructions .queued-instruction, #queuedInstructions button')].filter(shown).map(e=>box(e)+' '+(e.title||text(e))),
@@ -251,8 +254,15 @@ const ADMIN_LIVE='1c726df';
    }
    await page.close();return states;
   };
+  // Known, intended differences from his page: 最近 at the top right (the header button and its list of ten, Jonty's
+  // request of 2026-12-08), and no 近期会话 section in the list (Jonty, the same day). The header is compared by its texts
+  // without that button, the 近期会话 list by its id only, and the list without his section: its heading and the sessions
+  // under it, which now sit in their (collapsed) projects instead, so project names are left out of the comparison.
+  const known=state=>({...state,sidebar:state.sidebar.filter(e=>!/^近期会话 · /.test(e)&&!e.startsWith('project: ')&&!state.recentRows?.includes(e)),recentRows:undefined,header:state.header.filter(e=>!e.startsWith('runningSummary ')).map(e=>e.replace(/ -?\d+,-?\d+,\d+,\d+ /,' ')),
+   dialog:state.dialog.map(d=>d.startsWith('activityDialog ')?'activityDialog':d)});
   for(const [shape,listing] of [['desktop_bridge.py',plain],['multi + desktop_ui',multi]])for(const width of [390,1280]){
    const theirs=await capture(admin,listing(),width),mine=await capture(ours,listing(),width);
+   for(const name of Object.keys(theirs)){theirs[name]=known(theirs[name]);mine[name]=known(mine[name])}
    assert.deepEqual(Object.keys(mine),Object.keys(theirs));
    for(const name of Object.keys(theirs)){
     const differs=Object.keys(theirs[name]).filter(key=>JSON.stringify(mine[name][key])!==JSON.stringify(theirs[name][key]));
@@ -261,6 +271,6 @@ const ADMIN_LIVE='1c726df';
   }
  }else console.log(`note: ${ADMIN_LIVE} is not in this checkout; skipped the side-by-side comparison`);
  assert.deepEqual(errors,[]);
- console.log('PASS: desktop workspace (no provider, or multi with desktop_ui) is the admin\'s page (1c726df): his two rings and menu rows, no 整理 button, the confirmation dialog with 整理表达, 近期会话, his 重命名/分叉, queue strip and 待回答'+(admin?`; same as ${ADMIN_LIVE} at 390/1280`:''));
+ console.log('PASS: desktop workspace (no provider, or multi with desktop_ui) is the admin\'s page (1c726df): his two rings and menu rows, no 整理 button, the confirmation dialog with 整理表达, no 近期会话 section, his 重命名/分叉, queue strip and 待回答'+(admin?`; same as ${ADMIN_LIVE} at 390/1280`:''));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

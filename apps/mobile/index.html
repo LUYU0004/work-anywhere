@@ -244,6 +244,7 @@
     .handoff-note button{display:block;min-height:36px;margin:8px 0 2px;padding:6px 16px;border:1px solid var(--warn-line);border-radius:999px;background:var(--card);color:var(--ink);font-size:13px;font-weight:500}
     .running-summary{flex:none;display:flex;align-items:center;gap:6px;white-space:nowrap;border:0;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-size:12px;font-weight:500;padding:7px 12px;min-height:34px}
     .running-summary:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
+    .running-summary .recent-icon{width:15px;height:15px;flex:none}
     .running-summary:disabled{color:var(--muted);background:transparent;border-color:transparent;opacity:1;font-weight:400}
     .question-form>button[type="submit"]{display:block;margin-left:auto}
     @media(max-width:700px){#activityDialog{top:76px}}
@@ -428,7 +429,7 @@
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop,.project-menu{animation:none}.project.swiping>summary{transition:none}}
     .compose-error.send-failure{display:block;width:calc(100% - 32px);margin:0 16px 10px;text-align:left}
-    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode:not(.desktop-multi) #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode:not(.desktop-multi) #refresh,.cli-mode:not(.desktop-multi) #runningSummary{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
+    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode:not(.desktop-multi) #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode:not(.desktop-multi) #refresh,.cli-mode:not(.desktop-multi) .side-foot{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
   
     .brand-row{display:flex;align-items:center;justify-content:space-between;gap:8px}.brand-row .brand{min-width:0;white-space:nowrap}.brand-row .settings-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:10px;margin-left:auto}.brand-row .settings-button span{display:none}
 
@@ -691,20 +692,6 @@ dialog:focus,dialog:focus-visible{outline:none}
 @media(hover:hover){#activityClose:hover,#settingsClose:hover{color:var(--ink)}}
 #forkConfirmDialog #forkCancel,#forkConfirmDialog #forkCancel:hover,#forkConfirmDialog #forkCancel:active,#forkConfirmDialog #forkCancel:focus,#forkConfirmDialog #forkCancel:focus-visible,#renameDialog #renameCancel,#renameDialog #renameCancel:hover,#renameDialog #renameCancel:active,#renameDialog #renameCancel:focus,#renameDialog #renameCancel:focus-visible{appearance:none;-webkit-appearance:none;background:transparent;border:0;outline:none;box-shadow:none;transform:none;padding-left:0;padding-right:0;-webkit-tap-highlight-color:transparent}
 @media(hover:hover){#forkConfirmDialog #forkCancel:hover,#renameDialog #renameCancel:hover{color:var(--accent)}}
-/* 24 小时内 (sessions active in the last day) sits in the same kind of tile as 未读消息. */
-#recentTasks{margin:0 4px var(--section-gap);padding:7px 6px 5px;border:0;border-radius:14px;box-shadow:none;background:color-mix(in srgb,var(--ink) 5%,var(--sidebar-bg))}
-#recentTasks .activity-heading{display:flex;align-items:center;gap:7px;padding:0 6px 4px;margin:0;font-size:12px;font-weight:600;color:var(--ink-2);line-height:18px}
-#recentTasks .activity-heading:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--on-accent-soft)}
-#recentTasks .thread{margin:0;padding:5px 8px;min-height:44px;line-height:1.3;border-radius:11px;background:transparent;border-color:transparent;box-shadow:none}
-:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #recentTasks .thread:hover{background:var(--surface-hover)}
-#recentTasks .thread.active{background:var(--surface-strong);border-color:transparent}
-#recentTasks .thread-name{row-gap:1px}
-#recentTasks .thread-project{font-size:10px;line-height:14px}
-html[data-theme="classic"] #recentTasks{background:#e6e9e2}
-html[data-theme="classic"] #recentTasks .activity-heading{color:#505e49}
-html[data-theme="orange"] #recentTasks{background:#e3ddd3}
-html[data-theme="orange"] #recentTasks .activity-heading{color:#686056}
-html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#753f2e}
 /* The CLI bridges' page keeps the model button's warning dot (a window running low, see renderUsage) and the
    roomier 运行中发送 choices in Settings; the admin's page dropped the dot and made the send dialog's choices compact. */
 .cli-mode:not(.desktop-multi) .model-button.quota-warning:after{content:"";display:block;order:-1;width:7px;height:7px;flex:none;border-radius:50%;background:var(--warn)}
@@ -744,7 +731,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     </div>
   </aside>
   <main class="chat">
-    <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button></div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="运行中 0，查看近期会话"><span id="runningLabel">运行中 0</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
+    <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button></div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="最近会话"><svg class="recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="runningLabel">最近</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
     <div id="history" class="history"><div id="empty" class="empty"><strong>继续你的 Codex 工作</strong>打开一条会话，继续你的下一步。</div><button id="older" class="secondary older hidden" type="button">加载更早的消息</button><div id="messages"></div><div id="live"></div></div>
     <button id="jumpBottom" class="jump-bottom hidden" type="button" aria-label="回到底部查看最新消息">↓ 回到最新</button>
     <div id="composerWrap" class="composer-wrap hidden">
@@ -1717,13 +1704,9 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   setInterval(()=>{for(const node of document.querySelectorAll('[data-time]'))node.textContent=relativeTime(Number(node.dataset.time))},60000);
   function byRecent(a,b){return activityTime(b)-activityTime(a)}
   function latestActivity(project){return project.threads.reduce((latest,thread)=>Math.max(latest,activityTime(thread)),0)}
-  // 24 小时内: sessions active in the last day stay at the top in CLI workspaces (the desktop workspace is the admin's
-  // page and has no such section). Activity is the session's last write, a message from the user or the agent.
-  const recentWindow=864e5;
-  function isRecent(thread){return Date.now()-activityTime(thread)<recentWindow}
-  // Running sessions, sessions with news (finished unread, or a form to answer) and recent ones have their own sections
-  // above the projects; list them only there.
-  function listedAbove(thread){return isRunning(thread)||hasThreadNotice(thread.id)||isRecent(thread)}
+  // Running sessions and sessions with news (finished unread, or a form to answer) have their own sections above the
+  // projects; list them only there. Recent ones are a tap away under 最近 at the top right of a conversation.
+  function listedAbove(thread){return isRunning(thread)||hasThreadNotice(thread.id)}
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
   const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
@@ -1826,12 +1809,13 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
     const entries=visibleThreadEntries();
-    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>hasThreadNotice(thread.id)&&!isRunning(thread)),notices=entries.filter(({thread})=>hasThreadNotice(thread.id)),recent=entries.filter(({thread})=>isRecent(thread)&&!isRunning(thread)&&!hasThreadNotice(thread.id)).sort((a,b)=>byRecent(a.thread,b.thread));
-    $('runningLabel').textContent='运行中 '+running.length;
-    $('runningSummary').setAttribute('aria-label','共 '+running.length+' 个任务正在运行，查看近期会话'+(notices.length?'，'+notices.length+' 个会话有新消息':''));
+    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>hasThreadNotice(thread.id)&&!isRunning(thread)),notices=entries.filter(({thread})=>hasThreadNotice(thread.id));
+    // 最近 (top right of a conversation, every workspace): recent sessions to jump between, with how many run and the news.
+    $('runningLabel').textContent='最近'+(running.length?' · 运行 '+running.length:'');
+    $('runningSummary').setAttribute('aria-label','最近会话'+(running.length?'，'+running.length+' 个任务正在运行':'')+(notices.length?'，'+notices.length+' 个会话有新消息':''));
     $('notificationCount').textContent=notices.length>99?'99+':String(notices.length);$('notificationCount').classList.toggle('hidden',!notices.length);$('runningSummary').classList.toggle('has-unread',notices.length>0);
     if(query)renderSearchResults(fragment,query);
-    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['未读消息',done,'completedTasks'],[cliBridge()?'24 小时内':'近期会话',recent,'recentTasks']]){
+    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['未读消息',done,'completedTasks']]){
       if(!items.length&&id!=='runningTasks')continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=(id==='runningTasks'?'运行中':title)+' · '+items.length;section.append(head);
       for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
     }
@@ -2162,7 +2146,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
       // The order among groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
       // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id],isRecent(t)])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=multiMachine()?machineLabel():data.device;setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
@@ -2323,7 +2307,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   }
   function renderActivityPopup(){
     const entries=[...new Map(visibleThreadEntries().map(entry=>[entry.thread.id,entry])).values()];
-    const recent=entries.sort((a,b)=>activityTime(b.thread)-activityTime(a.thread)).slice(0,5);
+    const recent=entries.sort((a,b)=>activityTime(b.thread)-activityTime(a.thread)).slice(0,10);
     const items=[...new Map([...entries.filter(({thread})=>hasThreadNotice(thread.id)),...entries.filter(({thread})=>Boolean(formNotices[machineKey('form:'+thread.id)])),...entries.filter(({thread})=>isRunning(thread)),...recent].map(entry=>[entry.thread.id,entry])).values()];
     $('activityTitle').textContent='近期会话';
     const list=$('activityItems');list.replaceChildren();
