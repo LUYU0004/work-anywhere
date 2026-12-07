@@ -40,6 +40,10 @@ WORKSPACES = Path(os.environ.get("VOICEIDE_WORKSPACES", "/etc/voiceide-workspace
 ALLOWED_ORIGIN = os.environ.get("VOICEIDE_ALLOWED_ORIGIN", "https://996.oridock.com")
 OWNER_USER = "lipengwan267"
 TASK_ID = re.compile(r"^[0-9a-f]{32}$")
+RELAY_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
+# Internal-network devices each machine last listed, {(login, machine id): [{"id", "label"}]}. A device is reached
+# through its machine as "<machine>/<device>"; it joins the machine list once that machine has answered a list.
+RELAYED: dict[tuple[str, str], list[dict]] = {}
 LAUNCH_LOCK = threading.Lock()
 MACHINE_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
 
@@ -134,16 +138,30 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
     def machine_target(self):
         """Pick the bridge for this request's ?machine= (the first machine when it is absent).
 
+        "<machine>/<device>" is an internal-network device that machine relays: its requests go to that machine's
+        bridge under /relay/<device>/, with that machine's token.
         Returns (machine, machines, None), or (None, machines, (status, body)) when it cannot.
         """
         machines = self.machines()
         if not machines:
             return None, machines, (503, {"error": "此工作区尚未绑定电脑", "online": False})
         wanted = parse_qs(urlsplit(self.path).query).get("machine", [None])[0]
-        machine = machines[0] if wanted is None else next((m for m in machines if m["id"] == wanted), None)
+        host_id, relayed, device = (wanted or "").partition("/")
+        machine = machines[0] if wanted is None else next((m for m in machines if m["id"] == (host_id if relayed else wanted)), None)
+        if machine is not None and relayed:
+            known = {r["id"]: r for r in RELAYED.get((self.workspace()[0], host_id), [])}
+            machine = None if not RELAY_ID.fullmatch(device) else {
+                **machine, "id": wanted, "label": known.get(device, {}).get("label", device),
+                "base": machine["base"] + "/relay/" + device, "relayed": True}
         if machine is None:
-            return None, machines, (404, {"error": "没有这台机器", "machines": machine_listing(machines)})
+            return None, machines, (404, {"error": "没有这台机器", "machines": self.machine_list(machines)})
         return machine, machines, None
+
+    def machine_list(self, machines):
+        """The configured machines, then the devices they relay."""
+        login = self.workspace()[0]
+        return machine_listing(machines) + [{"id": m["id"] + "/" + r["id"], "label": r["label"]}
+                                            for m in machines for r in RELAYED.get((login, m["id"]), [])]
 
     def bridge_request(self, path, payload=None, *, with_machines=False):
         machine, machines, error = self.machine_target()
@@ -151,8 +169,41 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             return error
         code, data = bridge_request(path, payload, base=machine["base"], token_file=machine["token_file"])
         if with_machines and isinstance(data, dict):
-            data = {**data, "machines": machine_listing(machines), "machine": machine["id"]}
+            if code == 200 and not machine.get("relayed"):
+                listed = data.get("relays") if isinstance(data.get("relays"), list) else []
+                RELAYED[(self.workspace()[0], machine["id"])] = [
+                    {"id": r["id"], "label": r["label"]} for r in listed
+                    if isinstance(r, dict) and isinstance(r.get("id"), str) and RELAY_ID.fullmatch(r["id"])
+                    and isinstance(r.get("label"), str) and 0 < len(r["label"]) <= 20]
+            data = {**data, "machines": self.machine_list(machines), "machine": machine["id"]}
         return code, data
+
+    def relay_settings(self, path):
+        """Settings 「内网设备」: list, add or drop the devices a machine relays (?machine= picks the machine)."""
+        machine, _, error = self.machine_target()
+        if error:
+            return self.send_json(*error)
+        if machine.get("relayed"):
+            return self.send_json(400, {"error": "内网设备不能再做中转"})
+        if self.command == "GET":
+            return self.send_json(*self.bridge_request("/relays"))
+        if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+            return self.send_json(403, {"error": "Invalid origin"})
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.send_json(415, {"error": "JSON required"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 2048:
+                raise ValueError("Invalid length")
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid body")
+        except (ValueError, TypeError):
+            return self.send_json(400, {"error": "Invalid request"})
+        if path == "/api/codex/relays":
+            body = {"label": payload.get("label"), "address": payload.get("address")}
+            return self.send_json(*self.bridge_request("/relays", body))
+        return self.send_json(*self.bridge_request(path.removeprefix("/api/codex"), {}))
 
     def allow_request(self, path):
         workspace = self.workspace()
@@ -234,6 +285,8 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             finally:
                 self.close_connection = True
             return
+        if path == "/api/codex/relays":
+            return self.relay_settings(path)
         if path == "/api/codex/usage":
             code, data = self.bridge_request("/usage")
             return self.send_json(code, data)
@@ -387,6 +440,10 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             return
         if path == "/api/codex/archive":
             return self.archive_project()
+        if path == "/api/codex/relays" or re.fullmatch(r"/api/codex/relays/[a-z0-9][a-z0-9-]{0,23}/remove", path):
+            return self.relay_settings(path)
+        if path.startswith("/api/codex/relays/"):
+            return self.send_json(404, {"error": "没有这台内网设备"})
         stop = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/stop", path)
         if stop:
             # Stopping a task changes the machine like sending one does, so it gets the same guards.
