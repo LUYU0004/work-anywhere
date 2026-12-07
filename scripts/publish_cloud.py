@@ -22,7 +22,7 @@ def login_mode():
     Every deploy also rewrites the live Nginx from the publisher's template when they differ, so a deploy can
     silently switch the site's login. Compare this before and after."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(SITE, method='HEAD'), timeout=10) as response:
+        with urllib.request.urlopen(SITE, timeout=10) as response:  # the API answers HEAD with 501
             return str(response.status)
     except urllib.error.HTTPError as error:
         return '%s %s' % (error.code, error.headers.get('WWW-Authenticate', ''))

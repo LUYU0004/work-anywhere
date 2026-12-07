@@ -595,3 +595,9 @@ Jonty 要求直接发布。为了不动管理员的 `app.py`，只发布了 `app
 - 线上 `services/api/app.py` 是管理员的版本（`c4edb3d2…`，不在 git 里），`publish-baseline.json` 里的 `app.py` 故意保持旧值，所以不带 `--only` 的整套发布会被拒绝；改后端前先拿到并合并他的 `app.py`，再 `--prepare` 后整套发布。
 - 管理员把他的 Nginx 同时放进 `/usr/local/share/workanywhere-publisher/996.nginx` 之前，任何发布都会把线上 Nginx 换回模板；脚本会在发布后报警。
 - 基线里的 `apps/mobile/index.html` 已改为线上 `b254ffa` 的哈希（`43dce218…`）。
+
+## 输入框里的额度（2026-12-07，`853cb59`）
+
+设计见 `docs/superpowers/specs/2026-12-07-quota-chip-design.md`。模型按钮右边显示「5h 15% · 周 70%」，≥80% 的一项变橙色，点它打开模型菜单；行内放不下时先去掉标签、再隐藏，模型名不截断。去掉模型按钮上的额度橙点。新增 `test_mobile_quota_chip.cjs`，浏览器测试全部通过（除单独运行必失败的 `test_web_login.cjs`）。
+
+已部署（2026-12-07 09:31）：管理员此前已恢复他的 Nginx 和网页（线上 `index.html` 又是 `8ff26df5…`）。Jonty 要求直接发布，`publish_cloud.py --deploy --from-head --only apps/mobile/index.html`，返回哈希 `a0955043…` 与 `853cb59` 一致，云端备份 `jonty-20261207T093155-5cee9e`（含管理员的网页）。发布后 `/login` 仍为 200、`/` 仍 302，说明管理员已把配置放进发布模板，Nginx 没有被换回。发布脚本的登录检查原来用 HEAD，API 对 HEAD 返回 501，改为 GET。
