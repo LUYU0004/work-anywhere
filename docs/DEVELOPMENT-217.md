@@ -697,3 +697,23 @@ Jonty 的内网机器（130）只有 217 能连到。他不想每次找管理员
 - 网页：设置 →「内网设备」（仅 CLI 工作区）。
 - 测试：Python 225 项、API、浏览器（除单独运行必失败的 `test_web_login.cjs`）全部通过。
 - 部署：218（备份 `backup-20261207-221925-relays`）、130 已更新并重启；217 用 `deploy-bridge-when-idle.sh e487514 relays` 排队（at 任务）。`app.py` 和网页未发布：线上是管理员最新版，另一会话（work-anywhere-c1）的 merge-live 正在合并，已请它合并 main 后一起发布。
+
+## 2026-12-07 合并管理员最新线上版本并上线（22:26，main 538c168）
+
+管理员推送了 `sync/live-20261207`（104b1c6）：他线上的 index.html（a6878dd4）和 app.py（f74576ff），LF 换行，在 ac922ec 基础上开发，不含我们的 CLI 功能。Jonty：「合并管理员最新版本，直接上线」。
+- 合并（560ed56 及后续提交）：以 ac922ec 为基准三方合并 index.html，三份都先转成 LF，合完转回 CRLF。
+  - 桌面模式和他的线上页面一致，新增 `cliBridge()` = `cliMode()` 且不是 `desktop_ui`；他的 Windows bridge 也可能报 `multi` + `desktop_ui`，这种情况仍按桌面模式处理。
+  - CLI 模式保留我们的全部功能，再加上他的「未读消息」「待回答」、新建任务里的「清空」、对话框样式。
+  - 他的「重命名/分叉」和队列条（取消排队/立即执行）在 CLI 模式隐藏，因为我们的 bridge 没有这些接口。
+  - app.py：main 的版本加上他的 fork/rename、jobs cancel/run 路由，不带 jev 钩子。
+- `test_desktop_matches_admin.cjs` 改为对比他的线上版本 104b1c6，覆盖两种 bridge 形态；新增 `test_mobile_cli_admin_features.cjs`、`services/api/test_thread_actions.py`。
+- 又合进 work-anywhere-78 的「内网设备」（c7fd61d、b9c18d0、e487514）：
+  - app.py 两边的新路由都保留；
+  - 设置对话框保留他的 `tabindex` 和 focus、「清空」按钮，并加上 `#relaySettings`；
+  - 打开设置时既 focus，也调用 `relayStatus('')`、`loadRelays()`。
+- 测试：Python 252 项、页面测试全部通过。
+- 发布：22:26 发 index.html（71da2400…）和 app.py（0ad3bade…），备份 `jonty-20261207T222601-0f9c4f`；登录页前后都是 200，`/` 302，未登录 `/api` 401。已推送 GitHub。
+- 事故：22:20 快进 main 失败（78 的提交刚进 main），发布脚本按 main 当时的 HEAD e487514 发了出去，于是没有管理员新功能的版本在线上停留了约 6 分钟，22:26 被 538c168 替换。教训：快进和发布要放在同一条 `&&` 命令里，并先确认 HEAD 是要发的那个提交。
+- 未处理：
+  - 云端 `/etc/voiceide-judge.json` 仍在，但 app.py 已不再调用 jev；
+  - 管理员以后同步时，文件仍可能是 LF，需要同样先统一换行再合并。
