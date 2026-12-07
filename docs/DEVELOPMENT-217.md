@@ -688,3 +688,12 @@ Jonty 要和官方 CLI 一样：运行中按回车，消息直接进入正在跑
 - 默认改为「排队」，选项改名为「直接插入」（9a27372）。
 - 218 端到端验证（19:00）：在 218 上加载线上的 bridge 代码，用临时的状态文件和项目目录、真实的 claude（haiku）跑一轮。普通发送正常；在第一条命令后用 steer 发消息，返回 `steered`，最终回答「done BANANA」，只有一个任务，17 秒完成。测试生成的会话目录已删除。
 - 217：`deploy-bridge-when-idle.sh 9a27372 steer` 用 `at` 排上，空闲时替换并重启。
+
+## 2026-12-07 设置里的「内网设备」（main `e487514`）
+
+Jonty 的内网机器（130）只有 217 能连到。他不想每次找管理员，要求在设置里自己配置中转。设计见 `docs/superpowers/specs/2026-12-07-relay-devices-design.md`。
+- 桥接新增 `relays.py`：中转电脑保存设备和令牌（`relays.json`，0600），保持 SSH 转发并转发 `/relay/<id>/...`（含实时事件）。**以后部署桥接必须带上 `relays.py`**，`deploy-bridge-when-idle.sh` 的 FILES 已加上。
+- 云端 `app.py`：机器 id 可为 `<电脑>/<设备>`；设备进机器列表；`/api/codex/relays` 增删查。
+- 网页：设置 →「内网设备」（仅 CLI 工作区）。
+- 测试：Python 225 项、API、浏览器（除单独运行必失败的 `test_web_login.cjs`）全部通过。
+- 部署：218（备份 `backup-20261207-221925-relays`）、130 已更新并重启；217 用 `deploy-bridge-when-idle.sh e487514 relays` 排队（at 任务）。`app.py` 和网页未发布：线上是管理员最新版，另一会话（work-anywhere-c1）的 merge-live 正在合并，已请它合并 main 后一起发布。
