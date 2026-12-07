@@ -1620,7 +1620,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     const busy=composerBusy(),canStop=busy&&!desktopCodex,stop=canStop&&!$('reply').value.trim();
     $('send').disabled=terminal||desktopBusy||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
     $('send').title=desktopBusy?desktopBusyReason:'';
-    $('stop').classList.toggle('hidden',!canStop||stop);$('stop').disabled=stopBusy;
+    $('stop').classList.toggle('hidden',desktopUi||!canStop||stop);$('stop').disabled=stopBusy;
     $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy&&!desktopUi&&!steersInto(selectedThread)?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
