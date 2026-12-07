@@ -1,7 +1,7 @@
-const fs=require('fs'),assert=require('assert');
+const fs=require('fs'),os=require('os'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// On the CLI workspace (bridge reports provider 'multi') the composer sends straight away:
-// no confirmation dialog, always queued, and errors show above the box instead of alert().
+// 整理表达 in the send confirmation dialog of the CLI workspace (bridge reports provider 'multi'): rewrite, undo,
+// failure, edits and session changes during a rewrite, queueing after it, a failed send, and the phone layouts.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -72,7 +72,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.locator('#undoRewrite').isVisible(),true);
  let box=await page.locator('#rewrite').boundingBox();assert(box.x>=0&&box.x+box.width<=390);
- await page.screenshot({path:'../rewrite-dialog-mobile.png'});
+ await page.screenshot({path:os.tmpdir()+'/rewrite-dialog-mobile.png'});
  await page.setViewportSize({width:320,height:740});
  box=await page.locator('#rewrite').boundingBox();assert(box.x>=0&&box.x+box.width<=320);
  await page.click('#confirmSend');await posted(6);assert(posts[5].path.endsWith('/turns'));assert.equal(posts[5].body.text,'请添加整理按钮，不自动发送。');assert.equal(posts[5].body.mode,'queue');
