@@ -60,7 +60,25 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
   assert.equal((await box(page,'.sidebar')).width,300,'the desktop workspace keeps its 300px list');
   await page.context().close();
 
+  // 3. Why a tool cannot be picked is written on its button (a tooltip never shows on a phone): 待登录 or 未接入.
+  const outTools=listing=>({...listing,providers:[{id:'claude',name:'Claude Code',ready:true},{id:'codex',name:'Codex',ready:false},{id:'gemini',name:'Gemini · 待登录',ready:false,status:'signed_out'}]});
+  for(const options of [phone,{viewport:{width:1280,height:900}}]){
+   page=await open(options,outTools(cliListing()));
+   const states=await page.evaluate(()=>[...document.querySelectorAll('#providerSwitch button')].map(button=>{
+    // Faded as a whole (a disabled button's .4), the reason would be hard to read: it keeps full strength.
+    const opacity=e=>e?Number(getComputedStyle(e).opacity)*opacity(e.parentElement):1;
+    const state=button.querySelector('.tool-state'),b=button.getBoundingClientRect(),s=state?.getBoundingClientRect();
+    return [button.dataset.provider,state?state.innerText:null,state?s.width>0&&s.left>=b.left&&s.right<=b.right+0.5&&opacity(state)>=0.9:null];
+   }));
+   assert.deepEqual(states,[['codex','未接入',true],['gemini','待登录',true],['claude',null,null]],`at ${options.viewport.width}px a tool that is out says why on its button`);
+   assert.equal(await page.locator('#providerSwitch [data-provider="gemini"]').getAttribute('aria-label'),'Gemini · 待登录','the accessible name keeps the reason');
+   await page.context().close();
+  }
+  page=await open({viewport:{width:1280,height:900}},{...outTools(cliListing()),desktop_ui:true});
+  assert.equal(await page.locator('#providerSwitch .tool-state').count(),0,'the desktop workspace keeps the reason in the tooltip');
+  await page.context().close();
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: CLI workspace on a computer: phone-wide list');
+  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

@@ -3,6 +3,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
 // On the CLI workspace the model menu shows the 5-hour and the weekly quota as two rows, each with its own bar. The desktop
 // workspace's menu has none, as on the admin's page (test_desktop_matches_admin.cjs).
 // A row is shown only when its window has a number; either row at 80% or more turns that row and the model button's dot to the warning colour.
+// Why a reading is old or missing is in the box's tooltip and, on the CLI workspace, in a short visible line under the rows.
 // The composer's rings next to the model, one per window, are checked in test_mobile_quota_chip.cjs.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
@@ -76,10 +77,18 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await setUsage({rateLimitsByLimitId:{0:{limitName:'Claude',primary:win(300,15,today)},1:{limitName:'Claude',primary:win(10080)},2:{limitName:'Claude',primary:win(10080,50,later)},3:{limitName:'Claude · Fable',primary:win(10080,13,later)}}});
  assert.deepEqual((await view()).rows.map(r=>r.text),['5 小时额度 已用 15% 09:05 重置','周额度 已用 50% 12月9日 12:00 重置'],'the first weekly window with a number wins; scoped ones are left out');
 
+ // The reason a reading is old or missing is a visible line under the rows (a tooltip never shows on a phone), as Gemini's is.
+ const note=()=>page.evaluate(()=>{const line=document.querySelector('.usage-box .usage-note');return line&&getComputedStyle(line).display!=='none'?line.textContent:null});
  await setUsage({...both(win(300,15,today),win(10080,50,later)),stale:true});
  assert.equal((await view()).title,'额度为上次读取结果，刷新暂未成功','a stale read is explained on the whole box');
+ assert.equal(await note(),'（未能刷新）额度为上次读取结果','and in a short visible line');
+ await setUsage({...both(win(300,15,today),win(10080,50,later)),stale:true,error:'Codex 额度刷新失败，请检查设备登录状态'});
+ assert.equal(await note(),'（未能刷新）Codex 额度刷新失败，请检查设备登录状态','the bridge\'s error says why');
  await setUsage({...both(win(300,15,today),win(10080,50,later)),error:'Codex 额度正在读取'});
  assert.equal((await view()).title,'Codex 额度正在读取');
+ assert.equal(await note(),null,'fresh numbers need no line');
+ await setUsage({rateLimitsByLimitId:{},error:'Codex 额度正在读取'});
+ assert.deepEqual([(await view()).hidden,await note()],[false,'Codex 额度正在读取'],'no numbers yet: the box says so');
  await setUsage({},500);
  assert.equal((await view()).title,'额度暂时无法读取，点击刷新重试','a failed read is explained on the whole box');
 
@@ -105,6 +114,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await view(),{hidden:false,title:'',pill:true,rows:[row('5 小时额度 已用 30% 09:05 重置','5 小时额度',30),row('周额度 已用 85% 12月9日 12:00 重置','周额度',85,'85%',true)]},'switching tool switches the quota');
  await page.locator('#providerSwitch [data-provider="claude"]').click();
  assert.equal((await view()).pill,false);
- assert.deepEqual(errors,[]);console.log('PASS: two quota rows with their own bars, per-row warning, reset times, first window wins, tooltips, one line at 390/320, per tool');
+ assert.deepEqual(errors,[]);console.log('PASS: two quota rows with their own bars, per-row warning, reset times, first window wins, tooltips and visible notes, one line at 390/320, per tool');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

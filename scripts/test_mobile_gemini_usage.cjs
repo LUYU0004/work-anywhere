@@ -62,9 +62,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await setUsage({gemini:{rateLimitsByLimitId:{'claude-and-gpt-models':third}}});
  assert.deepEqual((await view()).rows,['Claude/GPT 5 小时额度 已用 40% 09:05 重置','Claude/GPT 周额度 已用 90% 12月9日 12:00 重置'],'without a Gemini group, nothing else takes its place');
 
- // Claude and Codex keep their tooltip-only behaviour.
+ // Claude and Codex say it in the same visible line (test_mobile_usage.cjs).
  await page.evaluate(()=>renderUsage({usageByProvider:{claude:{rateLimitsByLimitId:{},error:'Claude 额度正在读取'}}},'claude'));
- assert.deepEqual(await view(),{hidden:true,title:'Claude 额度正在读取',rows:[],note:null},'other tools are unchanged');
+ assert.deepEqual(await view(),{hidden:false,title:'Claude 额度正在读取',rows:[],note:'Claude 额度正在读取'},'other tools say it too');
 
  for(const width of [390,320]){
   await setUsage({gemini:{rateLimitsByLimitId:{...gemini().rateLimitsByLimitId,'claude-and-gpt-models':{...third,secondary:win(10080,90,'2026-12-31T23:59:00+08:00')}},stale:true,signedOut:false,error:'Gemini 额度刷新失败：'+'backend unavailable '.repeat(6),reason:'x'}});
