@@ -63,7 +63,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.locator('#notificationCount').innerText(),'1');
  assert.equal(await page.locator('#back').evaluate(()=>renderBackLabel()||document.querySelector('#back').getAttribute('aria-label')),'返回会话列表，1 个会话有新消息');
  await open(1,'a1');
- assert.equal(await shown('#runningSummary'),false,'the CLI page keeps its notifications button hidden');
+ assert.equal(await shown('#runningSummary'),true,'最近 at the top right of a conversation, as on the desktop page');
 
  // No 重命名/分叉 for any tool, and no queue strip: the CLI bridges have no such endpoints.
  const header=async()=>[await shown('#renameThread'),await shown('#forkThread')];

@@ -42,10 +42,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 
  await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
 
- // The tool bar stays; nothing else from the old layout: no running button, refresh button or footer.
+ // The tool bar stays; nothing else from the old layout: no refresh button or footer. 最近 (recent sessions) is in the header.
  assert(await page.locator('#providerSwitch').isVisible(),'the tool bar is shown');
  assert.equal(await page.locator('#providerSwitch [aria-pressed="true"]').getAttribute('data-provider'),'claude','the last tool picked');
- for(const selector of ['#runningSummary','#refresh','.side-foot'])assert.equal(await page.locator(selector).isVisible(),false,selector+' is hidden');
+ for(const selector of ['#refresh','.side-foot'])assert.equal(await page.locator(selector).isVisible(),false,selector+' is hidden');
+ assert.equal(await page.locator('#runningSummary').isVisible(),true,'最近 in the header');
  assert.equal(await page.locator('#empty strong').textContent(),'继续你的工作');
  assert.equal(await page.locator('#threadProject').textContent(),'从左侧打开一条会话');
  assert.equal(await page.title(),'Work Anywhere');
@@ -57,7 +58,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Claude done']);
  assert.equal(await page.locator('#completedTasks .thread-provider').getAttribute('data-provider'),'claude');
  assert.equal(await page.locator('#notificationCount').textContent(),'1');
- assert.equal(await page.locator('#runningLabel').textContent(),'运行中 1');
+ assert.equal(await page.locator('#runningLabel').textContent(),'最近 · 运行 1');
 
  // Below them, only Claude's folders: one group per folder, most recent first.
  assert.deepEqual(await topNames(),['mat_llm','MiniTrading','notes']);
@@ -115,7 +116,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await pickTool('gemini');
  assert.deepEqual(await page.locator('#runningTasks .thread-title').allTextContents(),[]);
  assert.deepEqual(await page.locator('#completedTasks .thread-title').allTextContents(),['Gemini done']);
- assert.equal(await page.locator('#runningLabel').textContent(),'运行中 0');
+ assert.equal(await page.locator('#runningLabel').textContent(),'最近');
  assert.equal(await page.locator('#notificationCount').textContent(),'1');
  assert.equal(await page.locator('#back').textContent(),'‹ 会话 · 1');
  assert.deepEqual(await topNames(),['work-anywhere','notes','blog']);

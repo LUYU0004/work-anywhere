@@ -34,8 +34,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#notificationCount').innerText(),'0');
  assert.equal(await page.locator('#activityItems .done-dot').count(),0);
  await page.evaluate(()=>{projects.push({id:'other',name:'Other project',threads:Array.from({length:6},(_,i)=>({id:'extra'+i,title:'Recent '+i,updated_at:1700000000+i,status:{type:'idle'}}))});completionUnread.extra5='new';renderSidebar()});
- // 近期会话: sessions with news first, then running ones, then the latest five; each says its state in a badge, not a dot.
- assert.deepEqual(await page.locator('#activityItems .thread-title').allTextContents(),['Recent 5','First','Recent 4','Recent 3','Recent 2','Recent 1']);
+ // 近期会话: sessions with news first, then running ones, then the latest ten; each says its state in a badge, not a dot.
+ assert.deepEqual(await page.locator('#activityItems .thread-title').allTextContents(),['Recent 5','First','Recent 4','Recent 3','Recent 2','Recent 1','Recent 0','Second']);
  assert.equal(await page.locator('#activityItems .done-dot').count(),0);
  assert.deepEqual(await page.locator('#activityItems .completion-unread').allTextContents(),['已完成','运行中']);
  assert.equal(await page.locator('#notificationCount').innerText(),'1');assert.equal(await page.locator('#activityTitle').innerText(),'近期会话');
@@ -43,9 +43,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.screenshot({path:'artifacts/activity-popup.png'});
  await page.keyboard.press('Escape');assert.equal(await page.locator('#activityDialog').evaluate(e=>e.open),false);
  await page.evaluate(()=>{projects[0].threads[0].status={type:'idle'};renderSidebar()});
- assert.equal(await page.locator('#runningLabel').innerText(),'运行中 0');
- await page.click('#runningSummary');assert.equal(await page.locator('#activityItems .thread').count(),5);
+ assert.equal(await page.locator('#runningLabel').innerText(),'最近');
+ await page.click('#runningSummary');assert.equal(await page.locator('#activityItems .thread').count(),8);
  assert.equal(await page.locator('#notifications').count(),0);
- assert.deepEqual(errors,[]);console.log('PASS: filtered popups, draft preserved, navigation, read state, latest five across projects, Escape, 320px fit');
+ assert.deepEqual(errors,[]);console.log('PASS: filtered popups, draft preserved, navigation, read state, latest ten across projects, Escape, 320px fit');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

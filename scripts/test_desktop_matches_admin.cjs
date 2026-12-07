@@ -183,6 +183,7 @@ const ADMIN_LIVE='1c726df';
  await page.waitForSelector('#runningTasks');await formNoticed();
  assert.match(await page.locator('#recentTasks .activity-heading').innerText(),/^近期会话 · \d+$/,'his 近期会话, not the CLI 24 小时内');
  assert.deepEqual([await shown('#refresh'),await shown('#runningSummary')],[true,true],'his refresh and notifications stay');
+ assert.equal(await page.locator('#runningLabel').innerText(),'最近 · 运行 1','his notifications button reads 最近 now, as on every page');
  await open(idle);await setUsage(windows(10,85));
  assert.deepEqual(await quota().then(q=>[q.rings.map(r=>r[1]),q.warning,q.cliRings]),[['15','90'],[true,false],0],'his two rings');
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
@@ -251,8 +252,13 @@ const ADMIN_LIVE='1c726df';
    }
    await page.close();return states;
   };
+  // Known, intended differences from his page: 最近 at the top right (the header button and its list of ten, Jonty's
+  // request of 2026-12-08). The header is compared by its texts without that button, the 近期会话 list by its id only.
+  const known=state=>({...state,header:state.header.filter(e=>!e.startsWith('runningSummary ')).map(e=>e.replace(/ -?\d+,-?\d+,\d+,\d+ /,' ')),
+   dialog:state.dialog.map(d=>d.startsWith('activityDialog ')?'activityDialog':d)});
   for(const [shape,listing] of [['desktop_bridge.py',plain],['multi + desktop_ui',multi]])for(const width of [390,1280]){
    const theirs=await capture(admin,listing(),width),mine=await capture(ours,listing(),width);
+   for(const name of Object.keys(theirs)){theirs[name]=known(theirs[name]);mine[name]=known(mine[name])}
    assert.deepEqual(Object.keys(mine),Object.keys(theirs));
    for(const name of Object.keys(theirs)){
     const differs=Object.keys(theirs[name]).filter(key=>JSON.stringify(mine[name][key])!==JSON.stringify(theirs[name][key]));
