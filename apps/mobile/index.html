@@ -125,6 +125,13 @@
     .activity-section{margin-bottom:14px}
     #completedTasks .thread{background:var(--surface)}
     #completedTasks .thread:hover{background:var(--surface-hover)}
+    .followup-row{display:flex;align-items:center;gap:2px;padding-right:6px}
+    .followup-row .thread{flex:1;min-width:0}
+    .followup-label{padding:0 7px;border-radius:999px;background:var(--accent-soft);color:var(--on-accent-soft);font-size:11px;font-weight:600;line-height:18px;white-space:nowrap;flex:none}
+    .thread-project .followup-label{line-height:16px;letter-spacing:0}
+    .followup-label[data-kind="blocked"]{background:var(--warn-soft);color:var(--warn)}
+    .followup-done{flex:none;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
+    @media(hover:hover){.followup-done:hover{background:var(--surface-hover);color:var(--ink)}}
     .sidebar-bottom{flex:none;padding:8px 16px max(12px,env(safe-area-inset-bottom))}
     .settings-button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:10px 12px;font-size:14px}
     .settings-button svg{width:20px;height:20px;flex:none}
@@ -1230,8 +1237,9 @@
     // A row that names its project has room on that line, which leaves the title its width.
     if(thread.desktop_only){const tag=document.createElement('span');tag.className='thread-desktop';tag.textContent='桌面版';tag.title='在 Antigravity 桌面版中创建';(showProject?name.firstChild:meta).append(tag)}
     if(isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent=thread.runtime_phase==='waiting'?'等待执行':'运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');meta.append(label);state='，'+label.textContent}
+    const followup=followupOf(thread);if(followup){const label=document.createElement('span');label.className='followup-label';label.dataset.kind=followup.kind;label.textContent=followupLabels[followup.kind];(showProject?name.firstChild:meta).append(label);state='，'+label.textContent}
     if(meta.childNodes.length)name.append(meta);button.append(name);button.title=thread.title;
-    if(!isRunning(thread)&&completionUnread[thread.id]){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title='任务已结束，尚未查看';button.append(dot);state='，任务已结束，尚未查看'}
+    if(!isRunning(thread)&&completionUnread[thread.id]){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title='任务已结束，尚未查看';button.append(dot);state+='，任务已结束，尚未查看'}
     button.setAttribute('aria-label',thread.title+(thread.desktop_only?'，桌面版':'')+state);
     let hoverTimer=null;
     button.addEventListener('pointerenter',()=>{if(!threadCache.has(thread.id))hoverTimer=setTimeout(()=>prefetchThread(thread.id),70)});
@@ -1250,8 +1258,14 @@
   setInterval(()=>{for(const node of document.querySelectorAll('[data-time]'))node.textContent=relativeTime(Number(node.dataset.time))},60000);
   function byRecent(a,b){return activityTime(b)-activityTime(a)}
   function latestActivity(project){return project.threads.reduce((latest,thread)=>Math.max(latest,activityTime(thread)),0)}
-  // Running and finished-but-unread tasks have their own sections above the projects; list them only there.
-  function listedAbove(thread){return isRunning(thread)||Boolean(completionUnread[thread.id])}
+  // The cloud's judgement of a finished session that still needs the user, {kind, rev}; 完成 on this page hides it
+  // at once (dismissedFollowups, by session: the rev it was given for) while the cloud stores it.
+  const followupLabels={question:'等你回答',confirm:'等你确认',blocked:'出错了',unfinished:'还没做完'},dismissedFollowups=new Map();
+  function followupOf(thread){const followup=thread.followup;return followup&&followupLabels[followup.kind]&&!isRunning(thread)&&dismissedFollowups.get(thread.id)!==followup.rev?followup:null}
+  // 待继续: read sessions that still need the user. Unlike unread ones they stay until 完成 or the next turn.
+  function waitsForUser(thread){return Boolean(followupOf(thread))&&!completionUnread[thread.id]}
+  // Running, finished-but-unread and 待继续 tasks have their own sections above the projects; list them only there.
+  function listedAbove(thread){return isRunning(thread)||Boolean(completionUnread[thread.id])||waitsForUser(thread)}
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
   const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
@@ -1353,13 +1367,13 @@
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
     const entries=visibleThreadEntries();
-    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>completionUnread[thread.id]);
+    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>completionUnread[thread.id]),waiting=entries.filter(({thread})=>waitsForUser(thread)).sort((a,b)=>byRecent(a.thread,b.thread));
     $('runningLabel').textContent='运行中 '+running.length;
     $('runningSummary').setAttribute('aria-label','共 '+running.length+' 个任务正在运行，查看最近会话'+(done.length?'，'+done.length+' 个会话有新消息':''));
     if(query)renderSearchResults(fragment,query);
-    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['已结束 · 未读',done,'completedTasks']]){
+    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['已结束 · 未读',done,'completedTasks'],['待继续',waiting,'followupTasks']]){
       if(!items.length)continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+items.length;section.append(head);
-      for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
+      for(const {project,thread} of items)section.append(items===waiting?followupRow(project,thread):threadButton(project,thread,true));fragment.append(section);
     }
     const {listed,archived}=query?{listed:[],archived:[]}:splitProjects(cliMode()?folderProjects(visibleProjects()):visibleProjects());
     fragment.append(...listed.map(projectGroup));
@@ -1372,6 +1386,18 @@
     renderToolBadges();
   }
   $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').scrollTop=0});
+  // A 待继续 row: the session, and 完成 beside it (a button cannot hold another).
+  function followupRow(project,thread){
+    const row=document.createElement('div'),done=document.createElement('button');row.className='followup-row';
+    done.type='button';done.className='followup-done';done.textContent='完成';done.title='移出待继续';done.setAttribute('aria-label','完成：'+thread.title);
+    done.onclick=()=>void finishFollowup(thread);row.append(threadButton(project,thread,true),done);return row;
+  }
+  // 完成 takes the session off 待继续 first and then tells the cloud; a failed request puts it back.
+  async function finishFollowup(thread){
+    const {rev}=thread.followup,machine=currentMachine;dismissedFollowups.set(thread.id,rev);projectFingerprint='';renderSidebar();
+    try{await api('/api/codex/threads/'+thread.id+'/followup',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rev}),signal:AbortSignal.timeout?.(15000)})}
+    catch{if(dismissedFollowups.get(thread.id)===rev){dismissedFollowups.delete(thread.id);projectFingerprint='';renderSidebar()}showArchiveFailure('标记完成失败，请重试')}
+  }
   // Archiving changes the page first and then tells the cloud; a failed request puts the group back.
   // Only the user's last change to a group settles it: an earlier answer still brings the cloud's other groups.
   let archiveTurn=0,archiveFailureTimer=null;const archiveTurns=new Map();
@@ -1630,7 +1656,7 @@
       // The order among groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
       // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id],t.followup?.kind,t.followup?.rev])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=multiMachine()?machineLabel():data.device;setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
