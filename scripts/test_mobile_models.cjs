@@ -20,7 +20,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#modelSelect').inputValue(),'model-a');
  await page.click('#modelButton');await page.click('#modelOptions [data-value="model-b"]');await page.fill('#reply','test queue');await page.click('#send');
  assert.equal(await page.locator('#confirmDialog select').count(),0);
- await page.check('input[value="queue"]');await page.click('#confirmSend');
+ await page.check('input[name="deliveryMode"][value="queue"]');await page.click('#confirmSend');
  await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
  assert.deepEqual(posts[0],{text:'test queue',confirmed:true,model:'model-b',mode:'queue'});
  assert.equal(await page.locator('#modelSelect').inputValue(),'model-b');

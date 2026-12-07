@@ -35,9 +35,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await page.locator('#modelOptions [role="menuitemradio"]').allTextContents(),['Model A','Model B','Model C']);
  assert.equal(await item('model-a').getAttribute('aria-checked'),'true','the current model is checked');
  assert.equal(await item('model-b').getAttribute('aria-checked'),'false');
- await page.waitForFunction(()=>document.querySelector('#usage .weekly-number'));
- assert.equal(await page.locator('#usageDetail').evaluate(e=>e.childElementCount),0,'no quota rows in the menu');
- assert.equal(await page.locator('#usage .usage-week.warning .weekly-number').innerText(),'15%','85% used leaves 15% on the weekly ring, which warns');
+ // The admin's desktop rings (f60d4e1): 周 and 5H inside hollow rings, the remaining share as the ring's value.
+ await page.waitForFunction(()=>document.querySelector('#usage .weekly-ring'));
+ assert.deepEqual(await page.locator('#usageDetail .usage-row').evaluateAll(rows=>rows.map(r=>r.querySelector('.usage-label').textContent+' '+r.querySelector('.usage-used').textContent)),['5 小时额度 无此限制','周额度 已用 85%'],'the menu details both windows (the admin\'s 1c726df)');
+ assert.deepEqual(await page.locator('#usage .usage-week.warning .weekly-ring').evaluateAll(rings=>rings.map(r=>[r.getAttribute('aria-label'),r.getAttribute('aria-valuenow'),r.innerText])),[['本周剩余额度','15','周']],'85% used leaves 15% on the weekly ring, which warns; the 5-hour window without a number has no ring');
  assert.equal(await page.locator('#modelButton').evaluate(e=>e.classList.contains('quota-warning')),true,'and puts the warning dot on the pill');
 
  await item('model-b').click();

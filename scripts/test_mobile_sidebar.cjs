@@ -50,8 +50,9 @@ const freshListing=()=>({projects:[
  listing=freshListing();
  page=await openPage({viewport:{width:1280,height:900}});
  const groupOpen=name=>page.locator('details.project').filter({has:page.locator('.project-name',{hasText:new RegExp('^'+name+'$')})}).evaluate(e=>e.open);
+ // A finished task last active over a day ago goes back to its project (a recent one would stay in 近期会话 above).
  const finish=async id=>{
-  for(const project of listing.projects)for(const thread of project.threads)if(thread.id===id){thread.status={type:'idle'};thread.runtime_phase='idle';thread.updated_at=Math.floor(Date.now()/1000)}
+  for(const project of listing.projects)for(const thread of project.threads)if(thread.id===id){thread.status={type:'idle'};thread.runtime_phase='idle';thread.updated_at=Math.floor(Date.now()/1000)-2*86400}
   // The list learns the task finished first; reading the open conversation then marks it seen.
   await page.evaluate(()=>queueSync({projects:true}));
   await page.waitForFunction(id=>projects.some(p=>p.threads.some(t=>t.id===id&&t.status?.type==='idle'))&&!document.querySelector('#runningTasks [data-thread-id="'+id+'"]'),id);

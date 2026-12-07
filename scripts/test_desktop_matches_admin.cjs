@@ -1,13 +1,13 @@
 const fs=require('fs'),assert=require('assert'),{execFileSync}=require('child_process');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his live page of 2026-12-07
-// (origin/sync/live-20261207, 104b1c6, merged into main). His bridge comes in two shapes: desktop_bridge.py lists no
-// provider, and his newer bridge lists several tools ('multi') but asks for his page (desktop_ui). Either way: a single
-// weekly ring next to the model and no quota rows in the model menu, no 整理 button in the composer, every send through
-// his confirmation dialog with 整理表达, no 24 小时内 section even for sessions active today, no 运行中发送 setting, his
-// 重命名/分叉 in the conversation header, his queue strip (取消排队/立即执行) above the box, 待回答 for a form to answer,
-// and the composer row as he laid it out. The page is also compared with his, side by side, in both shapes.
-const ADMIN_LIVE='104b1c6';
+// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his commit 1c726df on main
+// (2026-12-08). His bridge comes in two shapes: desktop_bridge.py lists no provider, and his newer bridge lists several
+// tools ('multi') but asks for his page (desktop_ui). Either way: his two rings (周, 5H) with the quota detailed in the
+// model menu, no 整理 button in the composer, sends through his confirmation dialog with 整理表达, his 近期会话 section,
+// no 运行中发送 setting, his 重命名/分叉 in the header, his queue strip (取消排队/立即执行), 待回答 for a form to answer,
+// and none of the CLI rings. The page is also compared with his, side by side, in both shapes: that comparison is the
+// guard; re-pin ADMIN_LIVE when he changes his page.
+const ADMIN_LIVE='1c726df';
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -74,11 +74,10 @@ const ADMIN_LIVE='104b1c6';
  assert.equal(await page.evaluate(()=>cliMode()),false,'a listing without the multi provider is the desktop workspace');
  assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('cli-mode')),false);
 
- // No 24 小时内: no section, and today's sessions stay in their project.
- await page.waitForSelector('#runningTasks');
- assert.equal(await page.evaluate(()=>document.querySelector('#recentTasks')),null,'no 24 小时内 on the desktop workspace');
- await page.locator('.project summary').first().click();
- assert.equal(await page.locator('#projects .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','listed in its project like any other session');
+ // His 近期会话 (44d21b7, 18b697c): today's sessions sit above the projects instead of in them.
+ await page.waitForSelector('#recentTasks');
+ assert.match(await page.locator('#recentTasks .activity-heading').innerText(),/^近期会话 · \d+$/);
+ assert.equal(await page.locator('#recentTasks .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','a session from today is in 近期会话');
  // A question to answer: 待回答 under 未读消息, counted on the notifications, and first in 近期会话.
  await formNoticed();
  assert.equal(await page.locator('#completedTasks .activity-heading').innerText(),'未读消息 · 1');
@@ -90,36 +89,22 @@ const ADMIN_LIVE='104b1c6';
   ['请选择方案:待回答','修复同步问题:运行中','整理首页布局:','需要确认的会话:','回测脚本:'],'news, then running, then the latest');
  await page.click('#activityClose');
 
- // A single weekly ring: what is left of the week; the 5-hour window shows nowhere.
+ // His two rings (0bcf9ce, f60d4e1): 周 and 5H, what is left of each; 20% or less left warns. None of the CLI rings.
  await open(idle);await setUsage(windows(35,62));
- const quota=()=>page.evaluate(()=>{
-  const usage=document.querySelector('#usage'),ring=usage.querySelector('.weekly-ring'),shown=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).display!=='none';
-  return {tag:usage.tagName,role:usage.getAttribute('role'),name:usage.getAttribute('aria-label'),shown:shown(usage),
-   ring:ring&&[ring.getAttribute('role'),ring.getAttribute('aria-label'),ring.getAttribute('aria-valuenow'),ring.style.getPropertyValue('--remaining')],
-   number:usage.querySelector('.weekly-number')?.textContent??null,warning:!!usage.querySelector('.usage-week.warning'),title:usage.title,
-   rings:document.querySelector('#quota').childElementCount,quotaShown:shown(document.querySelector('#quota')),
-   menuRows:document.querySelector('#usageDetail').childElementCount,dot:document.querySelector('#modelButton').classList.contains('quota-warning'),
-   dotShown:getComputedStyle(document.querySelector('#modelButton'),'::after').content!=='none'};
- });
- assert.deepEqual(await quota(),{tag:'DIV',role:'status',name:'本周剩余额度',shown:true,ring:['progressbar','本周剩余额度','38','38%'],number:'38%',warning:false,title:'',
-  rings:0,quotaShown:false,menuRows:0,dot:false,dotShown:false},'the admin\'s weekly ring, and nothing of the CLI rings or menu rows');
- // His warning: 20% or less left of the week; a 5-hour window running low does not count. His page shows no dot on the model.
- await setUsage(windows(95,10));
- assert.deepEqual(await quota().then(q=>[q.number,q.warning,q.dot]),['90%',false,false],'a low 5-hour window does not warn');
+ const quota=()=>page.evaluate(()=>({
+  rings:[...document.querySelectorAll('#usage .weekly-ring')].map(r=>[r.getAttribute('aria-label'),r.getAttribute('aria-valuenow'),r.innerText.trim()]),
+  warning:[...document.querySelectorAll('#usage .usage-week')].map(r=>r.classList.contains('warning')),
+  cliRings:document.querySelector('#quota').childElementCount,menuRows:document.querySelector('#usageDetail').childElementCount}));
+ assert.deepEqual(await quota(),{rings:[['本周剩余额度','38','周'],['5 小时剩余额度','65','5H']],warning:[false,false],cliRings:0,menuRows:2},'his two rings, and the CLI rings stay empty');
  await setUsage(windows(10,85));
- assert.deepEqual(await quota().then(q=>[q.number,q.warning,q.dot,q.dotShown]),['15%',true,true,false],'15% left warns on the ring');
- await setUsage({...windows(10,50),stale:true});
- assert.equal((await quota()).title,'额度为上次读取结果，刷新暂未成功','a stale read in the ring\'s tooltip');
- await setUsage({rateLimitsByLimitId:{codex:{primary:{windowDurationMins:300,usedPercent:20}}}});
- assert.deepEqual(await quota().then(q=>[q.shown,q.ring,q.rings,q.dot]),[false,null,0,false],'no weekly window, no ring');
+ assert.deepEqual((await quota()).warning,[true,false],'15% left of the week warns');
  await setUsage(windows(35,62));
 
- // The model menu lists the models only; the ring is a status, not a button into the menu.
- await page.click('#modelButton');await frames();
- assert.equal(await page.evaluate(()=>document.querySelector('#modelMenu').innerText.replace(/\s+/g,' ').trim()),'模型 GPT-5.5 GPT-5.5 Max','no quota rows in the menu');
- await page.keyboard.press('Escape');
+ // His model menu (1c726df) details the quota under the models; tapping a ring opens it too.
  await page.click('#usage');await frames();
- assert.equal(await page.locator('#modelMenu').isVisible(),false,'tapping the ring opens nothing');
+ assert.equal(await page.locator('#modelMenu').isVisible(),true,'a ring opens the menu');
+ assert.match(await page.evaluate(()=>document.querySelector('#modelMenu').innerText.replace(/\s+/g,' ').trim()),/5 小时额度 已用 35%.*周额度 已用 62%.*GPT-5.5 GPT-5.5 Max/);
+ await page.keyboard.press('Escape');await frames();
 
  // No 整理 in the composer, with or without text, idle or running; the row is the admin's (no fitting).
  const composer=()=>page.evaluate(()=>{const row=document.querySelector('.compose-actions'),tool=document.querySelector('#rewriteDraft');
@@ -196,10 +181,10 @@ const ADMIN_LIVE='104b1c6';
  await start(ours,multi());
  assert.deepEqual(await page.evaluate(()=>[cliMode(),cliBridge(),document.documentElement.className.split(' ').sort().join(' ')]),[true,false,'cli-mode desktop-multi']);
  await page.waitForSelector('#runningTasks');await formNoticed();
- assert.equal(await page.evaluate(()=>document.querySelector('#recentTasks')),null,'no 24 小时内');
+ assert.match(await page.locator('#recentTasks .activity-heading').innerText(),/^近期会话 · \d+$/,'his 近期会话, not the CLI 24 小时内');
  assert.deepEqual([await shown('#refresh'),await shown('#runningSummary')],[true,true],'his refresh and notifications stay');
  await open(idle);await setUsage(windows(10,85));
- assert.deepEqual(await quota().then(q=>[q.number,q.rings,q.menuRows,q.dotShown]),['15%',0,0,false],'his weekly ring');
+ assert.deepEqual(await quota().then(q=>[q.rings.map(r=>r[1]),q.warning,q.cliRings]),[['15','90'],[true,false],0],'his two rings');
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
  assert.equal(await shown('#clear'),true,'his 清空 stays');
  assert.deepEqual([await shown('#renameThread'),await shown('#forkThread')],[true,true]);
@@ -212,7 +197,7 @@ const ADMIN_LIVE='104b1c6';
  await open(gemini);await frames();
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'■ 停止',stop:false},'a stoppable session: an empty box\'s button stops it');
  await page.fill('#reply','继续');await frames();
- assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:true},'with text: 发送, never 排队发送, and 停止 beside it');
+ assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false},'with text: 发送, never 排队发送; his page hides 停止 beside it while typing (4569190)');
  await page.click('#send');
  assert.equal(await page.locator('input[name=deliveryMode][value="queue"]').isChecked(),true,'a running session defaults to 排队执行');
  await page.click('#confirmBack');
@@ -276,6 +261,6 @@ const ADMIN_LIVE='104b1c6';
   }
  }else console.log(`note: ${ADMIN_LIVE} is not in this checkout; skipped the side-by-side comparison`);
  assert.deepEqual(errors,[]);
- console.log('PASS: desktop workspace (no provider, or multi with desktop_ui) is the admin\'s live page: one weekly ring, no menu rows, no 整理 button, the confirmation dialog with 整理表达, no 24 小时内, his 重命名/分叉, queue strip and 待回答'+(admin?`; same as ${ADMIN_LIVE} at 390/1280`:''));
+ console.log('PASS: desktop workspace (no provider, or multi with desktop_ui) is the admin\'s page (1c726df): his two rings and menu rows, no 整理 button, the confirmation dialog with 整理表达, 近期会话, his 重命名/分叉, queue strip and 待回答'+(admin?`; same as ${ADMIN_LIVE} at 390/1280`:''));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
