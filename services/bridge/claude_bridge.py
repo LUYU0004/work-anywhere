@@ -550,8 +550,9 @@ def submit(thread_id, payload, project=None):
 def steer_running_job(thread_id, text, model):
     """Put a message into the thread's running turn, like typing while the CLI works; None when that turn cannot take it.
     Called under LOCK. Claude reads it from the stdin it keeps open; Codex gets turn/steer. agy runs every message it
-    reads as a turn of its own, so Gemini turns take none. The message is kept with the job until the CLI confirms
-    that the turn took it; Codex confirms by answering turn/steer, which the response may wait for (see _confirm)."""
+    reads as a turn of its own, so Gemini turns take none. The message is kept with the job until the CLI shows that
+    the turn took it (Claude replays it, Codex adds its userMessage item); Codex first answers turn/steer, accepting
+    or turning it down, which the response may wait for (see _confirm)."""
     running = next((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id and j['status'] == 'running'), None)
     handle = RUNNING.get(running['id']) if running and not running.get('cancel_requested') else None
     if not handle or not handle.get('steer'):
@@ -739,13 +740,12 @@ def execute(job):
                     answered = steer_calls.pop(event.get('id'), None) if 'method' not in event else None
                     steers_left = bool(steer_calls)
                 if answered:
-                    # Taken into the turn, or turned down (the turn has just ended): then it waits for the next turn.
+                    # Accepted, or turned down (the turn has just ended): then it waits for the next turn. Accepted is
+                    # not yet taken: the turn has the message once its userMessage item comes (below).
                     message_id, confirmed = answered
                     if 'error' in event:
                         with LOCK:
                             requeue_steer(job, message_id)
-                    else:
-                        mark_steer_delivered(job, message_id)
                     confirmed.set()
                     if turn_over and not steers_left:
                         break
@@ -816,7 +816,10 @@ def execute(job):
                 params = event.get('params') or {}
                 if params.get('threadId') not in (None, codex_thread_id):
                     continue  # a subagent's events come on the same connection under its own thread id
-                if method == 'item/started':
+                if method in ('item/started', 'item/completed') and (params.get('item') or {}).get('type') == 'userMessage':
+                    if params['item'].get('clientId'):
+                        mark_steer_delivered(job, params['item']['clientId'])  # the turn took a message sent while it ran
+                elif method == 'item/started':
                     sitem = params.get('item') or {}
                     stype = sitem.get('type')
                     if stype == 'commandExecution':

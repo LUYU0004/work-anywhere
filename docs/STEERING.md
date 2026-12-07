@@ -34,9 +34,9 @@
 
 - `POST /threads/<id>/turns` 新增 `mode: "steer"`（`immediate`、`queue` 不变，旧页面不受影响）。这条会话有正在运行、能接收的任务时，消息送进这一轮，返回 `202 {"status":"steered","job_id":<运行中的任务>,"message_id":…}`；送不进去（Gemini；任务还没开始或正在停止；Claude 已经给出这一轮的 `result`；Codex 还没拿到 turn id 或回答 `no active turn to steer`）就按 `queue` 排队，返回 `{"status":"waiting","steer":"queued","job_id":<新排队任务>}`。会话空闲时 `steer` 和 `immediate` 一样直接开始。
 - Claude：命令行改为 `--input-format stream-json --replay-user-messages`，第一条和之后插入的消息都以 stream-json 行写进 stdin，插入的带上 `uuid`。收到第一个 `result` 就关 stdin（和插入共用一把锁，关了之后的插入一律排队），然后读到进程退出，以最后一个 `result` 为准。Claude 回放（`isReplay`）某条消息即表示这一轮收下了它。
-- Codex：拿到 `turn/start` 的 turn id 后才接收插入，发 `turn/steer`（请求 id 从 100 起）。`POST` 在锁外最多等 5 秒（`STEER_CONFIRM_WAIT`）等 Codex 回答：成功就是 `steered`；报错就把这条改成排队任务，返回 `queued`。`turn/completed` 时如果还有 `turn/steer` 没回答，继续读到它们都有回答再结束。
+- Codex：拿到 `turn/start` 的 turn id 后才接收插入，发 `turn/steer`（请求 id 从 100 起）。`POST` 在锁外最多等 5 秒（`STEER_CONFIRM_WAIT`）等 Codex 回答：成功就回答 `steered`；报错就把这条改成排队任务，返回 `queued`。成功只表示 Codex 接受了：这一轮出现 `clientId` 等于这条消息 id 的 `userMessage` 条目（`item/started` 或 `item/completed`，可能早于 `turn/steer` 的回答）时才算收下；在那之前它和 Claude 还没回放的一样，历史里显示桥接的副本，停止时放回输入框，这一轮结束（失败或完成）时还没出现就改为排队。`turn/completed` 时如果还有 `turn/steer` 没回答，继续读到它们都有回答再结束。
 - 记录：插入的消息立即以 `{"id": message_id, "role": "user"}` 加进会话的 `messages`（页面马上能看到，位置就是发送时），同时记在任务的 `steers` 里（`delivered` / `dropped` / `queued_as`）。历史来自会话文件时，这一轮还没收下的插入消息补在最后；收下以后只出现在会话文件里它被收下的位置（Claude 用同一个 id，见上；Codex 在 rollout 里是普通用户消息）。
-- 结束：Claude 正常结束时它读到的都已处理；失败的任务里没被收下的插入消息改为排队任务（和排队消息一样在下一轮执行）；Codex 没回答的也一样。停止时没被收下的插入消息和排队消息一起按发送顺序放回 `cancelled`（页面会放回输入框），它们的 id 列在 `withdrawn` 里，页面据此去掉对应的气泡。
+- 结束：Claude 正常结束时它读到的都已处理；失败的任务里没被收下的插入消息改为排队任务（和排队消息一样在下一轮执行）；Codex 的任务不论成败，没回答的、接受了但没出现在这一轮的也一样。停止时没被收下的插入消息和排队消息一起按发送顺序放回 `cancelled`（页面会放回输入框），它们的 id 列在 `withdrawn` 里，页面据此去掉对应的气泡。
 
 ## 页面（apps/mobile/index.html）
 
