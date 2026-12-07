@@ -14,7 +14,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   {id:'gemini-notes',name:'notes',provider:'gemini',root:'/home/u/notes',threads:[{...thread(gemini,'Gemini chat',true),provider:'gemini'}]}]};
  const windows={provider:'codex',device:'Windows',projects:[{id:'p1',name:'work',threads:[{...thread(busy,'Busy desktop chat',true),provider:'codex'}]}]};
  const stopped={json:{stopped:'r'.repeat(32),cancelled:[]}};
- let listing=cli,answer=null,stopReply=stopped;
+ let listing=cli,answer=null,stopReply=stopped,hold=null;
  const history={[busy]:[{id:'a1',role:'assistant',text:'进行中的回复'}],[idle]:[{id:'a1',role:'assistant',text:'上一轮的回复'}],[gemini]:[{id:'a1',role:'assistant',text:'Gemini 的回复'}]};
  const openPage=async(init='')=>{
   const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);
@@ -33,6 +33,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
     if(path==='/api/auth/logout')return route.fulfill({json:{}});
     if(path.endsWith('/stop'))return route.fulfill(stopReply);
     const reply=answer?answer(body,path):null;answer=null;
+    if(hold){const wait=hold;hold=null;await wait}
     if(reply)return route.fulfill(reply);
     return route.fulfill({status:202,json:{job_id:String(posts.length).repeat(32),thread_id:path.split('/')[4],status:'waiting'}});
    }
@@ -91,6 +92,17 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.evaluate(id=>threadCache.get(id).messages.some(m=>m.text==='还没被接收的'),busy),false);
  assert.equal(await userBubbles(page,'顺便把测试也跑一遍').count(),1,'one the turn took stays');
  stopReply=stopped;await page.fill('#reply','');
+ // The history can bring it in before the bridge has answered (a Codex turn has to take it first): still one bubble.
+ answer=steered(busy,'m-3');let release;hold=new Promise(resolve=>release=resolve);
+ const sentBefore=posts.length;
+ await page.fill('#reply','历史先到的');await page.click('#send');
+ for(let i=0;posts.length===sentBefore;i++){assert(i<250,'the POST never arrived');await page.waitForTimeout(20)}
+ history[busy]=[...history[busy],{id:'m-3',role:'user',text:'历史先到的'}];
+ await page.evaluate(()=>queueSync({history:true}));
+ await page.waitForFunction(()=>document.querySelector('[data-message-id="m-3"]'));
+ release();
+ await page.waitForFunction(()=>document.querySelector('#reply').value==='');await page.waitForTimeout(100);
+ assert.equal(await userBubbles(page,'历史先到的').count(),1,'no second bubble for a message the history already shows');
 
  // The turn could not take it (it had just ended, or the tool cannot): the bridge queued it, and it shows as queued.
  answer=()=>({status:202,json:{job_id:'q'.repeat(32),thread_id:busy,status:'waiting',steer:'queued'}});
