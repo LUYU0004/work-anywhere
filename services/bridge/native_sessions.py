@@ -690,6 +690,12 @@ def claude_queued_prompt(row):
     attachment = row.get('attachment') if row.get('type') == 'attachment' else None
     if not isinstance(attachment, dict) or attachment.get('type') != 'queued_command' or attachment.get('commandMode', 'prompt') != 'prompt':
         return None
+    # Claude queues what it hands itself the same way (a subagent's report, another session's message, notices):
+    # those are isMeta or come from someone other than a person. Typed ones have no origin, or origin human.
+    origin = attachment.get('origin')
+    kind = origin.get('kind') if isinstance(origin, dict) else None
+    if attachment.get('isMeta') or (kind and kind != 'human'):
+        return None
     text = text_parts(attachment.get('prompt'))
     return (str(attachment.get('source_uuid') or row['uuid']), text[:30000]) if text else None
 
