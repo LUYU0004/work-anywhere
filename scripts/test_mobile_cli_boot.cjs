@@ -40,7 +40,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await cli(),true);
  assert.equal(await page.locator('#refresh').isVisible(),false);
  assert.equal(await page.title(),'Work Anywhere','CLI title before the bridge answers');
- assert.equal(await page.locator('#newButton').innerText(),'＋ 新建会话');
+ assert.equal(await page.locator('#newButton').getAttribute('aria-label'),'新建会话');
  release();
  await page.waitForFunction(()=>projects.length===2);
  await page.click('#newButton');
@@ -61,7 +61,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await cli(),false,'the desktop workspace starts as before');
  assert.equal(await page.locator('#refresh').isVisible(),true);
  assert.equal(await page.title(),'Work Anywhere · Codex');
- assert.equal(await page.locator('#newButton').innerText(),'＋ 新建会话');
+ assert.equal(await page.locator('#newButton').getAttribute('aria-label'),'新建会话');
  release();
  await page.waitForFunction(()=>projects.length===1);
 

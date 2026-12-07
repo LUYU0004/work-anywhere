@@ -1,6 +1,6 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
-// The colour theme is chosen in Settings, applies at once, survives a reload and can follow the system.
+// The colour theme is chosen in Settings, applies at once and survives a reload; the themes are fixed, none follows the system.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
@@ -36,12 +36,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#settingsDialog input[value="gemini-dark"]').isChecked(),true);
  await page.click('#settingsClose');
 
- await page.emulateMedia({colorScheme:'dark'});
- await choose('auto');
- assert.equal(await theme(),'gemini-dark','auto follows a dark system');
- await page.emulateMedia({colorScheme:'light'});
- await page.waitForFunction(()=>document.documentElement.dataset.theme==='gemini-light');
- assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-theme')),'auto');
+ assert.deepEqual(await page.locator('#settingsDialog input[name="theme"]').evaluateAll(list=>list.map(input=>input.value)),['gemini-light','gemini-dark','classic','orange']);
+ await choose('orange');
+ assert.equal(await theme(),'orange');
+ assert.equal(await metaColor(),'#fff3e8');
+ assert.equal(await token('--accent'),'#b8522b');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-theme')),'orange');
 
  await choose('classic');
  assert.equal(await theme(),'classic');
@@ -52,6 +52,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.evaluate(()=>localStorage.setItem('workanywhere-theme','bogus'));
  await page.reload();await page.waitForSelector('.project summary');
  assert.equal(await theme(),'gemini-light','an unknown stored value falls back to the default');
+ await page.evaluate(()=>localStorage.setItem('workanywhere-theme','auto'));
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.reload();await page.waitForSelector('.project summary');
+ assert.equal(await theme(),'gemini-light','a stored auto from before falls back to the default too');
  assert.deepEqual(errors,[]);
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

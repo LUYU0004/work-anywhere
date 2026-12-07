@@ -33,7 +33,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.locator('.project summary').first().click();await page.getByRole('button',{name:'Codex history',exact:true}).click();
  assert.equal(await page.locator('#threadTitle').innerText(),'Codex history');
  assert.equal(await page.locator('#modelSelect option[value="sonnet"]').count(),0);
- await page.click('#back');assert.equal(await page.locator('#newButton').innerText(),'＋ 新建会话');await page.click('#newButton');
+ await page.click('#back');assert.equal(await page.locator('#newButton').getAttribute('aria-label'),'新建会话');await page.click('#newButton');
  assert.equal(await page.locator('#newDialog h2').innerText(),'新建任务');
  assert.deepEqual(await page.locator('#newTool button').evaluateAll(list=>list.map(b=>b.dataset.provider)),['codex','claude'],'tools that are not ready are not offered');
  assert.equal(await page.locator('#newTool [aria-pressed="true"]').getAttribute('data-provider'),'codex','the last tool used is the default');

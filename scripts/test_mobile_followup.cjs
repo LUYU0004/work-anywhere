@@ -48,8 +48,8 @@ const shots='/tmp/wa-followup-shots';
 
  await page.goto('http://workanywhere.test/');await page.waitForSelector('#followupTasks');await frames();
 
- // 正在运行 → 已结束 · 未读 → 待继续 → the projects. A running session never shows its judgement.
- assert.deepEqual(await sections(),['runningTasks:正在运行 · 1','completedTasks:已结束 · 未读 · 1','followupTasks:待继续 · 3']);
+ // 运行中 → 已结束 · 未读 → 待继续 → the projects. A running session never shows its judgement.
+ assert.deepEqual(await sections(),['runningTasks:运行中 · 1','completedTasks:已结束 · 未读 · 1','followupTasks:待继续 · 3']);
  const order=await page.locator('#projects > *').evaluateAll(nodes=>nodes.map(n=>n.id||n.className));
  assert.deepEqual(order.slice(0,3),['runningTasks','completedTasks','followupTasks']);
  assert(order.slice(3).every(name=>name==='project'),'the projects follow');
@@ -70,7 +70,7 @@ const shots='/tmp/wa-followup-shots';
  // Reading an unread session moves it to 待继续 rather than back into its project.
  await page.locator('#completedTasks .thread').click();
  await page.waitForFunction(id=>selectedThread?.id===id&&!completionUnread[id],id(2));await frames();
- assert.deepEqual(await sections(),['runningTasks:正在运行 · 1','followupTasks:待继续 · 4']);
+ assert.deepEqual(await sections(),['runningTasks:运行中 · 1','followupTasks:待继续 · 4']);
  assert.deepEqual(await labels('followupTasks'),['跑测试=出错了','部署到云端之前先确认一下页面上的登录流程=等你回答','发布数据集=等你确认','整理日志=还没做完']);
  // Opening a 待继续 session keeps it there.
  await page.locator('#followupTasks .thread').filter({hasText:'整理日志'}).click();

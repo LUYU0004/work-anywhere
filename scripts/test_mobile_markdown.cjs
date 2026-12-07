@@ -31,7 +31,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.evaluate(()=>loadHistory(false,true));
  assert(await page.evaluate(()=>window.savedMessage===document.querySelector('[data-message-id="a"]')&&document.querySelector('.table-scroll').scrollLeft===90));
  source+='\n\nUpdated reply';await page.evaluate(()=>loadHistory(false,true));
- assert(await page.locator('.markdown').innerText().then(t=>t.includes('Updated reply')));
+ assert(await page.locator('#messages .markdown').innerText().then(t=>t.includes('Updated reply')));
  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedText=text}}}));
  const copyBounds=await page.locator('.copy-message').boundingBox(),replyBounds=await page.locator('.bubble.assistant').boundingBox();assert(Math.abs(copyBounds.x+copyBounds.width-replyBounds.x-replyBounds.width)<2);assert(Math.abs(copyBounds.y-replyBounds.y)<2);
  await page.locator('.copy-message').click();assert.equal(await page.evaluate(()=>window.copiedText),source);assert.equal(await page.locator('.copy-message').getAttribute('aria-label'),'已复制');
