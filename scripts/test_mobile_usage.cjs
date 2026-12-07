@@ -90,7 +90,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await setUsage({rateLimitsByLimitId:{},error:'Codex 额度正在读取'});
  assert.deepEqual([(await view()).hidden,await note()],[false,'Codex 额度正在读取'],'no numbers yet: the box says so');
  await setUsage({},500);
- assert.equal((await view()).title,'额度暂时无法读取，点击刷新重试','a failed read is explained on the whole box');
+ assert.equal((await view()).title,'额度暂时无法读取：boom','a failed read is explained on the whole box, with the reason');
+ assert.equal(await note(),'额度暂时无法读取：boom','and in a visible line');
 
  await setUsage(both(win(300,85,today),win(10080,50,'2026-12-31T23:59:00+08:00')));
  for(const width of [390,320]){

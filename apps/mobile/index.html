@@ -493,7 +493,7 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .quota-inline:hover,.quota-inline[aria-expanded="true"]{background:var(--surface-hover)}.quota-inline:empty{display:none}
 .quota-item{display:inline-flex;align-items:center;gap:4px;color:var(--accent)}.quota-item.warning{color:var(--warn)}.quota-item.refilled,.quota-item.unlimited{color:var(--muted)}
 .quota-ring{width:16px;height:16px;flex:none;border-radius:50%;background:conic-gradient(currentColor var(--used,0%),var(--surface-strong) 0)}.quota-item.unlimited .quota-ring{box-sizing:border-box;background:none;border:1.5px dashed currentColor}
-.quota-label{color:var(--muted)}.quota-value{color:var(--ink-2)}.quota-item.warning .quota-value{color:var(--warn)}
+.quota-label{color:var(--muted)}.quota-value{color:var(--ink-2)}.quota-failed{color:var(--warn)}.quota-item.warning .quota-value{color:var(--warn)}
 .cli-mode:not(.desktop-multi) .compose-actions[data-fit~="labels"] .quota-label,.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-value{display:none}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-inline{padding-left:4px;padding-right:4px}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="quota"] .quota-inline{display:none}
 
 .history,#messages,#live{gap:10px}
@@ -1041,7 +1041,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     configureProvider({provider:selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)});
   }
   function configureProvider(data){
-    agentName=providerNames[data.provider]||'Codex';if(usageData)renderUsage(usageData,data.provider);
+    agentName=providerNames[data.provider]||'Codex';if(usageData)renderUsage(usageData,data.provider);if(usageFailure!==null&&cliBridge())showUsageFailure();
     document.title=cliMode()&&!selectedThread?'Work Anywhere':'Work Anywhere · '+agentName;if(cliMode()&&!$('shell').classList.contains('chat-open'))$('threadProject').textContent='从左侧打开一条会话';
     $('projects').setAttribute('aria-label',cliMode()?'项目和会话':agentName+' 项目和会话');
     $('newDialog').querySelector('h2').textContent=(cliMode()?'新建任务':'新建 '+agentName+' 任务')+(multiMachine()?' · '+machineLabel():'');$('newReview').textContent=cliMode()?'开始执行':'核对任务';$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode());
@@ -1556,7 +1556,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');$('quota').setAttribute('aria-expanded','true');
     focusCheckedModel();
     void loadModels().then(()=>{if(modelMenuOpen()&&!$('modelOptions').contains(document.activeElement))focusCheckedModel()});
-    void loadUsage();
+    void loadUsage(cliBridge()&&usageFailure!==null);
   }
   function closeModelMenu(focusButton){
     if(!modelMenuOpen())return;
@@ -2020,13 +2020,26 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
   }
 
-  let usageCheckedAt=0,usageBusy=false,usageSaid='';
+  let usageCheckedAt=0,usageBusy=false,usageSaid='',usageFailure=null;// the last read's error, null once a read works
   async function loadUsage(force=false){
     if(usageBusy||(!force&&Date.now()-usageCheckedAt<60000))return;
     usageBusy=true;usageCheckedAt=Date.now();
     try{
-      usageData=await api('/api/codex/usage');renderUsage(usageData);
-    }catch(error){if(!error.stale){if(cliBridge())usageNote('额度暂时无法读取，点击刷新重试');else $('usage').title='额度暂时无法读取，点击刷新重试'}}finally{usageBusy=false}
+      usageData=await api('/api/codex/usage');usageFailure=null;renderUsage(usageData);
+    }catch(error){if(!error.stale){usageFailure=error.message||'';if(cliBridge())showUsageFailure();else $('usage').title='额度暂时无法读取，点击刷新重试'}}finally{usageBusy=false}
+  }
+  // CLI workspace: a failed read shows where the quota does. With no reading yet the rings' place says 额度读取失败; old rings stay.
+  // The model menu says it with the reason in a line (the tooltips too), and opening the menu reads again at once (openModelMenu).
+  // The first read starts before the list says which workspace this is: configureProvider shows a failure that came first.
+  function showUsageFailure(){
+    if(!$('quota').querySelector('.quota-item')){
+      const failed=document.createElement('span');failed.className='quota-failed';failed.textContent='额度读取失败';
+      usageSaid='';$('quota').replaceChildren(failed);$('quota').setAttribute('aria-label','额度读取失败，打开模型菜单重新读取');
+    }
+    const box=$('usageDetail'),line=document.createElement('div'),said='额度暂时无法读取'+(usageFailure?'：'+usageFailure:'');line.className='usage-note';
+    line.textContent=(box.querySelector('.usage-row')?'（未能刷新）':'')+said;
+    for(const note of box.querySelectorAll('.usage-note'))note.remove();box.append(line);
+    usageNote(said);
   }
   let hydratedFromSwr=false,bootHistory=null;
   function hydrateFromCache(){

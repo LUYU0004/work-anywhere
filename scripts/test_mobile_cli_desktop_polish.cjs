@@ -15,7 +15,7 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
 
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
- const errors=[];
+ const errors=[];let usageFails=false,usageHits=0;
  // A fresh context per page: no storage leaks from one workspace into the next.
  const open=async(options,listing=cliListing())=>{
   const context=await browser.newContext(options),page=await context.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
@@ -26,6 +26,7 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
    if(path==='/api/codex/projects')return route.fulfill({json:listing});
    if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'}]}});
+   if(path==='/api/codex/usage'&&(usageHits++,usageFails))return route.fulfill({status:500,json:{error:'boom'}});
    if(path==='/api/codex/usage')return route.fulfill({json:{usageByProvider:{claude:{rateLimitsByLimitId:{0:{limitName:'Claude',primary:{windowDurationMins:300,usedPercent:35,resetsAt:now+7200},secondary:{windowDurationMins:10080,usedPercent:82,resetsAt:now+3*86400}}}}}}});
    // Enough history to scroll: forty short turns, the last answer a1.
    if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[...Array.from({length:40},(_,k)=>[{id:'u'+k,role:'user',text:'第 '+k+' 轮的问题'},{id:'a'+(k+2),role:'assistant',phase:'final_answer',text:'第 '+k+' 轮的回答\n\n- 一\n- 二'}]).flat(),{id:'u1',role:'user',text:'你好'},{id:'a1',role:'assistant',phase:'final_answer',text:'好的'}],next_cursor:null}});
@@ -118,7 +119,27 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
   assert.deepEqual(await hoverLook(page,['details.project > summary']),{'details.project > summary':true},'the desktop workspace is unchanged on a touch screen');
   await page.context().close();
 
+  // 6. A failed first quota read shows where the rings would be (the reason in the tooltip) and in the model menu; opening the
+  // menu reads again at once instead of after the usual minute. A failure after a good read keeps the rings and says so in the menu.
+  for(const options of [phone,{viewport:{width:1280,height:900}}]){
+   usageFails=true;usageHits=0;
+   page=await open(options);await page.waitForFunction(()=>usageCheckedAt&&!usageBusy);await openRunning(page);
+   const quota=()=>page.evaluate(()=>{const q=document.getElementById('quota'),r=q.getBoundingClientRect();return {text:q.innerText.replace(/\s+/g,' ').trim(),shown:r.width>0&&r.height>0,rings:q.querySelectorAll('.quota-item').length,title:q.title}});
+   assert.deepEqual(await quota(),{text:'额度读取失败',shown:true,rings:0,title:'额度暂时无法读取：boom'},`at ${options.viewport.width}px a failed first read says so in place of the rings`);
+   const hits=usageHits;usageFails=false;
+   await page.click('#quota');await page.waitForFunction(()=>document.querySelectorAll('#quota .quota-item').length===2);
+   assert.equal(usageHits,hits+1,'opening the menu reads the quota again at once');
+   assert.equal(await page.locator('#usageDetail .usage-row').count(),2,'and the menu shows the reading');
+   assert.equal((await quota()).title.includes('额度暂时无法读取'),false,'the failure note goes once a read works');
+   await page.keyboard.press('Escape');
+   usageFails=true;await page.evaluate(()=>loadUsage(true));await page.waitForFunction(()=>!usageBusy);
+   assert.equal((await quota()).rings,2,'a later failure keeps the rings');
+   assert.equal(await page.locator('#usageDetail .usage-note').textContent(),'（未能刷新）额度暂时无法读取：boom','and says so in the menu');
+   await page.context().close();
+  }
+  usageFails=false;
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap');
+  console.log('PASS: CLI workspace on a computer: phone-wide list; a tool that is out says 待登录/未接入 on its button; 回到最新 sits above the composer; no sticky hover after a tap; a failed quota read shows and is retried on open');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});
