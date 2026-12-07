@@ -1,8 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// On a phone the user often sends a reply and wants to go straight back to the session list. A reply goes through the
-// confirmation dialog, which stays until the bridge answers: a failure shows there with the text kept, so nothing
-// is lost behind the user's back and the list has nothing to report.
+// On a phone the user often sends a reply and goes straight back to the session list.
+// If that send then fails, the list says so, and the session gets its unsent text back.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -36,16 +35,14 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const thread=id=>page.locator(`#projects .thread[data-thread-id="${id}"]`);
  const holdNextPost=()=>{let release;hold=new Promise(resolve=>release=resolve);return release};
  const posted=async count=>{for(let i=0;posts.length<count;i++){assert(i<250,'the POST never arrived');await page.waitForTimeout(20)}};
- const confirmOpen=()=>page.evaluate(()=>document.querySelector('#confirmDialog').open);
- const confirmSend=async()=>{await page.waitForFunction(()=>document.querySelector('#confirmDialog').open);await page.click('#confirmSend')};
- // Send from a session and try to go back to the list before the bridge answers.
- const sendAndTryBack=async(id,text,error)=>{
+ // Send from a session and go back to the list before the bridge answers.
+ const sendAndGoBack=async(id,text,error)=>{
   await thread(id).click();await page.waitForSelector('#composerWrap:not(.hidden)');
   const release=holdNextPost(),sent=posts.length;failNext=error;
-  await page.fill('#reply',text);await page.click('#send');await confirmSend();
+  await page.fill('#reply',text);await page.click('#send');
   await posted(sent+1);
-  await assert.rejects(page.click('#back',{timeout:300}),'the list cannot be reached while the reply is on its way');
-  assert.equal(await confirmOpen(),true);
+  await page.click('#back');
+  assert.equal(await page.locator('#projects').isVisible(),true,'the session list is showing');
   return release;
  };
  const failure=page.locator('#sendFailure');
@@ -55,44 +52,61 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.locator('#projects details.project > summary').click();
  assert.equal(await failure.isVisible(),false);
 
- // The send fails: the dialog says why and still holds the text.
- let release=await sendAndTryBack(idle,'手机上写的回复','电脑暂时连不上');
+ // The send fails while the list is showing: the list says so and names the session.
+ let release=await sendAndGoBack(idle,'手机上写的回复','电脑暂时连不上');
  release();
- await page.waitForSelector('#rewriteError:not(.hidden)');
- assert.equal(await page.locator('#rewriteError').innerText(),'发送失败：电脑暂时连不上');
- assert.equal(await page.inputValue('#confirmText'),'手机上写的回复');
- // Going back to edit leaves the text in the box, and sending it again works.
- await page.click('#confirmBack');
+ await failure.waitFor({state:'visible'});
+ assert.equal(await failure.innerText(),'发送失败：电脑暂时连不上（会话「Idle chat」）。点这里回到这条会话，内容还在。');
+ // Tapping it opens that session with the text back in the box and the reason above it.
+ await failure.click();
+ await page.waitForSelector('#composerWrap:not(.hidden)');
+ assert.equal(await page.locator('#threadTitle').innerText(),'Idle chat');
  assert.equal(await page.inputValue('#reply'),'手机上写的回复');
- let before=posts.length;await page.click('#send');await confirmSend();
- await posted(before+1);
- assert.deepEqual(posts.at(-1).body,{text:'手机上写的回复',confirmed:true,model:'sonnet',mode:'queue'});
- await page.waitForFunction(()=>document.querySelector('#reply').value===''&&!document.querySelector('#confirmDialog').open);
+ assert.equal(await page.locator('#composeError').innerText(),'发送失败：电脑暂时连不上');
  await page.click('#back');
- assert.equal(await failure.isVisible(),false,'the list has nothing to report');
+ assert.equal(await failure.isVisible(),false,'the notice is gone once its session was opened');
+ // And sending it again works.
+ await thread(idle).click();
+ assert.equal(await page.inputValue('#reply'),'','the text comes back once, not on every visit');
+ assert.equal(await page.locator('#composeError').isVisible(),false);
 
- // A send that goes through closes the dialog, and the list shows no notice.
- release=await sendAndTryBack(idle,'这条会成功',null);
+ // Opening the session from the list instead of the notice also brings the text back.
+ await page.click('#back');
+ release=await sendAndGoBack(idle,'第二条回复','会话不存在');
  release();
- await page.waitForFunction(job=>job in trackedJobs,String(posts.length).repeat(32));
- await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
+ await failure.waitFor({state:'visible'});
+ await thread(idle).click();
+ assert.equal(await page.inputValue('#reply'),'第二条回复');
+ assert.equal(await page.locator('#composeError').innerText(),'发送失败：会话不存在');
+ const before=posts.length;await page.click('#send');
+ await posted(before+1);
+ assert.deepEqual(posts.at(-1).body,{text:'第二条回复',confirmed:true,model:'sonnet',mode:'queue'});
+ await page.waitForFunction(()=>document.querySelector('#reply').value==='');
  await page.click('#back');
  assert.equal(await failure.isVisible(),false);
 
- // Leaving after a failure: the error was shown in the dialog, so the list does not repeat it,
- // and another session's box is not touched.
- release=await sendAndTryBack(idle,'给空闲会话的','任务内容为空或过长');
+ // A send that goes through after leaving shows no notice.
+ release=await sendAndGoBack(idle,'这条会成功',null);
  release();
- await page.waitForSelector('#rewriteError:not(.hidden)');
- assert.equal(await page.locator('#rewriteError').innerText(),'发送失败：任务内容为空或过长');
- await page.click('#confirmBack');await page.click('#back');
- assert.equal(await failure.isVisible(),false,'the error was already shown in the dialog');
- await thread(other).click();
- assert.equal(await page.inputValue('#reply'),'');
- assert.equal(await page.locator('#composeError').isVisible(),false);
+ await page.waitForFunction(job=>job in trackedJobs,String(posts.length).repeat(32));
+ assert.equal(await failure.isVisible(),false);
+
+ // Failing while another session is open: the error shows in that session's box, naming the session it was for,
+ // and the text returns to its own session.
+ release=await sendAndGoBack(idle,'给空闲会话的','任务内容为空或过长');
+ await thread(other).click();await page.fill('#reply','另一条的草稿');
+ release();
+ await page.waitForSelector('#composeError:not(.hidden)');
+ assert.equal(await page.locator('#composeError').innerText(),'发送失败：任务内容为空或过长（会话「Idle chat」）');
+ assert.equal(await page.inputValue('#reply'),'另一条的草稿');
+ await page.click('#back');
+ assert.equal(await failure.isVisible(),false,'the error was already shown in the open session');
+ await thread(idle).click();
+ assert.equal(await page.inputValue('#reply'),'给空闲会话的');
+ assert.equal(await page.locator('#composeError').innerText(),'发送失败：任务内容为空或过长');
 
  assert.deepEqual(dialogs,[],'no browser dialogs');
  assert.deepEqual(errors,[]);
- console.log('PASS: a reply that fails says so in the dialog, which holds the text until the bridge answers');
+ console.log('PASS: a send that fails after going back to the list is reported there, and its session gets the text back');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

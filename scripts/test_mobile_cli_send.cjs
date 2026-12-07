@@ -1,7 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// On the CLI workspace (bridge reports provider 'multi') a reply goes through the confirmation dialog, where the draft
-// can be rewritten: queued by default, and errors show in the dialog instead of alert(). New tasks start without it.
+// On the CLI workspace (bridge reports provider 'multi') the composer sends straight away:
+// no confirmation dialog, always queued, and errors show above the box instead of alert().
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -44,19 +44,13 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.waitForFunction(()=>projects.length>0);
  await open(idle);await page.waitForSelector('[data-message-id="a1"]');
 
- // Reply to an idle session: the dialog opens set to queue, and confirming sends it with the session's model.
- const confirmSent=async()=>{await page.waitForFunction(()=>document.querySelector('#confirmDialog').open);await page.click('#confirmSend')};
+ // Reply to an idle session: no dialog, queued, confirmed, with the session's model.
  assert.equal(await page.locator('#send').innerText(),'发送');
  assert.equal(await page.locator('#clear').isVisible(),false,'the CLI composer has no clear button');
  assert.equal(await page.locator('#jobStatus').innerText(),'Enter 发送，Shift+Enter 换行。');
  await page.fill('#reply','把测试也跑一遍');await page.click('#send');
- assert.equal(await confirmOpen(),true,'sending opens the confirmation dialog');
- assert.equal(posts.length,0,'nothing is sent before it is confirmed');
- assert.equal(await page.inputValue('#confirmText'),'把测试也跑一遍');
- assert.equal(await page.locator('input[name=deliveryMode]:checked').inputValue(),'queue');
- await page.click('#confirmSend');
  await page.waitForFunction(()=>[...document.querySelectorAll('#messages .bubble.user')].some(n=>n.textContent.includes('把测试也跑一遍')));
- await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
+ assert.equal(await confirmOpen(),false,'sending never opens the confirmation dialog');
  assert.equal(posts.length,1);
  assert.equal(posts[0].path,'/api/codex/threads/'+idle+'/turns');
  assert.deepEqual(posts[0].body,{text:'把测试也跑一遍',confirmed:true,model:'sonnet',mode:'queue'});
@@ -77,7 +71,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.fill('#reply','等终端跑完再发');await page.locator('#reply').press('Enter');
  await page.waitForTimeout(100);
  assert.equal(posts.length,sentBefore,'Enter sends nothing either');
- assert.equal(await confirmOpen(),false,'nor opens the dialog');
  assert.equal(await page.inputValue('#reply'),'等终端跑完再发','the text stays in the box');
  // Once the terminal run ends, the next refresh turns the button back on.
  Object.assign(listing.projects[0].threads[2],{status:{type:'idle'},runtime_phase:'idle',external_active:false});
@@ -94,57 +87,56 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.locator('#send').innerText(),'■ 停止');
  assert.equal(await page.locator('#terminalNote').isVisible(),false);
 
- // A rejected send keeps the text and explains why in the dialog, without alert().
+ // A rejected send keeps the text and explains why above the box, without alert().
  failNext='这条会话正在本机工具中运行，请等待完成后再续聊';
- await page.fill('#reply','再试一次');await page.locator('#reply').press('Enter');await confirmSent();
- await page.waitForSelector('#rewriteError:not(.hidden)');
- assert.equal(await page.locator('#rewriteError').innerText(),'发送失败：这条会话正在本机工具中运行，请等待完成后再续聊');
- assert.equal(await confirmOpen(),true,'the dialog stays open');
- assert.equal(await page.inputValue('#confirmText'),'再试一次');
+ await page.fill('#reply','再试一次');await page.locator('#reply').press('Enter');
+ await page.waitForSelector('#composeError:not(.hidden)');
+ assert.equal(await page.locator('#composeError').innerText(),'发送失败：这条会话正在本机工具中运行，请等待完成后再续聊');
+ assert.equal(await page.inputValue('#reply'),'再试一次');
  assert.equal(posts.at(-1).body.mode,'queue');
  assert.deepEqual(dialogs,[],'no browser dialogs');
- await page.locator('#confirmText').press('End');await page.keyboard.type('！');
- assert.equal(await page.locator('#rewriteError').isVisible(),false,'typing clears the error');
- await page.click('#confirmBack');
- assert.equal(await page.inputValue('#reply'),'再试一次！','going back to edit keeps the text, edits included, in the box');
- await page.fill('#reply','');
+ await page.locator('#reply').press('End');await page.keyboard.type('！');
+ assert.equal(await page.locator('#composeError').isVisible(),false,'typing clears the error');
 
- // While a reply is on its way the dialog stays modal: it cannot be closed and the rest of the page cannot be used,
- // so the reply cannot be taken for another session's or for a new task. Once accepted it shows in its session.
+ // Opening another session while a reply is still being sent: the reply goes to the session it was written in,
+ // and the session now open keeps its draft and shows nothing of it.
  await open(idle);
  let release=holdNextPost(),sent=posts.length;
- await page.fill('#reply','只发给空闲会话');await page.click('#send');await confirmSent();
+ await page.fill('#reply','只发给空闲会话');await page.click('#send');
  await posted(sent+1);
- assert.equal(await page.evaluate(()=>document.querySelector('#confirmDialog').matches(':modal')),true);
- assert.equal(await page.locator('#confirmSend').isDisabled(),true);
- assert.equal(await page.locator('#confirmBack').isDisabled(),true);
- await page.keyboard.press('Escape');
- assert.equal(await confirmOpen(),true,'Escape does not close it while sending');
- await assert.rejects(page.click('#newButton',{timeout:300}),'the page behind the dialog cannot be used');
+ await open(busy);await page.fill('#reply','忙碌会话的草稿');
  release();
  await page.waitForFunction(job=>job in trackedJobs,String(sent+1).repeat(32));
- await page.waitForFunction(()=>!document.querySelector('#confirmDialog').open);
  assert.equal(posts.at(-1).path,'/api/codex/threads/'+idle+'/turns');
- assert.equal(await page.locator('#threadTitle').innerText(),'Idle chat');
- assert((await page.locator('#messages .bubble.user').allTextContents()).some(text=>text.includes('只发给空闲会话')),'the message shows in its session');
- assert.equal(await page.inputValue('#reply'),'');
- assert.equal(await page.evaluate(()=>pending),null,'a sent reply leaves nothing pending');
- await open(busy);
- assert(!(await shownTexts()).some(text=>text.includes('只发给空闲会话')),'another session shows nothing of it');
-
- // If that send fails, the error shows in the still-open dialog, which still holds the text.
+ assert.equal(await page.locator('#threadTitle').innerText(),'Busy chat');
+ assert.equal(await page.inputValue('#reply'),'忙碌会话的草稿','the open session keeps its draft');
+ assert(!(await shownTexts()).some(text=>text.includes('只发给空闲会话')),'the other session\'s message is not shown here');
+ assert(!(await shownTexts()).some(text=>text.includes('任务已收到')),'nor its job status');
  await open(idle);
+ assert((await page.locator('#messages .bubble.user').allTextContents()).some(text=>text.includes('只发给空闲会话')),'going back shows the message');
+
+ // If that send fails, the error still shows, naming the session it was meant for.
  release=holdNextPost();sent=posts.length;failNext='这条会话正在本机工具中运行，请等待完成后再续聊';
- await page.fill('#reply','又一条给空闲会话');await page.click('#send');await confirmSent();
+ await page.fill('#reply','又一条给空闲会话');await page.click('#send');
  await posted(sent+1);
+ await open(busy);await page.fill('#reply','忙碌会话的草稿');
  release();
- await page.waitForSelector('#rewriteError:not(.hidden)');
- assert.equal(await page.locator('#rewriteError').innerText(),'发送失败：这条会话正在本机工具中运行，请等待完成后再续聊');
- assert.equal(await page.inputValue('#confirmText'),'又一条给空闲会话');
- await page.click('#confirmBack');
- assert.equal(await page.inputValue('#reply'),'又一条给空闲会话');
- await page.fill('#reply','');
- await open(busy);
+ await page.waitForSelector('#composeError:not(.hidden)');
+ assert.equal(await page.locator('#composeError').innerText(),'发送失败：这条会话正在本机工具中运行，请等待完成后再续聊（会话「Idle chat」）');
+ assert.equal(await page.inputValue('#reply'),'忙碌会话的草稿');
+
+ // A new task submitted while a reply is still being sent is not taken for that reply.
+ release=holdNextPost();sent=posts.length;
+ await page.fill('#reply','回复还在路上');await page.click('#send');
+ await posted(sent+1);
+ await page.click('#newButton');await page.fill('#newTask','另起一个任务');await page.click('#newReview');
+ assert.equal(await page.evaluate(()=>pending),null,'a submission that was not sent leaves nothing pending');
+ release();
+ await page.waitForFunction(job=>job in trackedJobs,String(sent+1).repeat(32));
+ assert.equal(posts.length,sent+1);
+ assert.equal(await page.locator('#threadTitle').innerText(),'Busy chat','the reply shows as a reply, not as a new task');
+ assert((await page.locator('#messages .bubble.user').allTextContents()).some(text=>text.includes('回复还在路上')));
+ await page.click('#newCancel');
  assert.deepEqual(dialogs,[],'no browser dialogs');
 
  // New task: pick tool, project and model in one dialog, then start without a confirmation step.
@@ -230,6 +222,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.click('#newCancel');
  assert.deepEqual(dialogs,[],'no browser dialogs');
  assert.deepEqual(errors,[]);
- console.log('PASS: CLI replies go through the confirmation dialog, queued by default, with errors in the dialog; new tasks pick tool, project and model in one step');
+ console.log('PASS: CLI composer sends without confirmation, always queues, labels queued sends, shows errors inline; new tasks pick tool, project and model in one step');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -78,7 +78,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // Another continuation can still be started on purpose.
  await open(desk);
  await page.fill('#reply','换个方向再试');await page.click('#send');
- await page.waitForFunction(()=>document.querySelector('#confirmDialog').open);await page.click('#confirmSend');
  await page.waitForFunction(()=>document.querySelector('#threadTitle').textContent==='新任务执行中');
  assert.equal(posts.length,1);
  assert.equal(posts[0].path,'/api/codex/projects/'+project+'/threads');

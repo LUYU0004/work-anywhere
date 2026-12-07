@@ -25,7 +25,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  });
  await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length>0);
  await page.evaluate(id=>{const f=findThread(id);return openThread(f.project,f.thread)},idle);
- const send=async text=>{await page.fill('#reply',text);await page.click('#send');await page.waitForFunction(()=>document.querySelector('#confirmDialog').open);await page.click('#confirmSend');await page.waitForFunction(()=>document.querySelector('#reply').value===''&&!document.querySelector('#confirmDialog').open)};
+ const send=async text=>{await page.fill('#reply',text);await page.click('#send');await page.waitForFunction(()=>document.querySelector('#reply').value==='')};
  const notices=()=>page.locator('#live .bubble').allTextContents();
 
  // Never ran: the message comes back, with the reason.
