@@ -1476,6 +1476,27 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(process.closed)
         self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
 
+    def test_a_codex_turn_ends_soon_after_turn_completed_even_if_a_steer_request_goes_unanswered(self):
+        b = self.bridge
+        b.STEER_ANSWER_WAIT = 0.3
+        tid, job = self._codex_job()
+        # The turn ends as the message arrives, and Codex (which stays up for more requests) never answers it.
+        process, out, sent = self._live_codex(lambda request, out: out.put({'method': 'turn/completed', 'params': {
+            'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}}))
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self.addCleanup(lambda: (out.put(None), worker.join(5)))
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            started = time.monotonic()
+            answer = self.submit(tid, text='Also say BANANA', mode='steer')
+            worker.join(3)
+            self.assertFalse(worker.is_alive(), 'the task waited on for an answer that never came')
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual((answer['status'], answer.get('steer')), ('waiting', 'queued'))
+        self.assertEqual([j['input_text'] for j in b.STATE['jobs'].values() if j['status'] == 'waiting'], ['Also say BANANA'])
+
     def test_a_turn_that_cannot_take_a_message_queues_it(self):
         b = self.bridge
         # An idle session just starts a turn.

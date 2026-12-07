@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import signal
 import sqlite3
@@ -41,6 +42,7 @@ GEMINI_SIGN_IN = 'Gemini 未登录，请在这台电脑上运行 agy 登录后�
 GEMINI_LOGIN_HINT = re.compile(r"run 'agy' to log in|please sign in", re.I)
 STOP_GRACE = 10  # seconds a stopped task gets to exit before it is killed
 STEER_CONFIRM_WAIT = 5  # seconds a message sent into a running Codex turn waits for Codex to take it
+STEER_ANSWER_WAIT = 3  # seconds a Codex task whose turn is over still waits for answers to turn/steer
 # job id -> {'process': Popen, 'interrupt': callable or None, 'steer': callable or None}, for stopping a task and
 # for putting a message into its turn
 RUNNING = {}
@@ -739,7 +741,7 @@ def execute(job):
             steer_lock = threading.Lock()  # held while a steer is written, so none goes to the stdin closed below
             calls_lock = threading.Lock()  # for steer_state and steer_calls; never held while writing
             steer_state = {'open': False, 'next': 100}  # turn/steer request ids start above the fixed ones
-            turn_over = False
+            answers_due = None  # once the turn is over: until when Codex's answers to turn/steer are waited for
             def steer(text, message_id):
                 # The same turn/steer the official clients send for a message typed while Codex works. Codex answers
                 # at once (in the loop below), and the steer request waits for that answer.
@@ -769,7 +771,27 @@ def execute(job):
                     send_rpc({'id': 2, 'method': 'thread/resume', 'params': params})
                 else:
                     send_rpc({'id': 2, 'method': 'thread/start', 'params': params})
-            for line in process.stdout:
+            # Codex's output is read on a thread of its own, so the wait for answers to turn/steer can end: the
+            # app-server stays up for more requests once the turn is over.
+            codex_out = queue.Queue()
+            def read_codex():
+                try:
+                    for out_line in process.stdout:
+                        codex_out.put(out_line)
+                except (OSError, ValueError):
+                    pass
+                codex_out.put(None)
+            threading.Thread(target=read_codex, daemon=True).start()
+            def codex_lines():
+                while True:
+                    try:
+                        line = codex_out.get(timeout=None if answers_due is None else max(0, answers_due - time.monotonic()))
+                    except queue.Empty:
+                        return  # unanswered in time: the task ends, and those messages wait for the next turn
+                    if line is None:
+                        return
+                    yield line
+            for line in codex_lines():
                 try:
                     event = json.loads(line)
                 except ValueError:
@@ -792,7 +814,7 @@ def execute(job):
                         with LOCK:
                             requeue_steer(job, message_id)
                     confirmed.set()
-                    if turn_over and not steers_left:
+                    if answers_due is not None and not steers_left:
                         break
                     continue
                 if event.get('id') == 1:
@@ -933,7 +955,7 @@ def execute(job):
                         steers_left = bool(steer_calls)
                     if not steers_left:
                         break
-                    turn_over = True  # read on until Codex has answered the steer requests still out
+                    answers_due = time.monotonic() + STEER_ANSWER_WAIT  # read on until Codex has answered the steer requests still out
                     continue
                 elif method == 'error' and not params.get('willRetry'):
                     err_obj = params.get('error') or params
