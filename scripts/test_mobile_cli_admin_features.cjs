@@ -35,9 +35,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   if(path==='/api/codex/usage')return route.fulfill({json:usage});
   if(request.method()==='POST'){
    const body=JSON.parse(request.postData()||'null');posts.push({path,body});
-   if(path.endsWith('/stop'))return route.fulfill({json:{stopped:null,cancelled:['排队的话']}});
+   if(path.endsWith('/stop')){history[id(1)]=history[id(1)].filter(m=>!m.id.startsWith('c'));return route.fulfill({json:{stopped:null,cancelled:['排队的话']}})}
    // As claude_bridge.py: a message sent while the turn runs waits (mode 'queue'); its rename/fork/cancel/run do not exist.
    if(/\/(rename|fork|cancel|run)$/.test(path))return route.fulfill({status:404,json:{error:'Not found'}});
+   // claude_bridge.py lists a waiting job in the session's history until it runs.
+   if(body.mode==='queue')history[id(1)].push({id:'c'.repeat(32)+':user',role:'user',text:body.text},{id:'c'.repeat(32)+':waiting',role:'system',text:'任务已收到，等待执行'});
    return route.fulfill({status:202,json:{job_id:'c'.repeat(32),thread_id:path.split('/')[4],status:'waiting'}});
   }
   if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:history[path.split('/')[4]]||[{id:'a1',role:'assistant',text:'回复'}],next_cursor:null}});
@@ -80,8 +82,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.waitForFunction(()=>document.querySelector('#reply').value==='');
  assert.deepEqual(posts.at(-1),{path:`/api/codex/threads/${id(1)}/turns`,body:{text:'排队的话',confirmed:true,model:'default',mode:'queue'}},'sent straight away, no dialog');
  assert.equal(await page.evaluate(()=>document.querySelector('#confirmDialog').open),false);
- assert.match(await page.locator('#messages').innerText(),/排队的话/,'the queued message is in the conversation');
- assert.match(await page.locator('#live').innerText(),/任务已收到，等待执行/);
+ await page.waitForFunction(()=>/排队的话[\s\S]*任务已收到，等待执行/.test(document.querySelector('#history').innerText),null,{timeout:5000});
+ assert.equal(await page.locator('#history .bubble.user').filter({hasText:'排队的话'}).count(),1,'the queued message is in the conversation, once');
  assert.equal(await shown('#queuedInstructions'),false,'no queue strip');
  assert.equal(await page.locator('#queuedInstructions .queued-instruction').count(),0);
  // ■ 停止 (the empty box's button) takes the queued message back into the box.
