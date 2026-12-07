@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
@@ -2419,6 +2420,54 @@ class BridgeTests(unittest.TestCase):
         finally:
             b.unsubscribe_events(clsub)
 
+    def test_relay_routes_reach_the_relay_list(self):
+        """Settings add and drop internal-network devices; /relay/<id>/... goes to the device; /projects lists them."""
+        b = self.bridge
+        calls = []
+
+        class Stub:
+            items = {}
+            def listing(self, detail=False):
+                return [{'id': '130', 'label': '130', 'online': True, **({'address': 'u@h'} if detail else {})}] if self.items else []
+            def add(self, label, address):
+                calls.append(('add', label, address))
+                if address == 'bad':
+                    raise b.relays.RelayError('地址格式应为 用户名@地址')
+                self.items = {'130': {}}
+                return self.listing(True)[0]
+            def remove(self, relay_id):
+                calls.append(('remove', relay_id))
+                found, self.items = bool(self.items), {}
+                return found
+            def proxy(self, handler, method):
+                calls.append(('proxy', method, handler.path))
+                handler.send_json(200, {'via': 'relay'})
+        b.RELAYS = Stub()
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def call(path, body=None):
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}' + path, data=None if body is None else json.dumps(body).encode(),
+                                         headers={'X-Voiceide-Bridge-Token': 'test-token', **({'Content-Type': 'application/json'} if body is not None else {})})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.load(exc)
+        self.assertNotIn('relays', call('/projects')[1], 'no relays, no field')
+        self.assertEqual(call('/relays', {'label': '130', 'address': 'bad'}), (400, {'error': '地址格式应为 用户名@地址'}))
+        self.assertEqual(call('/relays', {'label': 130}), (400, {'error': '请填写名称和地址'}))
+        code, data = call('/relays', {'label': '130', 'address': 'u@h'})
+        self.assertEqual((code, data['relay']['id']), (200, '130'))
+        self.assertEqual(call('/projects')[1]['relays'], [{'id': '130', 'label': '130', 'online': True}])
+        self.assertEqual(call('/relays'), (200, {'relays': [{'id': '130', 'label': '130', 'online': True, 'address': 'u@h'}]}))
+        self.assertEqual(call('/relay/130/projects?x=1'), (200, {'via': 'relay'}))
+        self.assertEqual(call('/relay/130/threads/abc/turns', {'text': 'hi'}), (200, {'via': 'relay'}))
+        self.assertEqual(call('/relays/130/remove', {}), (200, {'relays': []}))
+        self.assertEqual(call('/relays/130/remove', {}), (404, {'error': '没有这台内网设备'}))
+        self.assertEqual(calls, [('add', '130', 'bad'), ('add', '130', 'u@h'), ('proxy', 'GET', '/relay/130/projects?x=1'),
+                                 ('proxy', 'POST', '/relay/130/threads/abc/turns'), ('remove', '130'), ('remove', '130')])
 
 if __name__ == '__main__':
     unittest.main()

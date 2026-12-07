@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
 from claude_account import ClaudeAccount, CodexAccount, GeminiAccount, gemini_signed_out
+import relays
 import subprocess
 import threading
 import time
@@ -35,6 +36,8 @@ for _item in STATE['threads'].values():
 MODELS = [{'id': 'default', 'name': 'Claude Code 默认'}, {'id': 'sonnet', 'name': 'Claude Sonnet'}, {'id': 'opus', 'name': 'Claude Opus'}, {'id': 'haiku', 'name': 'Claude Haiku'}]
 ACCOUNT = ClaudeAccount(CONFIG['claude'], str(ROOT), state_file=STATE_FILE.with_name('claude-usage.json'))
 GEMINI_ACCOUNT = GeminiAccount(CONFIG['gemini'], str(ROOT)) if GEMINI and CONFIG.get('gemini') else None
+# Internal-network devices this machine passes requests on to (settings 「内网设备」).
+RELAYS = relays.Relays(STATE_FILE.with_name('relays.json'))
 CODEX_ACCOUNT = CodexAccount(native_sessions.codex_binary) if MULTI else None
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
 CODEX_OPEN_ELSEWHERE = '这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。'
@@ -285,7 +288,8 @@ def snapshot():
         {'id': 'gemini', 'name': 'Gemini', 'ready': GEMINI}
     return {'provider': 'multi' if MULTI else 'claude', 'device': CONFIG['device_name'], 'online': True,
             'providers': [{'id': 'claude', 'name': 'Claude Code', 'ready': True}, {'id': 'codex', 'name': 'Codex', 'ready': MULTI},
-                          gemini], 'projects': list(projects.values())}
+                          gemini], 'projects': list(projects.values()),
+            **({'relays': RELAYS.listing()} if RELAYS.items else {})}
 
 
 def thread_gone(item):
@@ -1409,6 +1413,27 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def relay_settings(self):
+        """POST /relays {label, address} adds an internal-network device; POST /relays/<id>/remove drops one."""
+        if self.path != '/relays':
+            removed = RELAYS.remove(self.path.split('/')[2])
+            return self.send_json(200 if removed else 404, {'relays': RELAYS.listing(detail=True)} if removed else {'error': '没有这台内网设备'})
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or not 1 <= length <= 2000:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            label, address = payload['label'], payload['address']
+            if not isinstance(label, str) or not isinstance(address, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self.send_json(400, {'error': '请填写名称和地址'})
+        try:
+            relay = RELAYS.add(label, address)
+        except relays.RelayError as exc:
+            return self.send_json(400, {'error': str(exc)})
+        return self.send_json(200, {'relay': relay, 'relays': RELAYS.listing(detail=True)})
+
     def authorized(self):
         return hmac.compare_digest(self.headers.get('X-Voiceide-Bridge-Token', ''), TOKEN)
 
@@ -1424,7 +1449,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized():
             return self.send_json(403, {'error': 'Forbidden'})
+        if self.path.startswith('/relay/'):
+            return RELAYS.proxy(self, 'GET')
         url = urlsplit(self.path)
+        if url.path == '/relays':
+            return self.send_json(200, {'relays': RELAYS.listing(detail=True)})
         if url.path == '/events':
             thread_id = parse_qs(url.query).get('thread', [''])[0]
             self.send_response(200)
@@ -1536,6 +1565,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(403, {'error': 'Forbidden'})
+        if self.path.startswith('/relay/'):
+            return RELAYS.proxy(self, 'POST')
+        if self.path == '/relays' or re.fullmatch(r'/relays/[a-z0-9-]{1,24}/remove', self.path):
+            return self.relay_settings()
         stop = re.fullmatch(r'/threads/([0-9a-f-]{36})/stop', self.path)
         if stop:
             stopped = stop_thread(stop[1])
@@ -1574,4 +1607,5 @@ if __name__ == '__main__':
     threading.Thread(target=account_monitor, daemon=True).start()
     for _ in range(MAX_WORKERS):
         threading.Thread(target=worker, daemon=True).start()
+    RELAYS.start()
     BridgeHTTPServer(('127.0.0.1', CONFIG.get('port', 18998)), Handler).serve_forever()
