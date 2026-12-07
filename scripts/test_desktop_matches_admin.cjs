@@ -2,7 +2,7 @@ const fs=require('fs'),assert=require('assert'),{execFileSync}=require('child_pr
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // The desktop workspace (the admin's Windows Codex Desktop bridge: no 'multi' provider) must stay the admin's page
 // (ac922ec): a single weekly ring next to the model and no quota rows in the model menu, no 整理 button in the composer,
-// every send through his confirmation dialog with 整理表达, no 待继续 even when a listing carries a followup, and the
+// every send through his confirmation dialog with 整理表达, no 24 小时内 section even for sessions active today, and the
 // composer row as he laid it out. Where git still has ac922ec, the page is also compared with his, side by side.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
@@ -11,9 +11,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const now=Math.floor(Date.now()/1000);
  const idle='11111111-1111-1111-1111-111111111111',busy='22222222-2222-2222-2222-222222222222',waiting='33333333-3333-3333-3333-333333333333';
  const thread=(id,title,extra={})=>({id,title,model:'gpt-5.5',status:{type:'idle'},updated_at:now-600,...extra});
- // As desktop_bridge.py lists it: no provider at all, and here a followup it must not get (the API judges CLI workspaces only).
+ // As desktop_bridge.py lists it: no provider at all. Every session here is from the last 24 hours.
  const listing={device:'Windows',projects:[{id:'p1',name:'work-anywhere',threads:[thread(idle,'整理首页布局'),thread(busy,'修复同步问题',{status:{type:'active'},updated_at:now-60}),
-  thread(waiting,'需要确认的会话',{followup:{kind:'question',rev:'r1'},updated_at:now-1200})]},{id:'p2',name:'MiniTrading',threads:[thread('44444444-4444-4444-4444-444444444444','回测脚本',{updated_at:now-7200})]}]};
+  thread(waiting,'需要确认的会话',{updated_at:now-1200})]},{id:'p2',name:'MiniTrading',threads:[thread('44444444-4444-4444-4444-444444444444','回测脚本',{updated_at:now-7200})]}]};
  const windows=(session,weekly)=>({rateLimitsByLimitId:{codex:{limitName:'Codex',primary:{windowDurationMins:300,usedPercent:session,resetsAt:now+3600},secondary:{windowDurationMins:10080,usedPercent:weekly,resetsAt:now+86400*2}}}});
  const start=async(html,viewport={width:1280,height:900})=>{
   page=await browser.newPage({viewport});page.setDefaultTimeout(5000);
@@ -49,9 +49,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.evaluate(()=>cliMode()),false,'a listing without the multi provider is the desktop workspace');
  assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('cli-mode')),false);
 
- // No 待继续: no section, no label, and the session stays in its project.
+ // No 24 小时内: no section, and today's sessions stay in their project.
  await page.waitForSelector('#runningTasks');
- assert.deepEqual(await page.evaluate(()=>[document.querySelector('#followupTasks'),document.querySelector('.followup-label'),document.querySelector('.followup-done')]),[null,null,null],'no 待继续 on the desktop workspace');
+ assert.equal(await page.evaluate(()=>document.querySelector('#recentTasks')),null,'no 24 小时内 on the desktop workspace');
  await page.locator('.project summary').first().click();
  assert.equal(await page.locator('#projects .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','listed in its project like any other session');
 
@@ -151,6 +151,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   }
  }else console.log('note: ac922ec is not in this checkout; skipped the side-by-side comparison');
  assert.deepEqual(errors,[]);
- console.log('PASS: desktop workspace is the admin\'s page: one weekly ring, no menu rows, no 整理 button, the confirmation dialog with 整理表达, no 待继续'+(admin?', same as ac922ec at 390/1280':''));
+ console.log('PASS: desktop workspace is the admin\'s page: one weekly ring, no menu rows, no 整理 button, the confirmation dialog with 整理表达, no 24 小时内'+(admin?', same as ac922ec at 390/1280':''));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
