@@ -1731,7 +1731,7 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
     usageBusy=true;usageCheckedAt=Date.now();
     try{
       usageData=await api('/api/codex/usage');renderUsage(usageData);
-    }catch(error){if(!error.stale)$('usage').title='额度暂时无法读取，点击刷新重试'}finally{usageBusy=false}
+    }catch(error){if(!error.stale)$('usage').title=$('usageDetail').title='额度暂时无法读取，点击刷新重试'}finally{usageBusy=false}
   }
   let hydratedFromSwr=false,bootHistory=null;
   function hydrateFromCache(){
