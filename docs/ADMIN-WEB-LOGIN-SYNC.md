@@ -8,4 +8,4 @@ This branch is a synchronization baseline, not a merge or deployment. Jonty shou
 
 No htpasswd, workspace registry, session database, private keys, API keys or runtime data are included. Source literals were scanned for credential patterns and authentication configuration reviewed. Certificate/key file paths in Nginx are references only.
 
-API service user: `voiceide`. Write access to `/var/lib/voiceide/` verified. Judge configuration must remain outside Git at `/etc/voiceide-judge.json`, owner `voiceide`, mode `0600`. It is not created until the separately supplied Hop Base API key is available; never use a placeholder key. Intended endpoint is `https://api.hop-base.com/`, model `jev-1.14.0`.
+API service user: `voiceide`. Write access to `/var/lib/voiceide/` verified. Judge configuration must remain outside Git at `/etc/voiceide-judge.json`, owner `voiceide`, mode `0600`. The config was created from the separately supplied private key file, with owner `voiceide` and mode `0600`; service-account readability was verified. No key or placeholder is included in this branch. Intended endpoint is `https://api.hop-base.com/`, model `jev-1.14.0`.
