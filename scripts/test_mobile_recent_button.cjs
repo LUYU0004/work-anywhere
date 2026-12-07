@@ -45,6 +45,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await page.evaluate(n=>{completionUnread[n]='1';renderSidebar()},id(9));
   assert.equal(await page.locator('#notificationCount').innerText(),'1','unread as a badge');
   assert.match(await page.locator('#runningSummary').getAttribute('aria-label'),/1 个会话有新消息$/);
+  assert.equal(await page.locator('#recentTasks').count(),0,'no section of recent sessions in the list: 最近 replaces it');
   await page.click('#runningSummary');
   assert.equal(await page.locator('#activityTitle').innerText(),'近期会话');
   // News first, then running, then the latest ten (the open session among them, marked).
