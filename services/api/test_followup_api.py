@@ -17,6 +17,8 @@ NOW = time.time()
 
 class FakeBridge(BaseHTTPRequestHandler):
     requests = []
+    # A CLI bridge (claude_bridge.py) lists itself as 'multi'; None leaves the field out, as the desktop bridge does.
+    provider = "multi"
 
     def do_GET(self):
         type(self).requests.append((self.path, self.headers.get("X-Voiceide-Bridge-Token")))
@@ -24,6 +26,8 @@ class FakeBridge(BaseHTTPRequestHandler):
             data = {"projects": [{"id": "p1", "name": "P1", "threads": [
                 {"id": THREAD, "title": "部署", "updated_at": NOW - 60, "status": {"type": "idle"}},
                 {"id": RUNNING, "title": "跑着", "updated_at": NOW - 30, "status": {"type": "active"}}]}]}
+            if type(self).provider:
+                data["provider"] = type(self).provider
         elif self.path == f"/threads/{THREAD}?limit=20":
             data = {"messages": [{"id": "u", "role": "user", "text": "能部署吗？"},
                                  {"id": "a", "role": "assistant", "phase": "final_answer", "text": "要我现在部署吗？"}],
@@ -89,7 +93,7 @@ class FollowupApiTests(unittest.TestCase):
         self.store = tempfile.TemporaryDirectory()
         self.addCleanup(self.store.cleanup)
         app.Handler.followups = self.followups = Followups(Path(self.store.name), FakeJudge(), app.bridge_fetch, start=False)
-        FakeBridge.requests, FakeJudge.calls = [], 0
+        FakeBridge.requests, FakeJudge.calls, FakeBridge.provider = [], 0, "multi"
 
     def request(self, path, method="GET", body=None, user="alice", **headers):
         if user is not None:
@@ -166,6 +170,21 @@ class FollowupApiTests(unittest.TestCase):
         self.assertNotIn("projects", data)
         self.followups.drain()
         self.assertEqual(FakeBridge.requests, [])
+
+    def test_desktop_workspace_is_never_judged(self):
+        # The admin's Windows Codex Desktop workspace: its listing says 'codex', or nothing at all.
+        for provider in ("codex", None):
+            with self.subTest(provider=provider):
+                FakeBridge.provider, FakeBridge.requests = provider, []
+                self.assertEqual(self.judged(), {THREAD: None, RUNNING: None})
+                status, data = self.request("/api/codex/projects")
+                self.assertEqual(status, 200)
+                self.assertFalse(any("followup" in t for t in data["projects"][0]["threads"]))
+                self.assertEqual(FakeBridge.requests, [("/projects", "secret")] * 3, "no history read to judge")
+                self.assertEqual(FakeJudge.calls, 0)
+        # The same sessions on a CLI listing are judged.
+        FakeBridge.provider = "multi"
+        self.assertEqual(self.judged()[THREAD]["kind"], "confirm")
 
     def test_without_config_the_feature_is_off(self):
         app.Handler.followups = None

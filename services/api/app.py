@@ -255,7 +255,8 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             # An unknown machine (404) keeps machine-switch's error body; the page retries on the first machine.
             if isinstance(data, dict) and code != 404:
                 data["archived_projects"] = self.archive_store.get(self.workspace()[0])
-            if self.followups and code == 200 and isinstance(data, dict):
+            # 待继续 is for CLI workspaces only: the Windows Codex Desktop bridge (no 'multi' provider) is never judged.
+            if self.followups and code == 200 and isinstance(data, dict) and data.get("provider") == "multi":
                 self.followups.annotate(self.workspace()[0], self.machine_target()[0], data)
             return self.send_json(code, data)
         file_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/file", path)
