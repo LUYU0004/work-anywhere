@@ -32,7 +32,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  const start=async viewport=>{
   const context=await browser.newContext({viewport,timezoneId:'Asia/Singapore'}),page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   await page.clock.setFixedTime(new Date('2026-12-05T08:00:00+08:00'));
-  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
+  // 运行中发送 · 排队, for the composer's widest label (排队发送) while a turn runs.
+  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-running-send','queued')});
   await page.route('**/*',serve);await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length>0);
   return {context,page};
  };

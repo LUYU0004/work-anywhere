@@ -36,4 +36,13 @@
 - Claude：命令行改为 `--input-format stream-json --replay-user-messages`，第一条和之后插入的消息都以 stream-json 行写进 stdin，插入的带上 `uuid`。收到第一个 `result` 就关 stdin（和插入共用一把锁，关了之后的插入一律排队），然后读到进程退出，以最后一个 `result` 为准。Claude 回放（`isReplay`）某条消息即表示这一轮收下了它。
 - Codex：拿到 `turn/start` 的 turn id 后才接收插入，发 `turn/steer`（请求 id 从 100 起）。`POST` 在锁外最多等 5 秒（`STEER_CONFIRM_WAIT`）等 Codex 回答：成功就是 `steered`；报错就把这条改成排队任务，返回 `queued`。`turn/completed` 时如果还有 `turn/steer` 没回答，继续读到它们都有回答再结束。
 - 记录：插入的消息立即以 `{"id": message_id, "role": "user"}` 加进会话的 `messages`（页面马上能看到，位置就是发送时），同时记在任务的 `steers` 里（`delivered` / `dropped` / `queued_as`）。历史来自会话文件时，这一轮还没收下的插入消息补在最后；收下以后只出现在会话文件里它被收下的位置（Claude 用同一个 id，见上；Codex 在 rollout 里是普通用户消息）。
-- 结束：Claude 正常结束时它读到的都已处理；失败的任务里没被收下的插入消息改为排队任务（和排队消息一样在下一轮执行）；Codex 没回答的也一样。停止时没被收下的插入消息和排队消息一起按发送顺序放回 `cancelled`，页面会放回输入框。
+- 结束：Claude 正常结束时它读到的都已处理；失败的任务里没被收下的插入消息改为排队任务（和排队消息一样在下一轮执行）；Codex 没回答的也一样。停止时没被收下的插入消息和排队消息一起按发送顺序放回 `cancelled`（页面会放回输入框），它们的 id 列在 `withdrawn` 里，页面据此去掉对应的气泡。
+
+## 页面（apps/mobile/index.html）
+
+- 设置里新增「运行中发送：直接输入 / 排队」，只在 CLI 工作区显示（`.cli-only`），存在 `localStorage['workanywhere-running-send']`（`queued` 为排队，其它为直接输入，默认直接输入），和配色一样退出登录也保留。桌面工作区（管理员的页面）不变，`scripts/test_desktop_matches_admin.cjs` 不用改。
+- 直接输入：会话在运行（或有排队任务）且输入框有字时按钮是「发送」（不是「排队发送」），Enter 立即发送 `mode: "steer"`；桥接回答 `steered` 就把消息作为已发送的用户消息立刻显示（`local:steer:<message_id>`，历史里有了以后按文字对上，换成桥接的 id），不显示「任务已收到，等待执行」；回答 `waiting`（`steer: "queued"`）就和以前排队一样显示。空输入框时仍是「■ 停止」。会话空闲时仍发 `queue`，和以前完全一样。
+- Gemini 会话做不到插入，所以运行中仍显示「排队发送」、发 `queue`。
+- 排队：和以前完全一样（「排队发送」、`queue`）。
+- 旧桥接不认识 `steer`，会以 400「无效模型或执行模式」拒绝且不收下消息；页面这时自动改用 `queue` 再发一次。
+- 测试：`scripts/test_mobile_steer.cjs`；`test_mobile_stop.cjs`、`test_mobile_rewrite.cjs`、`test_mobile_quota_chip.cjs` 固定为「排队」（它们测的是排队和最宽的「排队发送」按钮），`test_mobile_cli_send.cjs` 运行中的那次发送改为 `steer`。

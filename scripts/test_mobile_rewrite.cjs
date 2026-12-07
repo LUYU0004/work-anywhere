@@ -30,7 +30,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const start=async(workspace,viewport={width:1280,height:900})=>{
   listing=workspace;page=await browser.newPage({viewport});page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>{dialogs.push(d.message());void d.dismiss()});
-  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
+  // 运行中发送 · 排队, for the composer's widest label (排队发送) while a turn runs.
+  await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-running-send','queued')});
   await page.route('**/*',serve);
   await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length>0);
  };

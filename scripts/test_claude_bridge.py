@@ -1124,12 +1124,13 @@ class BridgeTests(unittest.TestCase):
              patch.object(b.os, 'kill', side_effect=lambda pid, sig: signals.append((pid, sig))):
             worker = self._run_in_thread(job)
             self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
-            self.submit(tid, text='Also this', mode='steer')
+            steered = self.submit(tid, text='Also this', mode='steer')
             self.submit(tid, text='Afterwards', mode='queue')
             stopped = b.stop_thread(tid)
             worker.join(5)
-        # Like queued messages, it goes back into the box, in the order it was sent.
+        # Like queued messages, it goes back into the box, in the order it was sent; the page takes its bubble away.
         self.assertEqual(stopped['cancelled'], ['Also this', 'Afterwards'])
+        self.assertEqual(stopped['withdrawn'], [steered['message_id']])
         self.assertEqual(signals[0], (2 ** 22 + 1, b.signal.SIGTERM))
         self.assertEqual(job['status'], 'cancelled')
         self.assertNotIn('Also this', [m['text'] for m in b.STATE['threads'][tid]['messages']])

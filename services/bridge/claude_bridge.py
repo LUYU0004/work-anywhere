@@ -1270,7 +1270,7 @@ def stop_thread(thread_id):
         if thread_id not in STATE['threads']:
             return None
         jobs = sorted((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id), key=lambda j: j.get('created_at', 0))
-        cancelled = []
+        cancelled, withdrawn = [], []
         for job in jobs:
             if job['status'] == 'waiting':
                 job['status'], job['dropped'] = 'cancelled', True
@@ -1280,16 +1280,19 @@ def stop_thread(thread_id):
         if running:
             running['cancel_requested'] = True
             handle = RUNNING.get(running['id'])
-            # Messages sent into the turn that it has not taken yet go back to the user too.
+            # Messages sent into the turn that it has not taken yet go back to the user too; `withdrawn` names them
+            # so the page can take their bubbles away.
             messages = STATE['threads'][thread_id]['messages']
             for record in unsettled_steers(running):
                 record['dropped'] = True
                 cancelled.append((record['at'], record['text']))
+                withdrawn.append(record['id'])
                 messages[:] = [m for m in messages if m['id'] != record['id']]
         save({'projects': True, 'jobs': True, 'history': True}, thread_ids={thread_id})
     if handle:
         interrupt_job(handle)
-    return {'stopped': running['id'] if running else None, 'cancelled': [text for _, text in sorted(cancelled, key=lambda c: c[0])]}
+    return {'stopped': running['id'] if running else None, 'cancelled': [text for _, text in sorted(cancelled, key=lambda c: c[0])],
+            **({'withdrawn': withdrawn} if withdrawn else {})}
 
 
 def claim_job():
