@@ -70,6 +70,7 @@ class FollowupApiTests(unittest.TestCase):
         app.WORKSPACES = root / "workspaces.json"
         app.WORKSPACES.write_text(json.dumps({
             "alice": {"bridge_port": port, "bridge_token_file": str(token)},
+            app.OWNER_USER: {"bridge_port": port, "bridge_token_file": str(token)},
             "bob": {"bridge_port": unused_port(), "bridge_token_file": str(token)},
             "carol": {},
             "gina": {"machines": [{"id": "217", "bridge_port": port, "bridge_token_file": str(token)},
@@ -166,6 +167,11 @@ class FollowupApiTests(unittest.TestCase):
         self.assertNotIn("projects", data)
         self.followups.drain()
         self.assertEqual(FakeBridge.requests, [])
+
+    def test_the_desktop_workspace_is_not_judged(self):
+        # The admin's desktop page has no 待继续, so his sessions are neither judged nor annotated.
+        self.assertEqual(set(self.judged(user=app.OWNER_USER).values()), {None})
+        self.assertEqual(FakeJudge.calls, 0)
 
     def test_without_config_the_feature_is_off(self):
         app.Handler.followups = None
