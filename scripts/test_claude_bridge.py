@@ -1497,6 +1497,28 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual((answer['status'], answer.get('steer')), ('waiting', 'queued'))
         self.assertEqual([j['input_text'] for j in b.STATE['jobs'].values() if j['status'] == 'waiting'], ['Also say BANANA'])
 
+    def test_messages_a_turn_cut_off_by_a_bridge_restart_never_took_run_next_in_send_order(self):
+        b = self.bridge
+        tid = self.submit(text='Long job')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        b.STATE['threads'][tid]['messages'] += [{'id': 's1', 'role': 'user', 'text': 'first'}, {'id': 's2', 'role': 'user', 'text': 'taken'},
+                                                {'id': 's3', 'role': 'user', 'text': 'second'}]
+        now = time.time()
+        job['steers'] = [{'id': 's1', 'text': 'first', 'model': 'default', 'at': now + 1},
+                         {'id': 's2', 'text': 'taken', 'model': 'default', 'at': now + 2, 'delivered': True},
+                         # The old bridge stopped while writing this one.
+                         {'id': 's3', 'text': 'second', 'model': 'haiku', 'at': now + 3, 'writing': True}]
+        self.submit(tid, text='queued before', mode='queue')
+        b.fail_interrupted_jobs()
+        self.assertEqual(job['status'], 'failed')
+        self.assertIn('桥接重启', job['error'])
+        waiting = sorted((j for j in b.STATE['jobs'].values() if j['status'] == 'waiting'), key=lambda j: j['created_at'])
+        self.assertEqual([(j['input_text'], j['model']) for j in waiting], [('queued before', 'default'), ('first', 'default'), ('second', 'haiku')])
+        self.assertEqual([m['text'] for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'user'], ['taken'])
+        with b.LOCK:
+            self.assertEqual(b.claim_job()['input_text'], 'queued before')
+
     def test_a_turn_that_cannot_take_a_message_queues_it(self):
         b = self.bridge
         # An idle session just starts a turn.

@@ -1377,6 +1377,19 @@ def claim_job():
     return job
 
 
+def fail_interrupted_jobs():
+    """At startup: the tasks the bridge was running when it stopped have failed, and what was sent into their turns and
+    not taken runs next, in the order it was sent, as after any failed turn."""
+    with LOCK:
+        for job in list(STATE['jobs'].values()):
+            if job['status'] == 'running':
+                job.update(status='failed', error='桥接重启中断了任务，请查看结果后再决定是否重试')
+                for record in job.get('steers', ()):
+                    record.pop('writing', None)  # its writer went with the old bridge
+                settle_steers(job)
+        save()
+
+
 def worker():
     while True:
         with LOCK:
@@ -1553,11 +1566,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     os.umask(0o077)
-    with LOCK:
-        for job in STATE['jobs'].values():
-            if job['status'] == 'running':
-                job.update(status='failed', error='桥接重启中断了任务，请查看结果后再决定是否重试')
-        save()
+    fail_interrupted_jobs()
     refresh_native()
     threading.Thread(target=native_monitor, daemon=True).start()
     threading.Thread(target=preread_worker, daemon=True).start()
