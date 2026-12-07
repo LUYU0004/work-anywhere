@@ -17,7 +17,7 @@ const listing=()=>({provider:'multi',device:'217',providers:[{id:'gemini',name:'
   await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','gemini')});
   await page.route('**/*',route=>{
    const url=new URL(route.request().url()),path=url.pathname;
-   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
+   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
    if(path==='/api/codex/projects')return route.fulfill({json:listing()});
    if(path==='/api/codex/threads/'+U)return route.fulfill({json:{messages:[{id:U+':x',role:'assistant',text:'另一条',phase:'final_answer'}],next_cursor:null}});

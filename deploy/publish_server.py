@@ -24,7 +24,7 @@ def target(name):
     parts = PurePosixPath(name).parts
     if not parts or name.startswith('/') or any(p in ('.', '..', '.git') for p in parts):
         raise ValueError('Invalid path')
-    allowed = (name in ('apps/mobile/index.html', 'apps/mobile/cli.html') or
+    allowed = (name == 'apps/mobile/index.html' or
                (name.startswith('apps/mobile/vendor/') and len(parts) == 4 and Path(name).suffix in ('.js', '.css')) or
                (len(parts) == 3 and parts[:2] in [('services', 'api'), ('services', 'runner')] and name.endswith('.py')))
     if not allowed:
@@ -94,7 +94,7 @@ def main(request):
             raise ValueError('File is too large')
         if name.endswith('.py'):
             compile(body, name, 'exec')
-        if name.endswith('.html') and b'<!doctype html>' not in body[:100].lower():
+        if name.endswith('index.html') and b'<!doctype html>' not in body[:100].lower():
             raise ValueError('Invalid HTML entry point')
         decoded[name] = body
     backup = BACKUPS / ('jonty-' + time.strftime('%Y%m%dT%H%M%S') + '-' + os.urandom(3).hex())

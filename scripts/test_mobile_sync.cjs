@@ -16,7 +16,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
     let stall=false,reply='initial',projectRequests=0,jobRequests=0,failHistory=false;
     await page.route('**/*',async route=>{
       const path=new URL(route.request().url()).pathname;
-      if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
+      if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
       if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
       if(path==='/api/codex/projects'){projectRequests++;if(stall)await projectsGate;return route.fulfill({json:projects})}
       if(path.includes('/jobs/')){jobRequests++;if(stall)await jobsGate;return route.fulfill({json:{thread_id:thread,status:'running'}})}

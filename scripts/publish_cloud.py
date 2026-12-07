@@ -49,8 +49,7 @@ def main():
     parser.add_argument('--from-head', action='store_true', help='Publish committed HEAD rather than working files')
     parser.add_argument('--only', nargs='+', metavar='PATH', help='With --deploy: publish just these files and leave the others online as they are')
     args = parser.parse_args()
-    # cli.html is Jonty's CLI page. index.html is the admin's desktop page: he maintains and publishes it, never from here.
-    paths = ['apps/mobile/cli.html', 'apps/mobile/vendor/markdown-it.min.js']
+    paths = ['apps/mobile/index.html', 'apps/mobile/vendor/markdown-it.min.js']
     for folder in ['services/api', 'services/runner']:
         paths += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / folder).glob('*.py')) if not p.name.startswith('test_')]
     if not args.deploy:

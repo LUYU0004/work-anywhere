@@ -2,7 +2,7 @@ const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // Session preload: switching back and reloading request content without waiting on each other,
 // sessions are kept in IndexedDB, and running, unread and recent sessions are prefetched.
-const html=fs.readFileSync('apps/mobile/cli.html','utf8'),markdownJs=fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8');
+const html=fs.readFileSync('apps/mobile/index.html','utf8'),markdownJs=fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8');
 const tid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(check,what,ms=4000){const end=Date.now()+ms;while(!check()){if(Date.now()>end)throw new Error('timed out waiting for '+what);await sleep(20)}}

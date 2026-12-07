@@ -19,7 +19,7 @@ const freshListing=()=>({projects:[
   await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
   await page.route('**/*',async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
+  if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects')return route.fulfill({json:listing});
   if(path.includes('/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});

@@ -10,7 +10,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  const messages=()=>[{id:'u',role:'user',text:'**literal input**'},{id:'a',role:'assistant',text:source}];
  await page.route('**/*',async route=>{
  const path=new URL(route.request().url()).pathname;
- if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/cli.html','utf8')});
+ if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
  if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
  if(path==='/api/codex/projects')return route.fulfill({json:{projects:[{id:'p',name:'Test project',threads:[{id:'11111111-1111-1111-1111-111111111111',title:'Markdown test',status:{type:'idle'}}]}]}});
  if(path.includes('/threads/'))return route.fulfill({json:{messages:messages(),next_cursor:null}});
