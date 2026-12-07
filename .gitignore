@@ -19,3 +19,7 @@ __pycache__/
 
 # Server-only Judge credentials
 voiceide-judge.json
+
+# Server-only draft rewrite configuration
+voiceide-rewrite.json
+voiceide-rewrite.key

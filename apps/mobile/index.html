@@ -185,6 +185,9 @@
     textarea{display:block;width:100%;resize:vertical;min-height:90px;max-height:240px;border:1px solid var(--line-strong);border-radius:16px;outline:0;background:var(--field-bg);color:var(--ink);padding:14px 16px;line-height:1.6;font-size:16px}
     textarea::placeholder{color:var(--muted)}
     #reply{flex:none;min-width:0;width:100%;height:44px;min-height:44px;max-height:132px;resize:none;border:0;border-radius:28px 28px 0 0;background:transparent;padding:12px 22px 8px;line-height:24px;overflow-y:auto}
+    .rewrite-feedback{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:4px 8px;color:var(--muted);font-size:12px}
+    .rewrite-feedback button{font-size:12px;padding:6px}
+    @media(max-width:420px){#confirmDialog .dialog-actions{flex-wrap:wrap}#confirmDialog .dialog-actions button{white-space:nowrap;padding:10px 14px}}
     .compose-actions{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:4px;padding:2px 8px 8px 10px}
     .compose-actions .primary{min-height:40px;padding:8px 20px;border-radius:999px;font-size:14px}
     .compose-actions .secondary{min-height:40px;padding:8px 14px;font-size:13px;color:var(--ink-2)}
@@ -571,7 +574,7 @@ html[data-theme="orange"]{--running-ink:#a54e29;--running-bg:#f7e3d5;--running-d
 <dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>Claude 橙</span></label></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
 <dialog id="activityDialog" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
 <dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><label class="field" for="newProject">项目</label><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
-<dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即执行</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
+<dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="rewriteStatus" class="rewrite-feedback hidden" role="status"><span id="rewriteMessage"></span> <button id="undoRewrite" class="secondary hidden" type="button">撤销整理</button></div><div id="rewriteError" class="compose-error hidden" role="alert"></div><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即执行</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="rewrite" class="secondary" type="button" title="整理当前输入，保留原意，不自动发送">整理表达</button><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
 <dialog id="filePreviewDialog" aria-labelledby="filePreviewTitle" style="width:min(92vw,850px);max-height:85dvh;padding:20px;box-sizing:border-box"><header style="display:flex;align-items:center;gap:12px"><strong id="filePreviewTitle" style="flex:1;overflow-wrap:anywhere">文件预览</strong><button type="button" id="filePreviewClose" aria-label="关闭文件预览">✕</button></header><div id="filePreviewBody" class="markdown" style="overflow:auto;max-height:65dvh;margin-top:16px;overflow-wrap:anywhere"></div></dialog>
 <script src="/assets/markdown-it.min.js?v=1"></script>
 <script>
@@ -1718,6 +1721,7 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
     resetChatPane();hydrateFromCache();
   }
   async function switchMachine(id){
+    cancelRewrite();
     if(id===currentMachine||!machines.some(m=>m.id===id)||directBusy)return;
     enterMachine(id);
     if(!projects.length){renderSidebar();$('projects').textContent='正在读取 '+machineLabel()+' 的会话…'}
@@ -1796,6 +1800,7 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
+    cancelRewrite();
     pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem(machineKey('working996-thread'),thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);if(cliMode())renderBackLabel();await showThread()}
   async function showThread(clearDraft=true){
     if(!selectedThread)return;
@@ -1971,8 +1976,45 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
   $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
   $('newCancel').onclick=()=>$('newDialog').close();
   $('newReview').onclick=()=>{if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value=''});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
-  $('clear').onclick=()=>{$('reply').value='';resizeReply();$('reply').focus()};
-  $('reply').addEventListener('input',()=>{resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
+  // Draft editing is independent of task submission and never queues a command.
+  function rewriteError(text){$('rewriteError').textContent=text;$('rewriteError').classList.toggle('hidden',!text)}
+  function setRewriteText(text){$('confirmText').value=text;$('confirmText').oninput();resizeReply();refreshComposerMode()}
+  let rewriteController=null,rewriteRevision=0,rewriteUndo=null;
+  function cancelRewrite(){
+    rewriteRevision++;rewriteController?.abort();rewriteController=null;rewriteUndo=null;
+    $('rewrite').disabled=false;$('rewrite').textContent='整理表达';
+    $('rewriteStatus').classList.add('hidden');$('undoRewrite').classList.add('hidden');
+  }
+  $('rewrite').onclick=async()=>{
+    if(rewriteController)return;
+    if(!$('confirmDialog').open||!pending||$('confirmSend').disabled)return;
+    const request=pending,original=$('confirmText').value;
+    if(!original.trim()){rewriteError('先输入想整理的内容。');return}
+    if(original.length>12000){rewriteError('内容超过 12000 字，请分段整理。');return}
+    cancelRewrite();rewriteError('');
+    const revision=rewriteRevision,thread=selectedThread?.id,machine=machineEpoch;
+    const controller=new AbortController();rewriteController=controller;
+    const timeout=setTimeout(()=>controller.abort(),55000);
+    $('rewrite').disabled=true;$('rewrite').textContent='整理中…';
+    const current=()=>revision===rewriteRevision&&thread===selectedThread?.id&&machine===machineEpoch&&$('confirmDialog').open&&pending===request&&$('confirmText').value===original;
+    try{
+      const data=await api('/api/draft/rewrite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:original}),signal:controller.signal});
+      if(!current())return;
+      if(typeof data.text!=='string'||!data.text.trim()||data.text.length>12000)throw new Error('整理结果不完整，请重试。');
+      setRewriteText(data.text);
+      rewriteUndo={original,result:data.text,thread,machine};
+      $('rewriteMessage').textContent='已整理，可修改后发送。';$('rewriteStatus').classList.remove('hidden');$('undoRewrite').classList.remove('hidden');
+      $('confirmText').focus();
+    }catch(error){if(current())rewriteError(controller.signal.aborted?'整理超时，原文已保留。':error.message)}
+    finally{clearTimeout(timeout);if(rewriteController===controller){rewriteController=null;$('rewrite').disabled=false;$('rewrite').textContent='整理表达'}}
+  };
+  $('undoRewrite').onclick=()=>{
+    const saved=rewriteUndo;
+    if(saved&&saved.thread===selectedThread?.id&&saved.machine===machineEpoch&&$('confirmDialog').open&&$('confirmText').value===saved.result){setRewriteText(saved.original);$('confirmText').focus()}
+    cancelRewrite();
+  };
+  $('clear').onclick=()=>{cancelRewrite();$('reply').value='';resizeReply();$('reply').focus()};
+  $('reply').addEventListener('input',()=>{cancelRewrite();resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline.
   function enterSends(){return !!window.matchMedia?.('(hover:hover) and (pointer:fine)')?.matches}
   // Skip Enter that commits an IME candidate, and auto-repeat so a held key cannot pass the confirmation too.
@@ -2001,15 +2043,16 @@ $('sessionSearch').addEventListener('input',()=>{renderSidebar();$('projects').s
     finally{stopBusy=false;refreshComposerMode()}
   }
   $('stop').onclick=()=>void stopTask();
-  $('send').onclick=()=>{if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliMode())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':'queue');else showConfirmation()};
-  function showConfirmation(){$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
-  $('confirmText').oninput=()=>{
+  $('send').onclick=()=>{cancelRewrite();if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};showConfirmation()};
+  function showConfirmation(){cancelRewrite();rewriteError('');$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(cliMode()||isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
+  $('confirmText').oninput=()=>{cancelRewrite();rewriteError('');
     $('confirmText').setCustomValidity('');
     if(pending){pending.text=$('confirmText').value;$(pending.kind==='new'&&!pending.continueFrom?'newTask':'reply').value=pending.text}
   };
   $('confirmDialog').addEventListener('cancel',event=>{if($('confirmSend').disabled)event.preventDefault()});
+  $('confirmDialog').addEventListener('close',()=>{cancelRewrite();rewriteError('')});
   $('confirmBack').onclick=()=>$('confirmDialog').close();
-  $('confirmSend').onclick=async()=>{if(!pending)return;const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value)});$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){alert('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false}}
+  $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled)return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value)});$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){rewriteError('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false}}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
   function submitBody(mode,request=pending){return JSON.stringify({text:request.text,confirmed:true,...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
