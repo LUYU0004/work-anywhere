@@ -231,11 +231,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     });
     assert.equal(await page.evaluate(() => document.querySelector('.project .thread')._sidebarKeep), 'kept', 'switching threads should highlight in-place without rebuilding sidebar');
 
-    // Ctrl+Enter sends straight away on the CLI workspace: no confirmation dialog.
+    // Ctrl+Enter opens the confirmation dialog on the CLI workspace too, and Ctrl+Enter there sends.
     await page.fill('#reply', 'Shortcut submit test');
     await page.locator('#reply').press('Control+Enter');
+    await page.waitForFunction(() => document.querySelector('#confirmDialog').open);
+    assert.equal(await page.inputValue('#confirmText'), 'Shortcut submit test');
+    await page.locator('#confirmText').press('Control+Enter');
     await page.waitForFunction(() => [...document.querySelectorAll('#messages .bubble.user')].some(n => n.textContent.includes('Shortcut submit test')));
-    assert.equal(await page.evaluate(() => document.querySelector('#confirmDialog').open), false, 'no confirmation dialog on the CLI workspace');
+    await page.waitForFunction(() => !document.querySelector('#confirmDialog').open);
     assert.equal(await page.inputValue('#reply'), '');
 
     // Verify newly created thread immediately subscribes SSE to returned thread_id and displays live deltas.

@@ -31,8 +31,13 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await visible('#handoffNote'),true,'a desktop-app conversation says it cannot be continued in place');
  assert.equal(await page.locator('#send').innerText(),'在网页继续');
 
- // On the CLI workspace "在网页继续" starts the new session straight away, without a confirmation dialog.
+ // "在网页继续" asks in the confirmation dialog first, naming the conversation it carries on, then starts it at once.
  await page.fill('#reply','再采一批新数据');await page.click('#send');
+ await page.waitForFunction(()=>document.querySelector('#confirmDialog').open);
+ assert.equal(await page.locator('#confirmTarget').innerText(),'新会话 · 接续「Creating MATARIA-GYM Environment Ideas」');
+ assert.equal(await page.locator('#deliveryModes').isVisible(),false,'a new session has no queue choice');
+ assert.equal(posts.length,0);
+ await page.click('#confirmSend');
  await page.waitForFunction(()=>document.querySelector('#threadTitle').textContent==='新任务执行中');
  assert.equal(await page.evaluate(()=>document.querySelector('#confirmDialog').open),false);
  assert.equal(posts.length,1);
