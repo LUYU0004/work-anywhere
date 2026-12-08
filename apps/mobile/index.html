@@ -2957,7 +2957,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         const registration=await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;
         const {publicKey}=await api('/api/push/key');
         const subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64urlBytes(publicKey)});
-        await api('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:subscription.toJSON()})});
+        // A subscription the cloud refused is dropped here too, so the page never offers 关闭通知 for nothing.
+        try{await api('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:subscription.toJSON()})})}
+        catch(error){await subscription.unsubscribe().catch(()=>{});throw error}
       }
     }catch(error){await renderPush();status.textContent='开启失败：'+error.message;return}
     await renderPush();
