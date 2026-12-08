@@ -2673,6 +2673,32 @@ class BridgeTests(unittest.TestCase):
                 b.native_monitor()
         self.assertEqual(calls, ['refresh', 'preread', 'refresh', 'preread'])
 
+    def test_saved_state_keeps_a_bounded_copy_of_each_session(self):
+        b = self.bridge
+        def thread(provider, turns, size, **fields):
+            tid = self.submit(text='first')['thread_id']
+            b.STATE['jobs'].clear()
+            messages = [{'id': f'{tid}:{n}:{k}', 'role': 'user' if k == 0 else 'command', 'text': f'{n}.{k}'}
+                        for n in range(turns) for k in range(size)]
+            b.STATE['threads'][tid].update(provider=provider, messages=messages, **fields)
+            return tid, messages[-1]
+        native = Path(self.tmp.name) / 'session.jsonl'
+        claude, claude_last = thread('claude', 100, 5, native_path=str(native))  # 500, its history read from its file
+        codex, _ = thread('codex', 100, 5, native_path=str(native))
+        gemini, gemini_last = thread('gemini', 357, 7, native_path=str(native))  # 2499: its history merges this copy
+        own, _ = thread('claude', 500, 5)  # 2500, no session file yet: this copy is its history
+        small, _ = thread('claude', 30, 5, native_path=str(native))
+        with b.LOCK:
+            b.save()
+        saved = json.loads(b.STATE_FILE.read_text())['threads']
+        lengths = {tid: len(saved[tid]['messages']) for tid in (claude, codex, gemini, own, small)}
+        self.assertEqual(lengths, {claude: 200, codex: 200, gemini: 2002, own: 2000, small: 150})
+        self.assertEqual(saved[claude]['messages'][-1], claude_last)
+        self.assertEqual(saved[gemini]['messages'][-1], gemini_last)
+        # Cut where a prompt starts: Gemini pairs the bridge's turns with its transcript by their prompts.
+        self.assertEqual((saved[gemini]['messages'][0]['role'], saved[own]['messages'][0]['role']), ('user', 'user'))
+        self.assertEqual(b.STATE['threads'][claude]['messages'], saved[claude]['messages'])
+
     def test_targeted_save_does_not_push_history_change_to_other_threads(self):
         b = self.bridge
         first = self.submit()

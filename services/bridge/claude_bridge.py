@@ -53,6 +53,8 @@ STEER_ANSWER_WAIT = 3  # seconds a Codex task whose turn is over still waits for
 # for putting a message into its turn
 RUNNING = {}
 MAX_FINISHED_JOBS = 200
+NATIVE_MESSAGE_TAIL = 200  # a Claude or Codex session whose history is read from its file
+MAX_THREAD_MESSAGES = 2000  # one whose history is (or merges) the bridge's own copy
 # 权限 (the model menu): how freely a web turn's CLI may act. full 完全放权, auto 自动审核, edits 自动接受改文件,
 # ask 每步需批准. Gemini (agy) has no way to ask the web, so its turns always run with full access.
 PERMISSIONS = ('full', 'auto', 'edits', 'ask')
@@ -220,8 +222,24 @@ def prune_jobs():
         STATE['jobs'].pop(stale['id'], None)
 
 
+def trim_messages():
+    """The state file is rewritten on every save, so each thread's own copy of its messages is kept bounded. A Claude or
+    Codex session read from its file needs only a recent tail (its running turn, its last reply); the others keep much
+    more, cut where a prompt starts: Gemini pairs the bridge's turns with its transcript by their prompts."""
+    for item in STATE['threads'].values():
+        messages = item.get('messages')
+        if not messages or len(messages) <= NATIVE_MESSAGE_TAIL:
+            continue
+        if item.get('native_path') and item.get('provider', 'claude') in ('claude', 'codex'):
+            del messages[:-NATIVE_MESSAGE_TAIL]
+        elif len(messages) > MAX_THREAD_MESSAGES:
+            start = len(messages) - MAX_THREAD_MESSAGES
+            del messages[:next((i for i in range(start, -1, -1) if messages[i].get('role') == 'user'), start)]
+
+
 def save(changes=None, thread_ids=None):
     prune_jobs()
+    trim_messages()
     STATE['revision'] += 1
     temporary = STATE_FILE.with_suffix('.tmp')
     temporary.write_text(json.dumps(STATE, ensure_ascii=False), encoding='utf-8')
