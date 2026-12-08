@@ -2041,9 +2041,10 @@ dialog:focus,dialog:focus-visible{outline:none}
   // Each machine's last answer and failure, so coming back to a machine shows its quota at once while it is read again (useMachine).
   // Keyed as machineKey does: the first machine's answer may come before the list names it.
   const usageByMachine=new Map(),usageSlot=id=>!id||id===machines[0]?.id?'':id;let usageRetry=0,usageRetries=0;
+  function stopUsageRetry(){if(usageRetry)clearTimeout(usageRetry);usageRetry=0}
   async function loadUsage(force=false){
     if(usageBusy||(!force&&Date.now()-usageCheckedAt<60000))return;
-    usageBusy=true;usageCheckedAt=Date.now();clearTimeout(usageRetry);usageRetry=0;
+    usageBusy=true;usageCheckedAt=Date.now();stopUsageRetry();
     // An answer that arrives at all belongs to this machine: a switch drops the old machine's read (error.stale).
     const machine=usageSlot(currentMachine);
     try{
@@ -2110,7 +2111,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
     // The old machine's prefetch round and reopened session end here; stored sessions of every machine come back into memory, keyed by their UUIDs.
     prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;threadDbLoaded=loadStoredThreads();
-    usageCheckedAt=0;clearTimeout(usageRetry);usageRetry=0;usageRetries=0;usageSaid='';$('usage').textContent='';$('usage').title='';$('quota').textContent='';$('quota').title='';$('usageDetail').textContent='';$('usageDetail').title='';
+    usageCheckedAt=0;stopUsageRetry();usageRetries=0;usageSaid='';$('usage').textContent='';$('usage').title='';$('quota').textContent='';$('quota').title='';$('usageDetail').textContent='';$('usageDetail').title='';
     // The CLI workspace shows this machine's last reading (or failure) at once, else 读取中, until its own answer comes.
     const kept=cliBridge()&&usageByMachine.get(usageSlot(id));usageData=kept?kept.data:null;usageFailure=kept?kept.failure:null;if(cliBridge())showUsage();
   }
