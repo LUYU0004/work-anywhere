@@ -3306,7 +3306,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function scheduleSync(){
     if(syncTimer||document.hidden)return;
     const ready=(dirty.projects&&!projectBusy)||(dirty.jobs&&!jobBusy)||(dirty.history&&!historyBusy&&!jobId);
-    if(ready)syncTimer=setTimeout(drainSync,120);
+    if(ready)syncTimer=setTimeout(drainSync,40);
   }
   function queueSync(changes){
     for(const key of Object.keys(dirty))if(changes[key])dirty[key]=true;
@@ -3350,17 +3350,17 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;retrySync({projects:true,history:true,jobs:true});refreshLoginState();setTimeout(()=>{if(eventStream===stream&&streamNeedCatchup&&Date.now()-lastEventAt>8000)$('threadProject').textContent='连接恢复后会自动更新'},5000)}};
   }
   // Lightweight safety-net poller & SSE watchdog:
-  // - /threads/<id> is ~16ms (fast), while /projects spawns RPC (~3.5s, heavy).
-  // - While running: poll ONLY history+jobs every 4s, and projects only every 16s!
-  // - When idle: poll projects every 20s and open-thread history if stale.
+  // - While running: poll fast /threads + /jobs every 2.5s, and /projects every 15s (6 ticks).
+  // - When idle: poll /projects every 15s and open-thread history if stale.
+  // - Reconnect SSE immediately on browser 'online' event, or if closed / silent >60s.
   let idlePollTick=0;
   setInterval(()=>{
     if(document.hidden)return;
     idlePollTick++;
     const activeRun=Boolean((selectedThread&&isRunning(selectedThread))||Object.keys(trackedJobs).length||pendingNewJobId||streamNeedCatchup);
     if(activeRun){
-      queueSync({history:true,jobs:true,...(idlePollTick%4===0?{projects:true}:{})});
-    }else if(idlePollTick%5===0){
+      queueSync({history:true,jobs:true,...(idlePollTick%6===0?{projects:true}:{})});
+    }else if(idlePollTick%6===0){
       queueSync({projects:true});
       if(selectedThread&&$('shell').classList.contains('chat-open')&&!cacheFresh(selectedThread.id))queueSync({history:true});
     }
@@ -3368,7 +3368,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       streamNeedCatchup=true;
       startEvents(true);
     }
-  },4000);
+  },2500);
+  window.addEventListener('online',()=>{if(!document.hidden){streamNeedCatchup=true;startEvents(true);queueSync({projects:true,history:true,jobs:true})}});
   // Back from the background: ask for new content now instead of after the stream reconnects; streamNeedCatchup stays set, so the stream syncs once more when it opens.
   function resumeEvents(){if(document.hidden)return;if(streamNeedCatchup)queueSync({projects:true,history:true,jobs:true});startEvents()}
   document.addEventListener('visibilitychange',()=>{if(document.hidden){eventStream?.close();eventStream=null;streamNeedCatchup=true}else resumeEvents()});
