@@ -422,6 +422,19 @@
     .model-options [role="menuitemradio"][aria-checked="true"]{background:var(--accent-soft);color:var(--on-accent-soft);font-weight:500}
     .model-options [role="menuitemradio"][aria-checked="true"]:after{content:"";flex:none;width:18px;height:18px;margin-left:auto;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/18px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/18px no-repeat}
     .model-empty{padding:12px;color:var(--muted);font-size:13px}
+    .permission-menu{margin-top:6px;padding-top:4px;border-top:1px solid var(--line)}.permission-menu:empty{display:none}
+    html:not(.cli-mode) .permission-menu,html.desktop-multi .permission-menu,html:not(.cli-mode) .permission-icon,html.desktop-multi .permission-icon{display:none!important}
+    .permission-options [role="menuitemradio"]{flex-wrap:wrap;row-gap:0}.permission-options [role="menuitemradio"] small{flex-basis:100%;order:3;font-size:12px;font-weight:400;color:var(--muted)}
+    .permission-options [role="menuitemradio"][aria-checked="true"] small{color:var(--on-accent-soft)}.permission-options [role="menuitemradio"]:disabled{opacity:.45;cursor:not-allowed}
+    .permission-note{padding:4px 12px 8px;font-size:12px;color:var(--muted)}
+    .permission-icon{width:15px;height:15px;flex:none;color:var(--accent)}
+    .bubble.approval{align-self:stretch;white-space:normal}.bubble.approval>.message-body{display:none}.bubble.approval>.role{color:var(--warn);font-weight:600}
+    .approval-card{margin-top:6px;padding:14px 16px;border:1px solid var(--warn-line);border-radius:18px;background:var(--warn-soft);font-size:14px;min-width:0}
+    .approval-title{font-weight:600;line-height:1.6}.approval-path{margin-top:4px;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+    .approval-detail{margin:8px 0 0;max-height:220px;overflow:auto;padding:10px 12px;border-radius:12px;background:var(--card);font-size:12.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+    .approval-note{margin-top:6px;font-size:12px;color:var(--muted)}
+    .approval-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.approval-actions button{min-height:40px;padding:8px 16px;border-radius:999px;font-size:14px}.approval-actions button.secondary{border:1px solid var(--line-strong);background:var(--card)}
+    .approval-feedback{margin-top:8px;font-size:13px;color:var(--ink-2)}.approval-feedback:empty{display:none}.approval-card.answered .approval-actions{display:none}
     @keyframes menu-in{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
     @keyframes sheet-in{from{opacity:.6;transform:translateY(40px)}to{opacity:1;transform:none}}
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
@@ -742,7 +755,7 @@ dialog:focus,dialog:focus-visible{outline:none}
       <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
       <div id="composeError" class="compose-error hidden" role="alert"></div><div id="queuedInstructions" class="queued-instructions hidden" aria-label="排队中的指令" aria-live="polite"></div>
-      <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
+      <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg id="permissionIcon" class="permission-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="权限"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div><div id="permissionMenu" class="permission-menu"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -815,7 +828,9 @@ dialog:focus,dialog:focus-visible{outline:none}
   }
   const formNotices=readActivity('workanywhere-form-notices'),formNoticeSeen=readActivity('workanywhere-form-notice-seen');
   function hasPendingForm(id){const key=machineKey('form:'+id);return Boolean(formNotices[key]&&formNotices[key]!==formNoticeSeen[key])}
-  function hasThreadNotice(id){return Boolean(completionUnread[id])||hasPendingForm(id)}
+  // A running turn that waits for 允许 / 拒绝 (permission below full access) needs the user like a form does.
+  function awaitingApproval(id){return projects.some(project=>project.threads.some(thread=>thread.id===id&&thread.approvals_pending>0))}
+  function hasThreadNotice(id){return Boolean(completionUnread[id])||hasPendingForm(id)||awaitingApproval(id)}
   function lastFormBoundary(messages){
     let boundary=-1;
     messages.forEach((item,index)=>{if((item.role==='user'&&!item.pending)||['turn_completed','turn_failed','turn_interrupted'].includes(item.phase))boundary=index});
@@ -1190,13 +1205,13 @@ dialog:focus,dialog:focus-visible{outline:none}
     }
   }
   function scheduleCopyGroups(){if(!copyGroupsPending){copyGroupsPending=true;queueMicrotask(refreshCopyGroups)}}
-  function bubbleRole(role){return role==='user'?'user':role==='system'?'system':role==='command'?'command':'assistant'}
+  function bubbleRole(role){return role==='user'?'user':role==='system'?'system':role==='command'?'command':role==='approval'?'approval':'assistant'}
   function updateBubble(item,role,text,phase,streaming=false,displayText=null){
     item.className='bubble '+role+(phase?.startsWith('turn_')?' turn-end '+phase:'')+(streaming?' streaming':'');
     item.dataset.role=role;
     item.dataset.phase=phase||'';
     const label=item.querySelector('.role'),body=item.querySelector('.message-body');
-    if(label){label.hidden=!streaming&&phase==='commentary';label.textContent=(!streaming&&phase==='commentary')?'':({user:'你',assistant:agentName,command:'命令输出',system:'状态'})[role]||role}
+    if(label){label.hidden=!streaming&&phase==='commentary';label.textContent=(!streaming&&phase==='commentary')?'':({user:'你',assistant:agentName,command:'命令输出',system:'状态',approval:'需要你批准'})[role]||role}
     item._rawText=text;
     const shown=displayText===null?text:displayText;
     if(body){if(role==='assistant'&&markdown)renderMarkdownBody(body,shown,streaming);else body.textContent=shown}
@@ -1514,7 +1529,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     }
     if(select.value!==(value||''))select.value=value||'';
   }
-  function refreshModelPicker(){fillModels($('modelSelect'),modelPreference(selectedThread?.id)||selectedThread?.model||'');syncModelButton()}
+  function refreshModelPicker(){fillModels($('modelSelect'),modelPreference(selectedThread?.id)||selectedThread?.model||'');syncModelButton();renderPermission()}
   function modelStatus(text){$('modelStatus').textContent=text;$('modelStatus').classList.toggle('hidden',!text)}
   function loadModels(){
     if(modelList)return Promise.resolve();if(modelRequest)return modelRequest;
@@ -1546,7 +1561,7 @@ dialog:focus,dialog:focus-visible{outline:none}
   const modelItems=()=>[...$('modelOptions').querySelectorAll('[role="menuitemradio"]')];
   function focusCheckedModel(){(modelItems().find(item=>item.getAttribute('aria-checked')==='true')||modelItems()[0]||$('modelMenu')).focus()}
   function openModelMenu(){
-    renderModelOptions();
+    renderModelOptions();renderPermission();
     $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');$('quota').setAttribute('aria-expanded','true');
     focusCheckedModel();
     void loadModels().then(()=>{if(modelMenuOpen()&&!$('modelOptions').contains(document.activeElement))focusCheckedModel()});
@@ -1561,13 +1576,45 @@ dialog:focus,dialog:focus-visible{outline:none}
   $('modelMenu').tabIndex=-1;
   $('modelButton').onclick=$('quota').onclick=$('usage').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
   $('modelBackdrop').onclick=()=>closeModelMenu(true);
+  // 权限 (CLI workspaces): how freely a web turn may act. A session's own choice, else the mode it last ran with, else
+  // the last choice made (for new sessions too). Gemini cannot ask the web, so its sessions always run with full access.
+  const permissionModes=[['full','完全放权','直接执行，不问'],['auto','自动审核','常规操作自动放行，有风险的问你'],['edits','自动接受改文件','改文件不问，跑命令要问'],['ask','每步需批准','写文件、跑命令都先问你']];
+  const permissionChoices=readActivity('workanywhere-permissions');
+  function permissionTool(){return selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)}
+  function currentPermission(thread=selectedThread){
+    if(!cliBridge()||(thread?.provider||permissionTool())==='gemini')return 'full';
+    const valid=mode=>permissionModes.some(([id])=>id===mode)?mode:null;
+    return (thread?.id&&(valid(permissionChoices[thread.id])||valid(thread.permission)))||valid(permissionChoices.default)||'full';
+  }
+  function choosePermission(mode){
+    if(selectedThread)permissionChoices[selectedThread.id]=mode;
+    permissionChoices.default=mode;
+    try{localStorage.setItem('workanywhere-permissions',JSON.stringify(permissionChoices))}catch{}
+    renderPermission();
+  }
+  function renderPermission(){
+    const gemini=permissionTool()==='gemini',mode=currentPermission(),name=permissionModes.find(([id])=>id===mode)[1];
+    $('permissionIcon').classList.toggle('hidden',!cliBridge()||mode==='full');$('permissionIcon').setAttribute('aria-label','权限：'+name);
+    if(!cliBridge()){$('permissionMenu').replaceChildren();return}
+    const title=document.createElement('div'),options=document.createElement('div');
+    title.className='model-menu-title';title.id='permissionMenuTitle';title.textContent='权限';
+    options.id='permissionOptions';options.className='model-options permission-options';options.setAttribute('role','menu');options.setAttribute('aria-labelledby','permissionMenuTitle');
+    options.append(...permissionModes.map(([id,label,hint])=>{
+      const item=document.createElement('button');item.type='button';item.tabIndex=-1;item.setAttribute('role','menuitemradio');item.dataset.permission=id;
+      item.setAttribute('aria-checked',String(id===mode));item.disabled=gemini&&id!=='full';
+      const text=document.createElement('span'),small=document.createElement('small');text.className='permission-name';text.textContent=label;small.textContent=hint;item.append(text,small);return item;
+    }));
+    $('permissionMenu').replaceChildren(title,options);
+    if(gemini){const note=document.createElement('div');note.id='permissionNote';note.className='permission-note';note.textContent='Gemini 不支持批准，始终完全放权';$('permissionMenu').append(note)}
+  }
+  $('permissionMenu').addEventListener('click',event=>{const item=event.target.closest('[data-permission]');if(!item||item.disabled)return;choosePermission(item.dataset.permission);closeModelMenu(true)});
   $('modelOptions').addEventListener('click',event=>{
     const item=event.target.closest('[role="menuitemradio"]');if(!item)return;
     const select=$('modelSelect');if(select.value!==item.dataset.value){select.value=item.dataset.value;select.dispatchEvent(new Event('change'))}
     closeModelMenu(true);
   });
   $('modelMenu').addEventListener('keydown',event=>{
-    const items=modelItems(),index=items.indexOf(document.activeElement);
+    const items=[...modelItems(),...$('permissionMenu').querySelectorAll('[role="menuitemradio"]:not(:disabled)')],index=items.indexOf(document.activeElement);
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeModelMenu(true)}
     else if(event.key==='Tab')closeModelMenu(false);
     else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&items.length){
@@ -1600,9 +1647,9 @@ dialog:focus,dialog:focus-visible{outline:none}
     $('renameThread').hidden=cliBridge()||!selectedThread||!['codex','gemini',undefined,null].includes(selectedThread.provider);
     renderQueuedInstructions();
     const running=selectedThread&&isRunning(selectedThread),queued=selectedThread?.queued_count||0;
-    const awaiting=Boolean(selectedThread&&formNotices[machineKey('form:'+selectedThread.id)]);
-    $('threadActivity').textContent=awaiting?'待回答':(selectedThread?.runtime_phase==='waiting'?'等待执行':(running?'运行中':'')+(queued?(running?' · ':'')+'排队 '+queued:''));
-    $('threadActivity').classList.toggle('hidden',!awaiting&&!running&&!queued);
+    const awaiting=Boolean(selectedThread&&formNotices[machineKey('form:'+selectedThread.id)]),approval=selectedThread?.approvals_pending>0;
+    $('threadActivity').textContent=approval?'等你批准':awaiting?'待回答':(selectedThread?.runtime_phase==='waiting'?'等待执行':(running?'运行中':'')+(queued?(running?' · ':'')+'排队 '+queued:''));
+    $('threadActivity').classList.toggle('hidden',!approval&&!awaiting&&!running&&!queued);
     refreshComposerMode();scheduleFoldCommands();
   }
   // agy cannot resume a conversation saved by the Antigravity desktop app, so the composer
@@ -1688,8 +1735,8 @@ dialog:focus,dialog:focus-visible{outline:none}
     // Made in the Antigravity desktop app: opening it offers a web continuation rather than a reply.
     // A row that names its project has room on that line, which leaves the title its width.
     if(thread.desktop_only){const tag=document.createElement('span');tag.className='thread-desktop';tag.textContent='桌面版';tag.title='在 Antigravity 桌面版中创建';(showProject?name.firstChild:meta).append(tag)}
-    const awaitingReply=Boolean(formNotices[machineKey('form:'+thread.id)]);
-    if(awaitingReply||isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent=awaitingReply?'待回答':thread.runtime_phase==='waiting'?'等待执行':'运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');meta.append(label);state='，'+label.textContent}
+    const awaitingReply=Boolean(formNotices[machineKey('form:'+thread.id)]),approval=thread.approvals_pending>0;
+    if(approval||awaitingReply||isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent=approval?'等你批准':awaitingReply?'待回答':thread.runtime_phase==='waiting'?'等待执行':'运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');meta.append(label);state='，'+label.textContent}
     if(meta.childNodes.length)name.append(meta);button.append(name);button.title=thread.title;
     if(hasPendingForm(thread.id)||(!isRunning(thread)&&completionUnread[thread.id])){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title=hasPendingForm(thread.id)?'有新消息':'任务已结束，尚未查看';button.append(dot);state='，'+dot.title}
     button.setAttribute('aria-label',thread.title+(thread.desktop_only?'，桌面版':'')+state);
@@ -2348,7 +2395,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     const items=[...new Map([...entries.filter(({thread})=>hasThreadNotice(thread.id)),...entries.filter(({thread})=>Boolean(formNotices[machineKey('form:'+thread.id)])),...entries.filter(({thread})=>isRunning(thread)),...recent].map(entry=>[entry.thread.id,entry])).values()];
     $('activityTitle').textContent='近期会话';
     const list=$('activityItems');list.replaceChildren();
-    for(const {project,thread} of items){const button=threadButton(project,thread,true);button.querySelectorAll('.task-label,.done-dot').forEach(node=>node.remove());const activityState=formNotices[machineKey('form:'+thread.id)]?'待回答':isRunning(thread)?'运行中':completionUnread[thread.id]?'已完成':'';if(activityState){const badge=document.createElement('span');badge.className='completion-unread';badge.textContent=activityState;button.append(badge)}button.onclick=()=>{$('activityDialog').close();openThread(project,thread)};list.append(button)}
+    for(const {project,thread} of items){const button=threadButton(project,thread,true);button.querySelectorAll('.task-label,.done-dot').forEach(node=>node.remove());const activityState=thread.approvals_pending>0?'等你批准':formNotices[machineKey('form:'+thread.id)]?'待回答':isRunning(thread)?'运行中':completionUnread[thread.id]?'已完成':'';if(activityState){const badge=document.createElement('span');badge.className='completion-unread';badge.textContent=activityState;button.append(badge)}button.onclick=()=>{$('activityDialog').close();openThread(project,thread)};list.append(button)}
     if(!items.length){const empty=document.createElement('div');empty.className='activity-empty';empty.textContent='暂无近期会话';list.append(empty)}
   }
   function showActivityPopup(){renderActivityPopup();$('activityDialog').showModal();$('activityDialog').focus({preventScroll:true})}
@@ -2588,7 +2635,7 @@ dialog:focus,dialog:focus-visible{outline:none}
   $('confirmBack').onclick=()=>$('confirmDialog').close();
   $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled)return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value)});$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){rewriteError('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false;refreshComposerMode()}}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
-  function submitBody(mode,request=pending){return JSON.stringify({text:request.text,confirmed:true,...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),mode})}
+  function submitBody(mode,request=pending){const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||selectedThread,permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';return JSON.stringify({text:request.text,confirmed:true,...(permission!==assumed?{permission}:{}),...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
   // His page keeps a queued message in the queue above the box (renderQueuedInstructions) and tracks every job;
   // the CLI bridges list it in the conversation, so their page shows it there as 任务已收到，等待执行.
@@ -2770,6 +2817,39 @@ dialog:focus,dialog:focus-visible{outline:none}
       };
       node.append(form);
     });
+    renderApprovals();
+  }
+  // A step the running turn waits on (permission below full access): what it wants to do, and 允许 / 本会话都允许 / 拒绝.
+  function renderApprovals(){
+    for(const item of threadCache.get(selectedThread?.id)?.messages||[]){
+      if(item.role!=='approval'||!item.approval)continue;
+      const node=[...$('messages').children].find(node=>node.dataset.messageId===item.id);if(!node||node.querySelector('.approval-card'))continue;
+      const request=item.approval,card=document.createElement('div'),title=document.createElement('div');
+      card.className='approval-card';card.dataset.kind=request.kind||'tool';title.className='approval-title';title.textContent=agentName+' 想'+(request.title||'执行一个操作');card.append(title);
+      if(request.path){const path=document.createElement('div');path.className='approval-path';path.textContent=request.path;card.append(path)}
+      if(request.detail){const detail=document.createElement('pre');detail.className='approval-detail';detail.textContent=request.detail;card.append(detail)}
+      if(request.note){const note=document.createElement('div');note.className='approval-note';note.textContent=request.note;card.append(note)}
+      const actions=document.createElement('div'),feedback=document.createElement('div');actions.className='approval-actions';feedback.className='approval-feedback';feedback.setAttribute('aria-live','polite');
+      for(const [decision,label,kind] of [['allow','允许','primary'],['allow_session','本会话都允许','secondary'],['deny','拒绝','secondary']]){
+        const button=document.createElement('button');button.type='button';button.className=kind;button.dataset.decision=decision;button.textContent=label;
+        button.onclick=()=>void answerApproval(request.id,decision,card);actions.append(button);
+      }
+      card.append(actions,feedback);node.append(card);
+    }
+  }
+  async function answerApproval(approvalId,decision,card){
+    const thread=selectedThread?.id,machine=currentMachine,buttons=[...card.querySelectorAll('button')],feedback=card.querySelector('.approval-feedback');
+    if(!thread)return;
+    for(const button of buttons)button.disabled=true;
+    feedback.textContent='正在提交…';
+    try{
+      await api('/api/codex/threads/'+thread+'/approvals/'+encodeURIComponent(approvalId),{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision})});
+      card.classList.add('answered');feedback.textContent=decision==='deny'?'已拒绝':decision==='allow_session'?'已允许（这一轮里同类操作不再问）':'已允许';
+    }catch(error){
+      if(error.status===409){card.classList.add('answered');feedback.textContent=error.message}
+      else{for(const button of buttons)button.disabled=false;feedback.textContent='提交失败：'+error.message;return}
+    }
+    queueSync({history:true,projects:true});
   }
   // Start in CLI mode when the last answer came from a CLI workspace, even when its list was too large to cache.
   // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
