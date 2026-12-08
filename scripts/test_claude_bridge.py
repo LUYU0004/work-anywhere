@@ -795,8 +795,8 @@ class BridgeTests(unittest.TestCase):
                         self._out_q.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-2'}}}))
                     elif method == 'turn/start':
                         self._out_q.put(json.dumps({'id': 3, 'result': {'turn': {'id': 't1'}}}))
-                        # Server-to-client approval request that would deadlock if unhandled.
-                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/commandExecution/requestApproval', 'params': {}}))
+                        # A server-to-client request the web cannot answer, which would deadlock if unhandled.
+                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/tool/requestUserInput', 'params': {}}))
                     elif msg.get('id') == 99 and 'error' in msg:
                         self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'm1', 'type': 'agentMessage', 'text': 'Recovered', 'phase': 'final_answer'}}}))
                         self._out_q.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}))
@@ -2468,6 +2468,227 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(call('/relays/130/remove', {}), (404, {'error': '没有这台内网设备'}))
         self.assertEqual(calls, [('add', '130', 'bad'), ('add', '130', 'u@h'), ('proxy', 'GET', '/relay/130/projects?x=1'),
                                  ('proxy', 'POST', '/relay/130/threads/abc/turns'), ('remove', '130'), ('remove', '130')])
+    # 权限: below full access the CLI asks before acting, the page answers, and the answer goes back to the CLI.
+    def _scripted_process(self, replies):
+        """A CLI process whose stdout is fed by `replies(line)`, called with every line written to its stdin."""
+        import queue as queue_module
+        out, written = queue_module.Queue(), []
+        class Process:
+            pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22)
+            stderr = io.StringIO('')
+            returncode = None
+            def __init__(self):
+                self.stdout = iter(out.get, None)
+                self.stdin = self
+                self.closed = False
+            def write(self, data):
+                for raw in data.splitlines():
+                    if raw.strip():
+                        written.append(json.loads(raw))
+                        for line in replies(written[-1]) or ():
+                            out.put(None if line is None else json.dumps(line) + '\n')
+            def flush(self): pass
+            def close(self):
+                if not self.closed:
+                    self.closed = True
+                    out.put(None)
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.closed else None
+        return Process, written
+
+    def _until(self, predicate, timeout=5):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self.bridge.LOCK:
+                if predicate():
+                    return True
+            time.sleep(0.02)
+        self.fail('timed out')
+
+    def test_permission_modes_reach_the_cli(self):
+        b = self.bridge
+        commands = []
+        def process(command, **kwargs):
+            commands.append(command)
+            raise OSError('stop here')
+        for permission, flags in [('full', ['--permission-mode', 'bypassPermissions']),
+                                  ('ask', ['--permission-mode', 'manual', '--permission-prompt-tool', 'stdio']),
+                                  ('edits', ['--permission-mode', 'acceptEdits', '--permission-prompt-tool', 'stdio']),
+                                  ('auto', ['--permission-mode', 'auto', '--permission-prompt-tool', 'stdio'])]:
+            with b.LOCK:
+                new = b.submit(None, {'text': 'hi', 'confirmed': True, 'permission': permission})
+            with patch.object(b.subprocess, 'Popen', side_effect=process):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            joined = ' '.join(commands[-1])
+            self.assertIn(' '.join(flags), joined, permission)
+            self.assertEqual(b.STATE['threads'][new['thread_id']]['permission'], permission, 'the session keeps its mode')
+        with self.assertRaises(ValueError):
+            with b.LOCK:
+                b.submit(None, {'text': 'hi', 'confirmed': True, 'permission': 'root'})
+        # The next turn keeps the session's mode when the page sends none.
+        with b.LOCK:
+            again = b.submit(new['thread_id'], {'text': 'more', 'confirmed': True})
+        self.assertEqual(b.STATE['jobs'][again['job_id']]['permission'], 'auto')
+
+    def test_claude_asks_and_the_page_answers(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'make files', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def ask(n, tool, tool_input):
+            return {'type': 'control_request', 'request_id': f'req-{n}', 'request': {'subtype': 'can_use_tool', 'tool_name': tool, 'input': tool_input}}
+        def replies(msg):
+            if msg.get('type') == 'user':
+                return [{'type': 'system', 'subtype': 'init'}, ask(1, 'Bash', {'command': 'touch y.txt', 'description': 'make y'})]
+            if msg.get('type') == 'control_response':
+                rid = msg['response']['request_id']
+                if rid == 'req-1':  # allowed for the session: the next Bash call does not ask the page
+                    return [ask(2, 'Bash', {'command': 'ls'}), ask(3, 'Write', {'file_path': '/tmp/x.txt', 'content': 'hi'})]
+                if rid == 'req-3':
+                    return [ask(4, 'AskUserQuestion', {'questions': []}), {'type': 'result', 'result': 'done', 'is_error': False}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
+            runner.start()
+            self._until(lambda: any(a['status'] == 'pending' for a in b.STATE['jobs'][new['job_id']].get('approvals', ())))
+            # The list says the session waits, and its history ends with the request as a card.
+            listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+            self.assertEqual((listed['approvals_pending'], listed['permission']), (1, 'ask'))
+            card = b.public_approval(b.STATE['jobs'][new['job_id']]['approvals'][0])
+            self.assertEqual({k: card[k] for k in ('id', 'kind', 'title', 'detail', 'note', 'status')},
+                             {'id': 'req-1', 'kind': 'command', 'title': '运行命令', 'detail': 'touch y.txt', 'note': 'make y', 'status': 'pending'})
+            self.assertIsNone(b.answer_approval(tid, 'req-9', 'allow'), 'no such request')
+            self.assertEqual(b.answer_approval(tid, 'req-1', 'allow_session')['status'], 'allowed')
+            self.assertIsNone(b.answer_approval(tid, 'req-1', 'deny'), 'answered once only')
+            self._until(lambda: any(a['id'] == 'req-3' and a['status'] == 'pending' for a in b.STATE['jobs'][new['job_id']].get('approvals', ())))
+            write = b.STATE['jobs'][new['job_id']]['approvals'][-1]
+            self.assertEqual((write['kind'], write['title'], write['path'], write['detail']), ('file', '写入文件', '/tmp/x.txt', 'hi'))
+            self.assertEqual(b.answer_approval(tid, 'req-3', 'deny')['status'], 'denied')
+            runner.join(5)
+        answers = {m['response']['request_id']: m['response']['response'] for m in written if m.get('type') == 'control_response'}
+        self.assertEqual(answers['req-1'], {'behavior': 'allow', 'updatedInput': {'command': 'touch y.txt', 'description': 'make y'}})
+        self.assertEqual(answers['req-2'], {'behavior': 'allow', 'updatedInput': {'command': 'ls'}}, 'Bash allowed for the session')
+        self.assertEqual(answers['req-3']['behavior'], 'deny')
+        self.assertEqual(answers['req-4']['behavior'], 'allow', 'asking the user needs no approval')
+        self.assertEqual([a['id'] for a in b.STATE['jobs'][new['job_id']]['approvals']], ['req-1', 'req-3'])
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+        listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+        self.assertNotIn('approvals_pending', listed)
+
+    def test_a_stopped_turn_drops_its_requests(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        def replies(msg):
+            if msg.get('type') == 'user':
+                return [{'type': 'control_request', 'request_id': 'r1', 'request': {'subtype': 'can_use_tool', 'tool_name': 'Bash', 'input': {'command': 'rm -rf build'}}}]
+            return []
+        Process, written = self._scripted_process(replies)
+        procs = []
+        def start(*a, **kw):
+            procs.append(Process())
+            return procs[-1]
+        with patch.object(b.subprocess, 'Popen', side_effect=start), patch.object(b, 'interrupt_job', side_effect=lambda handle: procs[0].close()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
+            runner.start()
+            self._until(lambda: b.STATE['jobs'][new['job_id']].get('approvals'))
+            b.stop_thread(new['thread_id'])
+            runner.join(5)
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['approvals'][0]['status'], 'expired')
+        self.assertIsNone(b.answer_approval(new['thread_id'], 'r1', 'allow'))
+
+    def test_codex_asks_and_the_page_answers(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'edit', 'confirmed': True, 'permission': 'ask'}, {'provider': 'codex', 'root': str(b.ROOT)})
+        tid = new['thread_id']
+        def replies(msg):
+            method = msg.get('method')
+            if method == 'initialize':
+                return [{'id': 1, 'result': {}}]
+            if method == 'thread/start':
+                return [{'id': 2, 'result': {'thread': {'id': 'codex-9'}}}]
+            if method == 'turn/start':
+                return [{'id': 3, 'result': {'turn': {'id': 't1'}}},
+                        {'method': 'item/started', 'params': {'threadId': 'codex-9', 'item': {'id': 'f1', 'type': 'fileChange', 'changes': [{'path': 'a.py', 'diff': '+x = 1'}]}}},
+                        {'id': 40, 'method': 'item/fileChange/requestApproval', 'params': {'threadId': 'codex-9', 'turnId': 't1', 'itemId': 'f1', 'startedAtMs': 1}}]
+            if msg.get('id') == 40:
+                return [{'id': 41, 'method': 'item/commandExecution/requestApproval',
+                         'params': {'threadId': 'codex-9', 'turnId': 't1', 'itemId': 'c1', 'startedAtMs': 1, 'command': 'pytest -q', 'cwd': '/w', 'reason': 'run the tests'}}]
+            if msg.get('id') == 41:
+                return [{'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
+            runner.start()
+            job = b.STATE['jobs'][new['job_id']]
+            self._until(lambda: job.get('approvals'))
+            first = b.public_approval(job['approvals'][0])
+            self.assertEqual((first['kind'], first['title'], first['path'], first['detail']), ('file', '修改文件', 'a.py', '+x = 1'))
+            b.answer_approval(tid, first['id'], 'allow')
+            self._until(lambda: len(job['approvals']) == 2)
+            second = b.public_approval(job['approvals'][1])
+            self.assertEqual((second['kind'], second['detail'], second['note'], second['path']), ('command', 'pytest -q', 'run the tests', '/w'))
+            b.answer_approval(tid, second['id'], 'allow_session')
+            runner.join(5)
+        start = next(m for m in written if m.get('method') == 'thread/start')['params']
+        turn = next(m for m in written if m.get('method') == 'turn/start')['params']
+        self.assertEqual((start['approvalPolicy'], start['sandbox']), ('untrusted', 'read-only'))
+        self.assertEqual((turn['approvalPolicy'], turn['sandboxPolicy']), ('untrusted', {'type': 'readOnly'}))
+        self.assertEqual([(m['id'], m['result']) for m in written if m.get('id') in (40, 41)],
+                         [(40, {'decision': 'accept'}), (41, {'decision': 'acceptForSession'})])
+        self.assertEqual(job['status'], 'completed')
+
+    def test_codex_auto_review_and_full_access(self):
+        b = self.bridge
+        b.MULTI = True
+        for permission, expected in [('auto', ('on-request', 'workspace-write', {'type': 'workspaceWrite'}, 'auto_review')),
+                                     ('full', ('never', 'danger-full-access', {'type': 'dangerFullAccess'}, None))]:
+            with b.LOCK:
+                new = b.submit(None, {'text': 'x', 'confirmed': True, 'permission': permission}, {'provider': 'codex', 'root': str(b.ROOT)})
+            def replies(msg):
+                method = msg.get('method')
+                return {'initialize': [{'id': 1, 'result': {}}], 'thread/start': [{'id': 2, 'result': {'thread': {'id': 'c'}}}],
+                        'turn/start': [{'id': 3, 'result': {'turn': {'id': 't'}}}, {'method': 'turn/completed', 'params': {'turn': {'id': 't', 'status': 'completed'}}}]}.get(method, [])
+            Process, written = self._scripted_process(replies)
+            with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+                 patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+                b.execute(b.STATE['jobs'][new['job_id']])
+            start = next(m for m in written if m.get('method') == 'thread/start')['params']
+            turn = next(m for m in written if m.get('method') == 'turn/start')['params']
+            self.assertEqual((start['approvalPolicy'], start['sandbox'], turn['sandboxPolicy'], turn.get('approvalsReviewer')), expected, permission)
+            self.assertEqual(start.get('approvalsReviewer'), expected[3])
+
+    def test_gemini_always_runs_with_full_access(self):
+        b = self.bridge
+        b.GEMINI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'x', 'confirmed': True, 'permission': 'ask'}, {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['permission'], 'full')
+
+    def test_the_approval_route_checks_its_input(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'x', 'confirmed': True})
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def post(path, body):
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}' + path, data=json.dumps(body).encode(),
+                                         headers={'X-Voiceide-Bridge-Token': 'test-token', 'Content-Type': 'application/json'})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.load(exc)
+        base = '/threads/' + new['thread_id'] + '/approvals/'
+        self.assertEqual(post(base + 'abc', {'decision': 'maybe'}), (400, {'error': '无效的批准结果'}))
+        self.assertEqual(post(base + 'abc', {'decision': 'allow'}), (409, {'error': '这个请求已经处理过，或者这一轮已经结束'}))
 
 if __name__ == '__main__':
     unittest.main()

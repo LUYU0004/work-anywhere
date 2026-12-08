@@ -50,6 +50,19 @@ STEER_ANSWER_WAIT = 3  # seconds a Codex task whose turn is over still waits for
 # for putting a message into its turn
 RUNNING = {}
 MAX_FINISHED_JOBS = 200
+# 权限 (the model menu): how freely a web turn's CLI may act. full 完全放权, auto 自动审核, edits 自动接受改文件,
+# ask 每步需批准. Gemini (agy) has no way to ask the web, so its turns always run with full access.
+PERMISSIONS = ('full', 'auto', 'edits', 'ask')
+CLAUDE_PERMISSION_MODES = {'auto': 'auto', 'edits': 'acceptEdits', 'ask': 'manual'}
+# approvalPolicy, thread sandbox, turn sandboxPolicy, approvalsReviewer for each mode.
+CODEX_PERMISSIONS = {
+    'full': ('never', 'danger-full-access', {'type': 'dangerFullAccess'}, None),
+    'auto': ('on-request', 'workspace-write', {'type': 'workspaceWrite'}, 'auto_review'),
+    'edits': ('on-request', 'workspace-write', {'type': 'workspaceWrite'}, None),
+    'ask': ('untrusted', 'read-only', {'type': 'readOnly'}, None),
+}
+CLAUDE_ALWAYS_ALLOWED = {'AskUserQuestion', 'TodoWrite'}  # asking the user and keeping a list change nothing
+APPROVAL_DECISIONS = ('allow', 'allow_session', 'deny')
 ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 STREAM_LOCK = threading.Lock()
 STREAM_WAKE = threading.Event()
@@ -279,6 +292,11 @@ def snapshot():
         thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
                       runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
+        if item.get('permission', 'full') != 'full':
+            thread['permission'] = item['permission']
+        pending = sum(a['status'] == 'pending' for j in jobs for a in j.get('approvals', ()))
+        if pending:
+            thread['approvals_pending'] = pending  # the turn waits for the user to allow or deny something
         projects[project_id(provider, cwd)]['threads'].append(thread)
     for project in projects.values():
         project['threads'].sort(key=lambda t: t['updated_at'], reverse=True)
@@ -508,6 +526,11 @@ def submit(thread_id, payload, project=None):
         raise ValueError('无效模型或执行模式')
     if thread_id is not None and thread_id not in STATE['threads']:
         raise KeyError('会话不存在')
+    permission = payload.get('permission') or (STATE['threads'][thread_id].get('permission', 'full') if thread_id else 'full')
+    if permission not in PERMISSIONS:
+        raise ValueError('无效的权限模式')
+    if provider == 'gemini':
+        permission = 'full'
     if thread_id and STATE['threads'][thread_id].get('desktop_only'):
         raise RuntimeError('这条会话在 Antigravity（VS Code）中创建，网页无法直接续接，请用「在网页继续」新开会话')
     if thread_id and STATE['threads'][thread_id].get('external_active'):
@@ -543,10 +566,12 @@ def submit(thread_id, payload, project=None):
         thread_id = str(uuid.uuid4())
         STATE['threads'][thread_id] = {'id': thread_id, 'title': title,
                                      'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
+                                     'permission': permission,
                                      **({'continued_from': source_id} if source_id is not None else {})}
     job_id = uuid.uuid4().hex
+    STATE['threads'][thread_id]['permission'] = permission  # the page shows the session's mode; the next turn keeps it
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
-                             'input_text': text, 'model': model, 'created_at': time.time(),
+                             'input_text': text, 'model': model, 'created_at': time.time(), 'permission': permission,
                              **({'draft_text': draft} if draft is not None else {})}
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     # A message meant for the running turn that could not go into it waits for the next turn instead, and says so.
@@ -658,6 +683,76 @@ def mark_steer_delivered(job, message_id):
                 record['delivered'] = True
 
 
+def describe_claude_request(tool, tool_input):
+    """What a Claude permission request asks, for the page's approval card."""
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    path = str(tool_input.get('file_path') or tool_input.get('notebook_path') or tool_input.get('path') or '')
+    if tool == 'Bash':
+        return {'kind': 'command', 'title': '运行命令', 'detail': str(tool_input.get('command') or '')[:4000],
+                'note': str(tool_input.get('description') or '')[:300]}
+    if tool in ('Write', 'Edit', 'MultiEdit', 'NotebookEdit'):
+        if tool == 'Write':
+            body = str(tool_input.get('content') or '')
+        elif tool == 'Edit':
+            body = '- ' + str(tool_input.get('old_string') or '').replace('\n', '\n- ') + '\n+ ' + str(tool_input.get('new_string') or '').replace('\n', '\n+ ')
+        elif tool == 'MultiEdit':
+            body = '\n'.join('- ' + str(e.get('old_string', '')) + '\n+ ' + str(e.get('new_string', '')) for e in tool_input.get('edits') or [] if isinstance(e, dict))
+        else:
+            body = str(tool_input.get('new_source') or '')
+        return {'kind': 'file', 'title': '写入文件' if tool == 'Write' else '修改文件', 'path': path[:500], 'detail': body[:4000]}
+    return {'kind': 'tool', 'title': '使用 ' + str(tool)[:80], 'detail': json.dumps(tool_input, ensure_ascii=False)[:4000]}
+
+
+def describe_codex_request(method, params, file_item=None):
+    """What a Codex approval request asks: a command, file changes (from the item Codex started) or more permissions."""
+    reason = str(params.get('reason') or '')[:300]
+    if method == 'item/commandExecution/requestApproval':
+        command = params.get('command')
+        if isinstance(command, list):
+            command = ' '.join(str(c) for c in command)
+        return {'kind': 'command', 'title': '运行命令', 'detail': str(command or '')[:4000], 'note': reason,
+                'path': str(params.get('cwd') or '')[:500]}
+    if method == 'item/fileChange/requestApproval':
+        changes = (file_item or {}).get('changes') or []
+        paths = [str(c.get('path') or '') for c in changes if isinstance(c, dict)]
+        diff = '\n'.join(str(c.get('diff') or '') for c in changes if isinstance(c, dict))
+        return {'kind': 'file', 'title': '修改文件', 'path': '、'.join(paths)[:500], 'detail': diff[:4000], 'note': reason}
+    return {'kind': 'tool', 'title': '申请更多权限', 'detail': json.dumps(params.get('permissions') or {}, ensure_ascii=False)[:4000],
+            'note': reason}
+
+
+def add_approval(job, handle, approval, respond):
+    """Hold a request the CLI is waiting on until the page answers it; `respond(decision)` gives the CLI the answer."""
+    with LOCK:
+        approval.update(status='pending', created_at=time.time())
+        job.setdefault('approvals', []).append(approval)
+        handle.setdefault('answers', {})[approval['id']] = respond
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={job['thread_id']})
+
+
+def answer_approval(thread_id, approval_id, decision):
+    """The page's answer to a pending request: allow, allow_session (this tool or kind for the rest of the session's run)
+    or deny. None when there is no such pending request (answered meanwhile, or its turn is over)."""
+    with LOCK:
+        job = next((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id and j['status'] == 'running'), None)
+        approval = next((a for a in (job or {}).get('approvals', ()) if a['id'] == approval_id and a['status'] == 'pending'), None)
+        handle = RUNNING.get(job['id']) if job else None
+        respond = handle.get('answers', {}).pop(approval_id, None) if approval and handle else None
+        if respond is None:
+            return None
+        approval.update(status='denied' if decision == 'deny' else 'allowed', decision=decision, answered_at=time.time())
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+    try:
+        respond(decision)  # outside LOCK: it writes to the CLI
+    except (OSError, ValueError):
+        pass
+    return public_approval(approval)
+
+
+def public_approval(approval):
+    return {k: approval[k] for k in ('id', 'kind', 'title', 'detail', 'path', 'note', 'status', 'created_at') if k in approval}
+
+
 def execute(job):
     thread_id = job['thread_id']
     with LOCK:
@@ -684,6 +779,7 @@ def execute(job):
                                      'text': '原 Gemini 会话记录已不存在，已开新会话继续'})
             save({'history': True}, thread_ids={thread_id})
     cwd = Path(item.get('cwd', str(ROOT)))
+    permission = job.get('permission', 'full') if provider != 'gemini' else 'full'
     result = None
     process = None
     last_assistant_id = None
@@ -705,14 +801,17 @@ def execute(job):
         else:
             # Messages arrive as stream-json on stdin, so ones sent while the turn runs go into it; Claude echoes
             # each one (--replay-user-messages) when the turn takes it.
+            # Below full access, Claude asks before it acts: its requests come on stdout and are answered on stdin.
+            permission_args = (['--permission-mode', 'bypassPermissions'] if permission == 'full' else
+                               ['--permission-mode', CLAUDE_PERMISSION_MODES[permission], '--permission-prompt-tool', 'stdio'])
             command = [CONFIG['claude'], '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
                        '--include-partial-messages', '--replay-user-messages',
-                       '--permission-mode', 'bypassPermissions', '--resume' if resume else '--session-id', native_id]
+                       *permission_args, '--resume' if resume else '--session-id', native_id]
             if job['model'] != 'default':
                 command += ['--model', job['model']]
         process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, encoding='utf-8', bufsize=1, start_new_session=True)
-        handle = {'process': process, 'interrupt': None, 'steer': None}
+        handle = {'process': process, 'interrupt': None, 'steer': None, 'answers': {}}
         with LOCK:
             RUNNING[job['id']] = handle
             stop_now = job.get('cancel_requested')
@@ -766,8 +865,11 @@ def execute(job):
                             steer_calls.pop(call, None)
                         return False
                     return confirmed
+            approval_policy, sandbox_mode, sandbox_policy, reviewer = CODEX_PERMISSIONS[permission]
+            codex_files = {}  # fileChange items by id, for what an approval request is about
             def open_thread():
-                params = {'cwd': str(cwd), 'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
+                params = {'cwd': str(cwd), 'approvalPolicy': approval_policy, 'sandbox': sandbox_mode,
+                          **({'approvalsReviewer': reviewer} if reviewer else {})}
                 if job['model'] != 'default':
                     params['model'] = job['model']
                 if resume:
@@ -801,7 +903,22 @@ def execute(job):
                 except ValueError:
                     continue
                 if 'id' in event and 'method' in event:
-                    # Never deadlock waiting on interactive server-to-client requests in headless mode.
+                    rpc_method, rpc_params = event['method'], event.get('params') or {}
+                    if rpc_method in ('item/commandExecution/requestApproval', 'item/fileChange/requestApproval',
+                                      'item/permissions/requestApproval'):
+                        # Codex waits for the web to answer, as its own clients wait for a click.
+                        def respond(decision, rid=event['id'], rpc_method=rpc_method, rpc_params=rpc_params):
+                            if rpc_method == 'item/permissions/requestApproval':
+                                answer = ({'permissions': {}} if decision == 'deny' else
+                                          {'permissions': rpc_params.get('permissions') or {}, 'scope': 'session' if decision == 'allow_session' else 'turn'})
+                            else:
+                                answer = {'decision': {'allow': 'accept', 'allow_session': 'acceptForSession', 'deny': 'decline'}[decision]}
+                            send_rpc({'id': rid, 'result': answer})
+                        approval = describe_codex_request(rpc_method, rpc_params, codex_files.get(rpc_params.get('itemId')))
+                        approval['id'] = f"{job['id'][:12]}-{event['id']}"
+                        add_approval(job, handle, approval, respond)
+                        continue
+                    # Never deadlock waiting on other interactive server-to-client requests in headless mode.
                     try:
                         send_rpc({'id': event['id'], 'error': {'code': -32601, 'message': 'Interactive requests unsupported'}})
                     except OSError:
@@ -857,8 +974,9 @@ def execute(job):
                         'threadId': codex_thread_id,
                         'input': [{'type': 'text', 'text': job['input_text']}],
                         'cwd': str(cwd),
-                        'approvalPolicy': 'never',
-                        'sandboxPolicy': {'type': 'dangerFullAccess'},
+                        'approvalPolicy': approval_policy,
+                        'sandboxPolicy': sandbox_policy,
+                        **({'approvalsReviewer': reviewer} if reviewer else {}),
                     }
                     if job['model'] != 'default':
                         turn_params['model'] = job['model']
@@ -903,6 +1021,7 @@ def execute(job):
                             emit_stream_delta(thread_id, msg_id, '$ ' + str(cmd).strip()[:1000] + '\n', phase='command', role='command')
                     elif stype == 'fileChange':
                         item_id = sitem.get('id') or 'file'
+                        codex_files[item_id] = sitem
                         msg_id = 'cmd:' + item_id  # the id its history row has
                         emit_stream_delta(thread_id, msg_id, native_sessions.format_tool_summary('fileChange', sitem), phase='command', role='command')
                 elif method == 'item/commandExecution/outputDelta':
@@ -997,6 +1116,16 @@ def execute(job):
                 def claude_input(text, message_id=None):
                     return json.dumps({'type': 'user', 'message': {'role': 'user', 'content': text},
                                        **({'uuid': message_id} if message_id else {})}, ensure_ascii=False) + '\n'
+                def write_control(message):
+                    # Answers to Claude's permission requests go in on stdin, like the messages sent into its turn.
+                    with steer_lock:
+                        if not input_open[0]:
+                            return
+                        try:
+                            process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
+                            process.stdin.flush()
+                        except (OSError, ValueError):
+                            pass
                 def steer(text, message_id):
                     # Until its first result Claude takes a message in at its next step (or, when the turn has just
                     # ended, as one more turn before it exits). Then stdin is closed, and the message gets queued.
@@ -1013,6 +1142,7 @@ def execute(job):
                 process.stdin.flush()
                 with LOCK:
                     handle['steer'] = steer
+            claude_allowed = set()  # tools answered 本会话都允许 in this run
             gemini_steps = {}
             gemini_cmd_steps = {}
             gemini_cmd_streamed = set()
@@ -1113,6 +1243,29 @@ def execute(job):
                         result = {'is_error': value.get('status') != 'SUCCESS',
                                   'result': value.get('response', '').strip(),
                                   **({'error': str(value['error'])} if value.get('error') else {})}
+                    continue
+                if event.get('type') == 'control_request':
+                    # Claude asks before acting (permission below full access). Its subagents ask here too.
+                    request, request_id = event.get('request') or {}, event.get('request_id')
+                    if not request_id:
+                        continue
+                    if request.get('subtype') != 'can_use_tool':
+                        write_control({'type': 'control_response', 'response': {'subtype': 'error', 'request_id': request_id,
+                                                                                 'error': 'Work Anywhere 不支持这个请求'}})
+                        continue
+                    tool, tool_input = request.get('tool_name') or 'tool', request.get('input') or {}
+                    def reply(decision, request_id=request_id, tool_input=tool_input):
+                        body = ({'behavior': 'deny', 'message': '用户在网页上拒绝了这个操作'} if decision == 'deny' else
+                                {'behavior': 'allow', 'updatedInput': tool_input})
+                        write_control({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': request_id, 'response': body}})
+                    if tool in CLAUDE_ALWAYS_ALLOWED or tool in claude_allowed:
+                        reply('allow')
+                        continue
+                    def respond(decision, tool=tool, reply=reply):
+                        if decision == 'allow_session':
+                            claude_allowed.add(tool)  # this tool runs without asking for the rest of the turn
+                        reply(decision)
+                    add_approval(job, handle, {'id': request_id, **describe_claude_request(tool, tool_input)}, respond)
                     continue
                 if event.get('parent_tool_use_id'):
                     continue  # a subagent's own messages and tool calls, not this conversation's
@@ -1251,6 +1404,9 @@ def execute(job):
     finally:
         with LOCK:
             RUNNING.pop(job['id'], None)
+            for approval in job.get('approvals', ()):
+                if approval['status'] == 'pending':
+                    approval['status'] = 'expired'  # the turn ended (stopped or failed) before anyone answered
         if process is not None and hasattr(process, 'poll') and process.poll() is None:
             try:
                 if getattr(process, 'stdin', None):
@@ -1491,6 +1647,8 @@ class Handler(BaseHTTPRequestHandler):
                 waiting_jobs = [dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'waiting']
                 steering = [dict(s) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'running'
                             for s in unsettled_steers(j)]
+                approvals = [public_approval(a) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'running'
+                             for a in j.get('approvals', ()) if a['status'] == 'pending']
                 # Queued messages dropped by a stop never ran, so the turn that ran last is the one to report on.
                 latest_job = max((dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and not j.get('dropped')),
                                  key=lambda j: j.get('created_at', 0), default=None)
@@ -1530,6 +1688,8 @@ class Handler(BaseHTTPRequestHandler):
             # next step); until then it shows here, after what the turn has done so far.
             shown_ids = {m.get('id') for m in messages}
             messages += [{'id': s['id'], 'role': 'user', 'text': s['text']} for s in steering if s['id'] not in shown_ids]
+            # What the running turn waits on: the page shows each as a card with 允许 / 本会话都允许 / 拒绝.
+            messages += [{'id': 'approval:' + a['id'], 'role': 'approval', 'text': a['title'], 'approval': a} for a in approvals]
             for job in waiting_jobs:
                 messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
                              {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
@@ -1569,6 +1729,21 @@ class Handler(BaseHTTPRequestHandler):
             return RELAYS.proxy(self, 'POST')
         if self.path == '/relays' or re.fullmatch(r'/relays/[a-z0-9-]{1,24}/remove', self.path):
             return self.relay_settings()
+        approval = re.fullmatch(r'/threads/([0-9a-f-]{36})/approvals/([A-Za-z0-9_-]{1,80})', self.path)
+        if approval:
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or not 1 <= length <= 1000:
+                    raise ValueError
+                decision = json.loads(self.rfile.read(length)).get('decision')
+                if decision not in APPROVAL_DECISIONS:
+                    raise ValueError
+            except (ValueError, AttributeError):
+                return self.send_json(400, {'error': '无效的批准结果'})
+            answered = answer_approval(approval[1], approval[2], decision)
+            if answered is None:
+                return self.send_json(409, {'error': '这个请求已经处理过，或者这一轮已经结束'})
+            return self.send_json(200, {'approval': answered})
         stop = re.fullmatch(r'/threads/([0-9a-f-]{36})/stop', self.path)
         if stop:
             stopped = stop_thread(stop[1])
