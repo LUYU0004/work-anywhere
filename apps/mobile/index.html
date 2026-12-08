@@ -445,7 +445,7 @@
     @keyframes fade-in{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){.model-menu,.model-backdrop,.project-menu{animation:none}.project.swiping>summary{transition:none}}
     .compose-error.send-failure{display:block;width:calc(100% - 32px);margin:0 16px 10px;text-align:left}
-    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.cli-mode:not(.desktop-multi) #clear{display:none!important}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode:not(.desktop-multi) #refresh,.cli-mode:not(.desktop-multi) .side-foot{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
+    .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode:not(.desktop-multi) #refresh,.cli-mode:not(.desktop-multi) .side-foot{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}.thread-title>.thread-provider{margin-right:6px;vertical-align:-2px}
   
     .brand-row{display:flex;align-items:center;justify-content:space-between;gap:8px}.brand-row .brand{min-width:0;white-space:nowrap}.brand-row .settings-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:10px;margin-left:auto}.brand-row .settings-button span{display:none}
 
@@ -510,7 +510,7 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 .quota-ring{width:16px;height:16px;flex:none;border-radius:50%;background:conic-gradient(currentColor var(--used,0%),var(--surface-strong) 0)}.quota-item.unlimited .quota-ring{box-sizing:border-box;background:none;border:1.5px dashed currentColor}
 .quota-label{color:var(--muted)}.quota-value{color:var(--ink-2)}.quota-item.warning .quota-value{color:var(--warn)}
 .quota-note{display:inline-flex;align-items:center;gap:4px;color:var(--muted)}.quota-note .quota-ring{box-sizing:border-box;background:none;border:1.5px solid currentColor}
-.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="labels"] .quota-label,.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-value{display:none}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-inline{padding-left:4px;padding-right:4px}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="quota"] .quota-inline{display:none}
+.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="labels"] .quota-label,.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-value{display:none}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-inline{padding-left:4px;padding-right:4px}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="quota"] .quota-inline,.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="quota"] .usage-inline{display:none}
 .cli-mode:not(.desktop-multi) .compose-actions[data-fit~="tight"] .quota-reason{display:none}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="snug"] .quota-inline{gap:2px;padding-left:0;padding-right:0}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="snug"] .quota-ring{width:14px;height:14px}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="stack"] .quota-inline{flex-direction:column;justify-content:center;padding-top:0;padding-bottom:0}
 
 .history,#messages,#live{gap:10px}
@@ -720,7 +720,7 @@ dialog:focus,dialog:focus-visible{outline:none}
 .running-send-options .delivery-modes label{align-items:flex-start;justify-content:flex-start;text-align:left;gap:8px;min-height:46px;padding:12px 14px;border-radius:16px;font-size:14px}
 /* The CLI row holds more than the admin's four controls (two rings, 整理, 停止 beside 发送/排队发送), so it keeps its own
    spacing and the model button its padding; fitComposerRow gives way from there. His control heights and type apply. */
-.cli-mode:not(.desktop-multi) .compose-actions{justify-content:flex-end;gap:4px;padding-left:10px;padding-right:8px}
+.cli-mode:not(.desktop-multi) .compose-actions{justify-content:flex-end;gap:8px;padding-left:10px;padding-right:8px}
 .cli-mode:not(.desktop-multi) .compose-actions #modelButton{padding-left:12px;padding-right:10px}
 .cli-mode:not(.desktop-multi) .compose-actions[data-fit~="tight"] #modelButton{padding-left:8px;padding-right:6px}
 /* CLI workspace on a computer: the list grows to a phone's width (390px at 1280px, at most 400px), so a session's title reads as
@@ -766,7 +766,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     <div id="composerWrap" class="composer-wrap hidden">
       
       <div id="modelStatus" class="model-status hidden" role="status"></div>
-      <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button></div>
+      <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button><button id="importFullContinuation" class="hidden" type="button">完整导入原会话并发送</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
       <div id="composeError" class="compose-error hidden" role="alert"></div><div id="queuedInstructions" class="queued-instructions hidden" aria-label="排队中的指令" aria-live="polite"></div>
       <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg id="permissionIcon" class="permission-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="权限"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div><div id="permissionMenu" class="permission-menu"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
@@ -1691,8 +1691,15 @@ dialog:focus,dialog:focus-visible{outline:none}
     // While the desktop app works on it, a web session would be a second agent in the same folder.
     const desktopBusy=handoff&&cliBridge()&&Boolean(selectedThread.external_active),continuation=handoff&&cliBridge()?latestContinuation(selectedThread.id):null;
     $('handoffNote').classList.toggle('hidden',!handoff);
-    const origin='这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。';
+    const nativeImport=handoff&&cliBridge()&&selectedThread.native_import_available;
+    const legacyImport=nativeImport&&continuation&&!continuation.thread.native_import;
+    const origin=nativeImport?'这条会话来自 Antigravity 桌面版。':'这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。';
     $('handoffText').textContent=desktopBusy?desktopBusyReason+'。'+origin+'输入框里的内容会保留。':origin+(continuation?'它已有可在网页和 CLI 继续的会话，直接发送会接着已有会话；也可以先打开查看。':'写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。');
+    if(nativeImport&&!desktopBusy)$('handoffText').textContent=continuation
+      ?(legacyImport?'直接发送会继续已有接续。若要从桌面原始完整历史重新开始，请输入下一步，再点「完整导入原会话并发送」；已有接续会保留。':'完整历史已导入，直接发送会继续已有网页 / CLI 会话。')
+      :'输入下一步，点「在网页继续」会完整导入原来的历史和工具记录，再继续执行。原桌面记录会保留。';
+    $('importFullContinuation').classList.toggle('hidden',!legacyImport||desktopBusy);
+    $('importFullContinuation').disabled=directBusy;
     $('openContinuation').classList.toggle('hidden',!continuation);
     $('terminalNote').classList.toggle('hidden',!terminal);
     // An idle window on the computer keeps the conversation as it last saw it, so it needs reopening to see the web's turns.
@@ -2034,33 +2041,20 @@ dialog:focus,dialog:focus-visible{outline:none}
     const noteText=(provider==='gemini'||cliBridge())&&data.error&&(data.stale||!rows.length)?(rows.length?'（未能刷新）':'')+data.error:cliBridge()&&data.stale&&rows.length?'（未能刷新）额度为上次读取结果':'';
     if(noteText){const note=document.createElement('div');note.className='usage-note';note.textContent=noteText;rows.push(note)}
     $('usageDetail').replaceChildren(...rows);
-    if(!cliBridge()){
+    const note=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
+    const main=numbered(limits.filter(limit=>!limit.extra));
+    if(!cliBridge()||main.length){
       usageSaid='';$('quota').replaceChildren();$('quota').title='';
-      $('usageDetail').title=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
+      $('usageDetail').title=note;
       renderWeeklyUsage(payload,provider);
+      $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
       return;
     }
     $('usage').replaceChildren();$('usage').title='';
-    // Next to the model: the tool's own 5-hour and weekly windows as small rings with what the menu rows say (已用 n%,
-    // 待更新, 无此限制). An extra group never stands in for them; with no number at all their place says why.
-    const main=numbered(limits.filter(limit=>!limit.extra)),rings=[],said=[];
-    if(main.length)for(const [minutes,short,name] of [[300,'5h','5 小时额度'],[10080,'周','周额度']]){
-      const win=main.find(window=>window.windowDurationMins===minutes),{refilled,used}=win?reading(win):{refilled:false,used:0};
-      const item=document.createElement('span');item.className='quota-item'+(!win?' unlimited':refilled?' refilled':used>=80?' warning':'');
-      item.innerHTML='<span class="quota-ring"></span><span class="quota-label">'+short+'</span><span class="quota-value">'+(!win?'无此限制':refilled?'待更新':used+'%')+'</span>';
-      item.querySelector('.quota-ring').style.setProperty('--used',Math.max(0,Math.min(100,used))+'%');
-      rings.push(item);said.push(name+(!win?'无此限制':refilled?'待更新':'已用 '+used+'%'+(win.resetsAt?'，'+resetText(win.resetsAt):'')));
-    }
-    const note=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
-    if(rings.length){usageSaid=said.join('；');$('quota').replaceChildren(...rings);$('quota').setAttribute('aria-label',usageSaid);usageNote(note)}
-    else{
-      // No number for this tool: signed out, still being read on the computer (an error without the stale mark), a failed
-      // read, or nothing given at all (a tool missing from the answer). The short reason, the whole of it as the name.
-      const tool=providerNames[provider]||provider||'';
-      const [text,full]=data.signedOut?[tool+' 未登录',data.error||tool+' 未登录']:data.error&&!data.stale?['读取中',data.error]:data.error?['额度读取失败','额度读取失败：'+data.error]:['暂无额度数据',tool+' 暂无额度数据'];
-      usageSaid=full;quotaPlaceholder(text,full);usageNote(note,data.reason||'');
-    }
-    // The model button's dot points at a window running low in the menu, the 5-hour one included.
+    // No number for this tool in CLI mode: signed out, reading, failed, or unavailable.
+    const tool=providerNames[provider]||provider||'';
+    const [text,full]=data.signedOut?[tool+' 未登录',data.error||tool+' 未登录']:data.error&&!data.stale?['读取中',data.error]:data.error?['额度读取失败','额度读取失败：'+data.error]:['暂无额度数据',tool+' 暂无额度数据'];
+    usageSaid=full;quotaPlaceholder(text,full);usageNote(note,data.reason||'');
     $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
   }
   // Why a read is old or missing: the menu box's tooltip, and a line after the reading in the rings' tooltip.
@@ -2711,6 +2705,13 @@ dialog:focus,dialog:focus-visible{outline:none}
     try{await copyReply($('cliResumeCommand').value);$('cliResumeCopy').textContent='已复制';$('cliResumeStatus').textContent='请在上面标明的电脑上执行。'}
     catch{$('cliResumeStatus').textContent='复制失败，请选中上面的命令手动复制。'}
   };
+  $('importFullContinuation').onclick=()=>{
+    if(!cliBridge()||!selectedThread?.native_import_available||selectedThread.external_active)return;
+    if(!$('reply').value.trim()){composeError('请先在输入框写下要继续做的事。');$('reply').focus();return}
+    cancelRewrite();pending={kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,
+      continueFrom:selectedThread.id,nativeImport:true,text:$('reply').value.trim(),model:$('modelSelect').value};
+    void submitDirect($('importFullContinuation'),composeError,'immediate');
+  };
   $('openContinuation').onclick=()=>{const found=selectedThread&&latestContinuation(selectedThread.id);if(found)void openThread(found.project,found.thread)};
   $('send').onclick=()=>{cancelRewrite();if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliBridge())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':composerBusy()&&steersInto(selectedThread)?'steer':'queue');else if(fastMode()){const mode=pending.kind==='new'?'immediate':!composerBusy()?'immediate':(fastDelivery()==='immediate'&&selectedThread.provider!=='gemini')?'immediate':'queue';void submitDirect($('send'),composeError,mode)}else showConfirmation()};
   function showConfirmation(){cancelRewrite();rewriteError('');$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
@@ -2723,7 +2724,7 @@ dialog:focus,dialog:focus-visible{outline:none}
   $('confirmBack').onclick=()=>$('confirmDialog').close();
   $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled)return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value)});$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){rewriteError('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false;refreshComposerMode()}}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
-  function submitBody(mode,request=pending){const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||selectedThread,permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';return JSON.stringify({text:request.text,confirmed:true,...(permission!==assumed?{permission}:{}),...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),mode})}
+  function submitBody(mode,request=pending){const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||selectedThread,permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';return JSON.stringify({text:request.text,confirmed:true,...(permission!==assumed?{permission}:{}),...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),...(request.nativeImport?{native_import:true}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
   // Desktop and Codex keep waiting replies at the composer until dispatch.
   async function afterSubmit(data,request=pending){

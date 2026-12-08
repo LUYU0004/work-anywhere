@@ -304,7 +304,10 @@ class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPReque
             # The archive lives in the cloud, so the page has it even while the computer is offline.
             # An unknown machine (404) keeps machine-switch's error body; the page retries on the first machine.
             if isinstance(data, dict) and code != 404:
-                data["archived_projects"] = self.archive_store.get(self.workspace()[0])
+                user = self.workspace()[0]
+                data["archived_projects"] = self.archive_store.get(user)
+                if code == 200 and user != "jontyhuang":
+                    data["desktop_ui"] = True
             return self.send_json(code, data)
         file_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/file", path)
         if file_match:
