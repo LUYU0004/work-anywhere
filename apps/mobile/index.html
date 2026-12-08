@@ -1090,7 +1090,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function persistLastThread(id,entry){
     if(!id||!entry||selectedThread?.id!==id)return;
     try{
-      const tail=entry.messages.slice(-12).map(m=>({id:m.id,role:m.role,phase:m.phase,text:(m.text||'').slice(0,8000)}));
+      const tail=entry.messages.slice(-12).map(m=>({id:m.id,role:m.role,phase:m.phase,text:m.pending?m.text:(m.text||'').slice(0,8000),...(m.pending?{pending:true}:{})}));
       const payload=JSON.stringify({id,nextCursor:entry.nextCursor,messages:tail});
       if(payload.length<=65536)localStorage.setItem(machineKey('workanywhere-swr-thread'),payload);
     }catch{}
@@ -1164,7 +1164,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // Sessions are also kept in IndexedDB, so they open without a placeholder after a reload; without IndexedDB this is skipped.
   // updatedAt is the list's activity time when the content was read, so a later list shows whether the copy is out of date.
   let threadDbOpen=null,lastUsedAt=0;
-  function listedTime(id){const found=findThread(id);return found?activityTime(found.thread):0}
+  function listedTime(id){const found=findThread(id);return found?Math.max(activityTime(found.thread),lastMessageTime(found.thread)):0}
   function listedRev(id){return findThread(id)?.thread.history_rev||0}
   function threadDb(){
     return threadDbOpen??=new Promise(resolve=>{
@@ -1225,18 +1225,37 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // show=false only caches the message, for a session that is no longer the one on screen.
   function rememberSent(threadId,text,job,show=true){
     const cached=threadCache.get(threadId)||{messages:[],nextCursor:null};
+    if(cached.messages.some(item=>item.id==='local:'+job||item.id===job+':user'))return;
     cached.messages.push({id:'local:'+job,role:'user',text,pending:true});cacheThread(threadId,cached);
     if(show)bubble('user',text,$('messages'),'local:'+job);
+  }
+  // An identical prompt can be submitted more than once. A native row belongs to just one local submission.
+  function claimSentRow(threadId,text,rowId,jobId){
+    for(const [id,job] of Object.entries(trackedJobs)){
+      if(id!==jobId&&job.machine===currentMachine&&job.threadId===threadId&&job.text===text&&
+         job.priorUserIds&&!job.priorUserIds.includes(rowId))job.priorUserIds.push(rowId);
+    }
+  }
+  function echoSent(threadId,text,jobId,priorUserIds,show){
+    const cached=threadCache.get(threadId);
+    if(!show&&!cached)return;
+    const native=cached?.messages.find(item=>item.role==='user'&&!item.pending&&
+      (item.id===jobId+':user'||(priorUserIds&&item.text===text&&!priorUserIds.includes(item.id))));
+    if(native){claimSentRow(threadId,text,native.id,jobId);return}
+    rememberSent(threadId,text,jobId,show);
+    if(show&&stickToBottom)scrollToBottom(false);
   }
   function reconcilePending(threadId,incoming){
     const cached=threadCache.get(threadId);if(!cached)return;
     const known=new Set(cached.messages.filter(item=>!item.pending).map(item=>item.id));
     for(const item of incoming){
-      if(item.role!=='user'||known.has(item.id))continue;
-      const index=cached.messages.findIndex(local=>local.pending&&local.text===item.text);
+      if(item.role!=='user'||typeof item.id!=='string'||known.has(item.id))continue;
+      const exact=cached.messages.findIndex(local=>local.pending&&local.id==='local:'+item.id.replace(/:user$/,''));
+      const index=exact>=0?exact:cached.messages.findIndex(local=>local.pending&&local.text===item.text);
       if(index<0)continue;
       const local=cached.messages[index];
-      const node=[...$('messages').children].find(node=>node.dataset.messageId===local.id);
+      claimSentRow(threadId,local.text,item.id,local.id.slice(6));
+      const node=selectedThread?.id===threadId&&[...$('messages').children].find(node=>node.dataset.messageId===local.id);
       if(node)node.dataset.messageId=item.id;
       cached.messages[index]=item;
     }
@@ -1720,6 +1739,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }
     if(data.op==='done'||data.op==='message'){
       const targetId=data.final_id||data.id;
+      if(data.role==='user'&&data.text)reconcilePending(activeThreadId,[{id:targetId,role:'user',text:data.text,phase:data.phase}]);
       let node=[...box.children].find(child=>child.dataset.messageId===data.id||child.dataset.messageId===targetId);
       const role=bubbleRole(data.role||node?.dataset.role||'assistant');
       const finalText=(typeof data.text==='string'&&data.text)?data.text:(node?._rawText||'');
@@ -2547,10 +2567,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       applyArchived(data.archived_projects);persistWorkspaceSnapshot(data);
       updateActivity(next);
       // The set of archived groups is part of the fingerprint: another device can archive a group, and a task can empty one.
-      // The order among groups is not, so terminals that keep rewriting their files do not redraw the sidebar.
       // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id]])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=connectionLabel(data.device);setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
       const prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0;
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
@@ -3227,7 +3246,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('confirmDialog').addEventListener('cancel',event=>{if($('confirmSend').disabled)event.preventDefault()});
   $('confirmDialog').addEventListener('close',()=>{cancelRewrite();rewriteError('')});
   $('confirmBack').onclick=()=>$('confirmDialog').close();
-  $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled)return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await api(submitPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value)});$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){rewriteError('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false;refreshComposerMode()}}
+  $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled)return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await submitTurn(pending,pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value);$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){rewriteError('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false;refreshComposerMode()}}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
   function submitBody(mode,request=pending){const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||selectedThread,permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';return JSON.stringify({text:request.text,confirmed:true,...(permission!==assumed?{permission}:{}),...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),...(request.nativeImport?{native_import:true}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
@@ -3242,7 +3261,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const inQueue=data.status==='waiting'&&(!cliBridge()||usesComposerQueue(request.threadId));
     jobId=data.job_id;jobCursor=0;jobIsNew=request.kind==='new';
     jobThreadId=data.thread_id||request.threadId||null;jobProjectId=request.projectId||selectedProject?.id;
-    if(!cliBridge()||inQueue)trackJob(jobId,{threadId:jobThreadId,status:data.status,text:request.text,queuedAt:Date.now()});
+    if(!cliBridge()||inQueue)trackJob(jobId,{threadId:jobThreadId,status:data.status,text:request.text,priorUserIds:request.priorUserIds,queuedAt:Date.now()});
     sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));
     sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');
     if(request.continueFrom||!jobIsNew){$('reply').value='';resizeReply()}
@@ -3253,7 +3272,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }else $('send').disabled=true;
     const live=$('live');live.replaceChildren();stickToBottom=true;
     if(jobIsNew)bubble('user',request.text,live,null,null,false,true);
-    else if(!inQueue)rememberSent(jobThreadId,request.text,jobId);
+    else if(!inQueue)echoSent(jobThreadId,request.text,jobId,request.priorUserIds,true);
     if(!inQueue){
       const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);
       statusNode.dataset.liveStatus='1';scrollToBottom(false);
@@ -3280,6 +3299,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   // A bridge from before 运行中发送 turns 'steer' down as an unknown mode without taking the message: it is sent again to queue.
   async function submitTurn(request,mode){
+    if(request.kind==='reply'){
+      request.priorUserIds=(threadCache.get(request.threadId)?.messages||[])
+        .filter(item=>item.role==='user'&&!item.pending&&item.text===request.text).map(item=>item.id);
+    }
     const send=mode=>api(submitPath(request),{method:'POST',headers:{'Content-Type':'application/json'},body:submitBody(mode,request)});
     try{return await send(mode)}
     catch(error){if(mode==='steer'&&error.status===400&&/执行模式/.test(error.message))return send('queue');throw error}
@@ -3300,9 +3323,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function followInBackground(data,request){
     const threadId=data.thread_id||request.threadId||null;
     if(data.status==='steered'){if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,'steer:'+data.message_id,false);queueSync({projects:true});return}
-    trackJob(data.job_id,{threadId,status:data.status,text:request.text,queuedAt:Date.now(),isNew:request.kind==='new',projectId:request.projectId||findThread(threadId)?.project.id});
+    trackJob(data.job_id,{threadId,status:data.status,text:request.text,priorUserIds:request.priorUserIds,queuedAt:Date.now(),isNew:request.kind==='new',projectId:request.projectId||findThread(threadId)?.project.id});
     // A waiting reply shown at the composer enters history when dispatched.
-    if((data.status!=='waiting'||(cliBridge()&&!usesComposerQueue(threadId)))&&threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
+    if((data.status!=='waiting'||(cliBridge()&&!usesComposerQueue(threadId)))&&threadId)echoSent(threadId,request.text,data.job_id,request.priorUserIds,false);
     queueSync({jobs:true,projects:true});
   }
   // A reply that failed after the user left its session: its text goes back into that session's box when it is opened again.
@@ -3412,16 +3435,21 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         const actual=await api('/api/codex/jobs/'+id+'?after=0',{machine:job.machine});
         const accepted=action==='cancel'?actual.status==='cancelled':['queued','running','delivered','completed'].includes(actual.status);
         if(accepted)result=actual;
-        else{job.status=actual.status;problem=actual.status==='waiting'?'操作未生效，指令仍在队列中：'+error.message:actual.status==='running'?'指令已经开始执行，未取消。':'当前状态：'+actual.status+'，请查看会话确认结果'}
+        else{reflectDispatch(id,job,actual);job.status=actual.status;problem=actual.status==='waiting'?'操作未生效，指令仍在队列中：'+error.message:actual.status==='running'?'指令已经开始执行，未取消。':'当前状态：'+actual.status+'，请查看会话确认结果'}
       }catch{problem='暂时无法确认操作结果，请等待状态同步；不要重复发送。'}
     }
     delete job.actionPending;
-    if(result)job.status=result.status;
+    if(result){reflectDispatch(id,job,result);job.status=result.status}
     if(job.status!=='waiting'&&pendingQueueSnapshot?.threadId===threadId&&pendingQueueSnapshot.epoch===epoch)
       pendingQueueSnapshot.items=pendingQueueSnapshot.items.filter(item=>item.id!==id);
     try{saveTrackedJobs()}catch{renderQueuedInstructions()}
     if(currentMachine===machine&&selectedThread?.id===threadId&&machineEpoch===epoch)composeError(problem||'');
     renderQueuedInstructions();queueSync({jobs:true,projects:true,history:true});
+  }
+  function reflectDispatch(id,job,result){
+    if(job.status!=='waiting'||job.machine!==currentMachine||!job.threadId||!job.priorUserIds)return;
+    if(!['queued','running','delivered','completed'].includes(result.status)&&!(result.status==='failed'&&result.started_at))return;
+    echoSent(job.threadId,job.text,id,job.priorUserIds,selectedThread?.id===job.threadId);
   }
   async function pollTrackedJobs(){
     for(const [id,info] of Object.entries(trackedJobs)){
@@ -3438,7 +3466,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         if(found&&pendingNewJobId===id&&!selectedThread)await openThread(found.project,found.thread);
         else if(pendingNewJobId===id&&!selectedThread&&data.status!=='failed'){queueSync({projects:true,jobs:true});continue;}
       }
-      // Queued text stays only in the queue; load its real message after dispatch.
+      // A worker can start before its native transcript is written. Hand the text from the queue to history immediately.
+      reflectDispatch(id,info,data);
       if(info.status==='waiting'&&data.status!=='waiting'&&info.machine===currentMachine&&selectedThread?.id===info.threadId){
         if(pendingQueueSnapshot?.threadId===info.threadId&&pendingQueueSnapshot.epoch===machineEpoch)
           pendingQueueSnapshot.items=pendingQueueSnapshot.items.filter(job=>job.id!==id);
@@ -3585,7 +3614,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       openedOnce=true;
       const recovering=streamNeedCatchup;streamNeedCatchup=false;
       if(recovering)queueSync({projects:true,history:true,jobs:true});
-      else if(Object.keys(trackedJobs).length)queueSync({jobs:true});
+      else queueSync({history:Boolean(id),jobs:Object.keys(trackedJobs).length>0});
     };
     stream.onopen=syncOnConnect;
     stream.addEventListener('ready',syncOnConnect);
@@ -3596,7 +3625,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   // Lightweight safety-net poller & SSE watchdog:
   // - While running: poll fast /threads + /jobs every 2.5s, and /projects every 15s (6 ticks).
-  // - When idle: poll /projects every 15s and open-thread history if stale.
+  // An external Codex turn can start while the list still reports idle and the stream has missed the event.
   // - Reconnect SSE immediately on browser 'online' event, or if closed / silent >60s.
   let idlePollTick=0;
   setInterval(()=>{
@@ -3605,9 +3634,11 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const activeRun=Boolean((selectedThread&&isRunning(selectedThread))||Object.keys(trackedJobs).length||pendingNewJobId||streamNeedCatchup);
     if(activeRun){
       queueSync({history:true,jobs:true,...(idlePollTick%6===0?{projects:true}:{})});
-    }else if(idlePollTick%6===0){
-      queueSync({projects:true});
-      if(selectedThread&&$('shell').classList.contains('chat-open')&&!cacheFresh(selectedThread.id))queueSync({history:true});
+    }else{
+      const open=selectedThread&&$('shell').classList.contains('chat-open');
+      const codex=open&&(selectedThread.provider||selectedProject?.provider||workspaceProvider)==='codex';
+      if(codex&&idlePollTick%2===0)queueSync({history:true});
+      if(idlePollTick%6===0)queueSync({projects:true,history:open&&!cacheFresh(selectedThread.id)});
     }
     if(!eventStream||eventStream.readyState===2||(Date.now()-lastEventAt>60000)){
       streamNeedCatchup=true;
