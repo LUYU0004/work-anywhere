@@ -2965,11 +2965,22 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     await renderPush();
   };
   // A tapped notification opens its session: a fresh page gets /?thread=<id>&machine=<id>, an open one a message.
+  // A send in progress holds the machine switch, so the switch waits for it (up to 20 s); what cannot be opened is said.
   async function openFromNotification(threadId,machine){
     if(!threadId)return;
-    if(machine&&machine!==currentMachine&&machines.some(m=>m.id===machine))await switchMachine(machine);
-    for(let i=0;i<50&&!findThread(threadId);i++)await new Promise(resolve=>setTimeout(resolve,100));
-    const found=findThread(threadId);if(found)await openThread(found.project,found.thread);
+    const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),target=multiMachine()&&machine?machine:currentMachine;// one machine: the one on screen
+    let problem='';
+    if(target!==currentMachine){
+      if(!machines.some(m=>m.id===target))problem='机器列表里没有 '+target;
+      else{for(let i=0;i<200&&directBusy;i++)await sleep(100);await switchMachine(target);if(target!==currentMachine)problem=(directBusy?'还在发送，':'')+'没能切换到 '+machineLabel(target)}
+    }
+    if(!problem){
+      for(let i=0;i<50&&!findThread(threadId);i++)await sleep(100);
+      const found=findThread(threadId);if(found){await openThread(found.project,found.thread);return}
+      problem=(machineLabel()?machineLabel()+' 上':'')+'没有找到这条会话';
+    }
+    const text='打不开通知里的会话：'+problem;
+    if(selectedThread&&$('shell').classList.contains('chat-open'))composeError(text);else showListFailure(threadId,text);
   }
   if(typeof navigator!=='undefined'&&'serviceWorker' in navigator){
     navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
