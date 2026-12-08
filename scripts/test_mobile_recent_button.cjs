@@ -1,7 +1,7 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // 最近 at the top right of a conversation, in the CLI workspace and on the desktop page alike: a clock, 最近, how many
-// run, and the unread count as a badge. It opens 近期会话: sessions with news, then running ones, then the latest ten;
+// run, and the unread count as a badge. It opens 近期会话: the latest ten by message time plus older sessions needing attention;
 // the open one is marked, and picking another jumps to it.
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
@@ -12,6 +12,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const thread=(n,extra={})=>({id:id(n),title:'会话 '+n,provider:'claude',model:'default',status:{type:'idle'},runtime_phase:'idle',queued_count:0,updated_at:now-n*600,...extra});
  const threads=Array.from({length:14},(_,i)=>thread(i+1));
  threads[5]={...threads[5],status:{type:'active'},runtime_phase:'running'};
+ // 12 is an old conversation somebody just replied to. Renaming 1 changed only its metadata.
+ threads[11].created_at=now-86400;
+ threads[11].last_message_at=new Date((now-10)*1000).toISOString();
+ threads[0].last_message_at=now-86400;
  const cli={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true}],projects:[
   {id:'p1',name:'work-anywhere',provider:'claude',root:'/home/u/wa',threads:threads.slice(0,7)},
   {id:'p2',name:'mat_llm',provider:'claude',root:'/home/u/mat',threads:threads.slice(7)}]};
@@ -42,17 +46,24 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  for(const width of [390,1280]){
   const page=await start(cli,width);
   assert.deepEqual(await button(page),{shown:true,text:'最近 · 运行 1',icon:true,rightEdge:true,top:true,label:'最近会话，1 个任务正在运行'},width+': top right of the conversation');
-  await page.evaluate(n=>{completionUnread[n]='1';renderSidebar()},id(9));
+  await page.evaluate(n=>{completionUnread[n]='1';renderSidebar()},id(14));
   assert.equal(await page.locator('#notificationCount').innerText(),'1','unread as a badge');
   assert.match(await page.locator('#runningSummary').getAttribute('aria-label'),/1 个会话有新消息$/);
   assert.equal(await page.locator('#recentTasks').count(),0,'no section of recent sessions in the list: 最近 replaces it');
   await page.click('#runningSummary');
   assert.equal(await page.locator('#activityTitle').innerText(),'近期会话');
-  // News first, then running, then the latest ten (the open session among them, marked).
+  // Status adds a badge and keeps 14 accessible, while every row follows message time.
   assert.deepEqual(await page.locator('#activityItems .thread-title').allTextContents(),
-   ['会话 9','会话 6','会话 1','会话 2','会话 3','会话 4','会话 5','会话 7','会话 8','会话 10']);
+   ['会话 12','会话 2','会话 3','会话 4','会话 5','会话 6','会话 7','会话 8','会话 9','会话 10','会话 14']);
   assert.deepEqual(await page.locator('#activityItems .thread.active .thread-title').allTextContents(),['会话 3'],'the open one is marked');
   assert.equal(await page.locator('#activityDialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true,'fits at '+width);
+  assert.equal(await page.locator('#activityItems .thread-time').first().getAttribute('data-time'),String((now-10)*1000));
+  // Only the message timestamp changes in the next project-list response, while the popup is open.
+  threads[0].last_message_at=(now-1)*1000;
+  await page.evaluate(()=>loadProjects(true));
+  assert.equal(await page.locator('#activityItems .thread-title').first().innerText(),'会话 1');
+  threads[0].last_message_at=now-86400;
+  await page.evaluate(()=>loadProjects(true));
   await page.screenshot({path:'/tmp/wa-recent-button-'+width+'.png'});
   await page.locator('#activityItems .thread').filter({hasText:'会话 10'}).click();
   assert.equal(await page.locator('#activityDialog').evaluate(d=>d.open),false,'picking one closes the list');
@@ -64,9 +75,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  // The desktop page shows the same 最近.
  const page=await start(desktop,1280);
  assert.deepEqual(await button(page).then(b=>[b.shown,b.text,b.icon,b.rightEdge]),[true,'最近 · 运行 1',true,true]);
+ await page.click('#runningSummary');
+ assert.equal(await page.locator('#activityItems .thread-title').first().innerText(),'会话 2');
  await page.close();
 
  assert.deepEqual(errors,[]);
- console.log('PASS: 最近 at the top right in the CLI and desktop pages, running count and unread badge, news/running/latest ten, open one marked, jump on pick, 390/1280');
+ console.log('PASS: 最近 at the top right in the CLI and desktop pages, running count and unread badge, latest message first with status badges, open one marked, jump on pick, 390/1280');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -34,8 +34,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#notificationCount').innerText(),'0');
  assert.equal(await page.locator('#activityItems .done-dot').count(),0);
  await page.evaluate(()=>{projects.push({id:'other',name:'Other project',threads:Array.from({length:6},(_,i)=>({id:'extra'+i,title:'Recent '+i,updated_at:1700000000+i,status:{type:'idle'}}))});completionUnread.extra5='new';renderSidebar()});
- // 近期会话: sessions with news first, then running ones, then the latest ten; each says its state in a badge, not a dot.
- assert.deepEqual(await page.locator('#activityItems .thread-title').allTextContents(),['Recent 5','First','Recent 4','Recent 3','Recent 2','Recent 1','Recent 0','Second']);
+ // 近期会话: sessions in descending time order; each says its state in a badge, not a dot.
+ assert.deepEqual(await page.locator('#activityItems .thread-title').allTextContents(),['Recent 5','Recent 4','Recent 3','Recent 2','Recent 1','Recent 0','First','Second']);
  assert.equal(await page.locator('#activityItems .done-dot').count(),0);
  assert.deepEqual(await page.locator('#activityItems .completion-unread').allTextContents(),['已完成','运行中']);
  assert.equal(await page.locator('#notificationCount').innerText(),'1');assert.equal(await page.locator('#activityTitle').innerText(),'近期会话');

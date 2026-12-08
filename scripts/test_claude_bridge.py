@@ -30,6 +30,19 @@ class BridgeTests(unittest.TestCase):
     def submit(self, tid=None, **kwargs):
         return self.bridge.post_turn(tid, {'text': 'hello', 'confirmed': True, **kwargs})
 
+    def test_project_list_reports_latest_native_or_web_message(self):
+        bridge = self.bridge
+        tid = self.submit()['thread_id']
+        item = bridge.STATE['threads'][tid]
+        def listed():
+            return next(t for p in bridge.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+        sent_at = listed()['last_message_at']
+        item['native_last_message_at'] = sent_at - 10
+        item['updated_at'] = sent_at + 60
+        self.assertEqual(listed()['last_message_at'], sent_at)
+        item['native_last_message_at'] = sent_at + 30
+        self.assertEqual(listed()['last_message_at'], sent_at + 30)
+
     def test_slow_history_does_not_block_projects(self):
         b = self.bridge
         new = self.submit()

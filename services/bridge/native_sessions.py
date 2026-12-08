@@ -2,6 +2,7 @@
 import json
 from collections import ChainMap, OrderedDict, defaultdict
 from contextlib import closing
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -423,6 +424,87 @@ def codex_user_text(content):
     return '\n'.join(kept)
 
 
+def _message_row_time(row, provider):
+    kind = row.get('type')
+    if provider == 'gemini':
+        if kind in ('USER_INPUT', 'PLANNER_RESPONSE'):
+            messages = _parse_antigravity_transcript_row(row, '', 0, {}, {})
+            if any(m['role'] in ('user', 'assistant') for m in messages):
+                return timestamp(row.get('created_at'))
+    elif provider == 'claude':
+        if row.get('isSidechain') or row.get('isMeta'):
+            return 0
+        text = claude_text(row)
+        if kind == 'assistant' and text.strip():
+            return timestamp(row.get('timestamp'))
+        if kind == 'user' and text.strip() and claude_notice(row, text) is None:
+            return timestamp(row.get('timestamp'))
+        if row.get('uuid') and claude_queued_prompt(row):
+            return timestamp(row.get('timestamp'))
+    else:
+        payload = row.get('payload')
+        if not isinstance(payload, dict):
+            return 0
+        item, role = payload.get('type'), payload.get('role')
+        if kind == 'event_msg' and item in ('user_message', 'agent_message'):
+            text = payload.get('message') or ''
+            if isinstance(text, str) and (codex_user_text(text) if item == 'user_message' else text.strip()):
+                return timestamp(row.get('timestamp'))
+        if kind == 'response_item' and item in ('message', 'agent_message'):
+            content = payload.get('content')
+            if role == 'user' and codex_user_text(content):
+                return timestamp(row.get('timestamp'))
+            if role == 'assistant' or item == 'agent_message':
+                text = codex_answer(text_parts(content)).strip()
+                if text and not codex_subagent_note(text):
+                    return timestamp(row.get('timestamp'))
+    return 0
+
+
+def _reverse_lines(handle):
+    end = handle.seek(0, os.SEEK_END)
+    # A single row (e.g. a tool result) can span many blocks. Join its fragments only once.
+    fragments = []
+    while end:
+        start = max(0, end - 65536)
+        handle.seek(start)
+        lines = handle.read(end - start).split(b'\n')
+        end = start
+        fragments.append(lines.pop())
+        if not lines and start:
+            continue
+        yield b''.join(reversed(fragments))
+        fragments = [lines[0]] if lines and start else []
+        yield from reversed(lines[1:] if start else lines)
+
+
+@lru_cache(maxsize=4096)
+def _last_transcript_message(path, provider, signature):
+    with path.open('rb') as handle:
+        for raw in _reverse_lines(handle):
+            if not raw:
+                continue
+            try:
+                row = json.loads(raw)
+                stamp = _message_row_time(row, provider) if isinstance(row, dict) else 0
+            except (ValueError, AttributeError, TypeError, KeyError):
+                continue
+            if stamp > 0:
+                return stamp
+    return 0
+
+
+def last_transcript_message(path, provider):
+    if not path:
+        return 0
+    path = Path(path)
+    try:
+        stat = path.stat()
+        return _last_transcript_message(path, provider, (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+    except OSError:
+        return 0
+
+
 PASTED = re.compile(r'</?pasted_content[^>]*>')
 CLAUDE_META = {}  # path -> what has been read of a session file so far, see claude_metadata()
 
@@ -510,6 +592,7 @@ def discover():
             uuid.UUID(path.stem)
             item = claude_metadata(path)
             if item and project_root(item['cwd']):
+                item['native_last_message_at'] = last_transcript_message(path, 'claude')
                 written = time.time() - item['updated_at'] < 12
                 if local is None:  # no registry: a recent write is all there is to go on
                     item['external_active'] = written
@@ -548,6 +631,7 @@ def discover():
                                   'title': title.splitlines()[0][:100] if title else 'Codex 会话', 'updated_at': updated,
                                   'model': row['model'] or 'default', 'resumable': True, 'archived': bool(row['archived']),
                                   'native_path': rollout_path, 'external_active': False,
+                                  'native_last_message_at': last_transcript_message(rollout_path, 'codex'),
                                   'local_open': codex_thread_open(row['id'])})
         except (OSError, sqlite3.Error):
             pass
@@ -1023,6 +1107,8 @@ def gemini_discover():
                     value = {'id': row['conversation_id'], 'native_id': row['conversation_id'], 'provider': 'gemini',
                              'cwd': cwd, 'title': row['title'] or _gemini_first_prompt(transcript) or 'Gemini 会话', 'updated_at': updated,
                              'model': 'default', 'resumable': True, 'native_path': str(native), 'archived': False,
+                             'native_last_message_at': max(last_transcript_message(transcript, 'gemini'),
+                                                           timestamp(row['last_user_input_time']) if 'last_user_input_time' in row.keys() else 0),
                              'desktop_only': directory != GEMINI_CLI_STORE,
                              'external_active': running}
                     previous = found.get(value['id'])
