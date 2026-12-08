@@ -207,5 +207,25 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual([(n['kind'], n['machine']) for n in self.store.take('jonty', SUB['endpoint'])], [('finished', '217/130')])
 
 
+    def test_a_login_without_devices_starts_afresh_when_one_comes_back(self):
+        self.store.add('jonty', SUB)
+        self.notifier.poll()
+        self.store.remove('jonty', SUB['endpoint'])  # notifications turned off
+        self.listings['217']['projects'][0]['threads'][0] = thread('t1', 'idle')  # finishes meanwhile
+        self.notifier.poll()
+        self.assertNotIn('jonty', self.notifier.seen)
+        self.store.add('jonty', SUB)  # and on again, much later
+        self.notifier.poll()
+        self.assertEqual((self.sent, self.store.take('jonty', SUB['endpoint'])), ([], []), 'nothing from while they were off')
+        # The last device dropped by its push service (410) drops the baseline too.
+        self.listings['217']['projects'][0]['threads'][0] = thread('t1', 'running')
+        self.notifier.poll()
+        self.listings['217']['projects'][0]['threads'][0] = thread('t1', 'idle')
+        self.status = 410
+        self.notifier.poll()
+        self.assertEqual((len(self.sent), self.store.subscriptions('jonty')), (1, []))
+        self.assertNotIn('jonty', self.notifier.seen)
+
+
 if __name__ == '__main__':
     unittest.main()

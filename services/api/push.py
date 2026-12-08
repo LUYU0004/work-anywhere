@@ -270,7 +270,10 @@ class Notifier:
         return found
 
     def poll(self):
-        for login in self.store.logins():
+        logins = self.store.logins()
+        for login in set(self.seen) - set(logins):
+            del self.seen[login]  # nobody to tell: a device subscribing later starts from a fresh baseline
+        for login in logins:
             looked = self.look(login)
             before = self.seen.get(login)
             after, notices = {}, []
@@ -295,6 +298,8 @@ class Notifier:
                     self.store.queue(login, subscription["endpoint"], notice)
                 if send(self.vapid, subscription, self.urlopen) in (404, 410):
                     self.store.remove(login, subscription["endpoint"])
+            if notices and not self.store.subscriptions(login):
+                self.seen.pop(login, None)  # its last device is gone
 
     def run(self):
         while True:
