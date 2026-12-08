@@ -2481,8 +2481,21 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
       const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,completionUnread[t.id]])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=multiMachine()?machineLabel():data.device;setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
+      const prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0;
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
-      if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
+      if(found){
+        selectedProject=found.project;selectedThread=found.thread;
+        if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title;
+        // Whenever the open thread's updated_at advances, its status changes (e.g. active->idle), or cache is stale,
+        // ALWAYS sync its messages so a finished turn can never sit unrefreshed on screen.
+        if($('shell').classList.contains('chat-open')){
+          const nowUpdated=activityTime(found.thread),nowStatus=found.thread.status?.type;
+          if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)){
+            queueSync({history:true});
+          }
+        }
+      }
+      renderActivity();refreshModelPicker();
       if(changed||!background)renderSidebar();
       else if($('activityDialog').open)renderActivityPopup(true);
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();const early=bootHistory;bootHistory=null;await (early||loadHistory(false,true))}else await showThread(false)}
@@ -3335,12 +3348,21 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     stream.addEventListener('stream',event=>{if(eventStream!==stream)return;lastEventAt=Date.now();handleStreamEvent(JSON.parse(event.data))});
     stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;retrySync({projects:true,history:true,jobs:true});refreshLoginState();setTimeout(()=>{if(eventStream===stream&&streamNeedCatchup&&Date.now()-lastEventAt>8000)$('threadProject').textContent='连接恢复后会自动更新'},5000)}};
   }
-  // Safety-net poller & SSE watchdog: while a turn is running or catching up, poll every 4s;
-  // only force-reopen SSE if it actually closed (readyState===2) or missed pings for >60s.
+  // Safety-net poller & SSE watchdog:
+  // - While running or catching up: sync every 4s.
+  // - Even when idle on a visible page: poll projects every 12s (which auto-triggers history if any thread updated).
+  // - Reconnect SSE if closed or silent for >60s.
+  let idlePollTick=0;
   setInterval(()=>{
     if(document.hidden)return;
+    idlePollTick++;
     const activeRun=Boolean((selectedThread&&isRunning(selectedThread))||Object.keys(trackedJobs).length||pendingNewJobId||streamNeedCatchup);
-    if(activeRun)queueSync({projects:true,history:true,jobs:true});
+    if(activeRun){
+      queueSync({projects:true,history:true,jobs:true});
+    }else if(idlePollTick%3===0){
+      queueSync({projects:true});
+      if(selectedThread&&$('shell').classList.contains('chat-open')&&!cacheFresh(selectedThread.id))queueSync({history:true});
+    }
     if(!eventStream||eventStream.readyState===2||(Date.now()-lastEventAt>60000)){
       streamNeedCatchup=true;
       startEvents(true);
