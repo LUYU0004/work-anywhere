@@ -1108,6 +1108,33 @@ class BridgeTests(unittest.TestCase):
         finally:
             b.unsubscribe_events(subscriber)
 
+    def test_a_worker_survives_an_error_outside_the_task_and_fails_that_task(self):
+        b = self.bridge
+        first, second = self.submit(text='one'), self.submit(text='two')
+        real_save, saves = b.save, []
+        def save(*args, **kwargs):
+            saves.append(1)
+            if len(saves) in (1, 3):  # claiming the first task, then the save that starts it: the disk is full
+                raise OSError(28, 'No space left on device')
+            return real_save(*args, **kwargs)
+        class Stop(BaseException):
+            pass
+        started = []
+        def popen(command, **kwargs):
+            started.append(command)
+            raise Stop()  # ends the worker once it has gone on to the second task
+        with patch.object(b, 'save', side_effect=save), patch.object(b.subprocess, 'Popen', side_effect=popen), \
+             patch.object(threading, 'excepthook', lambda args: None):
+            worker = threading.Thread(target=b.worker, daemon=True)
+            worker.start()
+            worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(b.STATE['jobs'][first['job_id']]['status'], 'failed')
+        self.assertTrue(b.STATE['jobs'][first['job_id']]['error'])
+        self.assertNotIn(first['job_id'], b.RUNNING)
+        self.assertEqual(len(started), 1, 'the worker went on to the next task')
+        self.assertIn('started_at', b.STATE['jobs'][second['job_id']])
+
     def test_claim_job_serializes_same_thread_and_runs_distinct_threads_concurrently(self):
         b = self.bridge
         first = self.submit()
@@ -2646,6 +2673,32 @@ class BridgeTests(unittest.TestCase):
                 b.native_monitor()
         self.assertEqual(calls, ['refresh', 'preread', 'refresh', 'preread'])
 
+    def test_saved_state_keeps_a_bounded_copy_of_each_session(self):
+        b = self.bridge
+        def thread(provider, turns, size, **fields):
+            tid = self.submit(text='first')['thread_id']
+            b.STATE['jobs'].clear()
+            messages = [{'id': f'{tid}:{n}:{k}', 'role': 'user' if k == 0 else 'command', 'text': f'{n}.{k}'}
+                        for n in range(turns) for k in range(size)]
+            b.STATE['threads'][tid].update(provider=provider, messages=messages, **fields)
+            return tid, messages[-1]
+        native = Path(self.tmp.name) / 'session.jsonl'
+        claude, claude_last = thread('claude', 100, 5, native_path=str(native))  # 500, its history read from its file
+        codex, _ = thread('codex', 100, 5, native_path=str(native))
+        gemini, gemini_last = thread('gemini', 357, 7, native_path=str(native))  # 2499: its history merges this copy
+        own, _ = thread('claude', 500, 5)  # 2500, no session file yet: this copy is its history
+        small, _ = thread('claude', 30, 5, native_path=str(native))
+        with b.LOCK:
+            b.save()
+        saved = json.loads(b.STATE_FILE.read_text())['threads']
+        lengths = {tid: len(saved[tid]['messages']) for tid in (claude, codex, gemini, own, small)}
+        self.assertEqual(lengths, {claude: 200, codex: 200, gemini: 2002, own: 2000, small: 150})
+        self.assertEqual(saved[claude]['messages'][-1], claude_last)
+        self.assertEqual(saved[gemini]['messages'][-1], gemini_last)
+        # Cut where a prompt starts: Gemini pairs the bridge's turns with its transcript by their prompts.
+        self.assertEqual((saved[gemini]['messages'][0]['role'], saved[own]['messages'][0]['role']), ('user', 'user'))
+        self.assertEqual(b.STATE['threads'][claude]['messages'], saved[claude]['messages'])
+
     def test_targeted_save_does_not_push_history_change_to_other_threads(self):
         b = self.bridge
         first = self.submit()
@@ -2828,8 +2881,9 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(calls, [('add', '130', 'bad'), ('add', '130', 'u@h'), ('proxy', 'GET', '/relay/130/projects?x=1'),
                                  ('proxy', 'POST', '/relay/130/threads/abc/turns'), ('remove', '130'), ('remove', '130')])
     # 权限: below full access the CLI asks before acting, the page answers, and the answer goes back to the CLI.
-    def _scripted_process(self, replies):
-        """A CLI process whose stdout is fed by `replies(line)`, called with every line written to its stdin."""
+    def _scripted_process(self, replies, close_ends_output=True):
+        """A CLI process whose stdout is fed by `replies(line)`, called with every line written to its stdin. Without
+        close_ends_output it goes on printing after its stdin is closed, as Claude does, until a reply gives None."""
         import queue as queue_module
         out, written = queue_module.Queue(), []
         class Process:
@@ -2850,7 +2904,8 @@ class BridgeTests(unittest.TestCase):
             def close(self):
                 if not self.closed:
                     self.closed = True
-                    out.put(None)
+                    if close_ends_output:
+                        out.put(None)
             def wait(self, timeout=None): return 0
             def poll(self): return 0 if self.closed else None
         return Process, written
@@ -2935,6 +2990,22 @@ class BridgeTests(unittest.TestCase):
         listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
         self.assertNotIn('approvals_pending', listed)
 
+    def test_the_list_says_when_the_newest_pending_request_came(self):
+        b = self.bridge
+        tid = self.submit(permission='ask')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        listed = lambda: next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+        self.assertNotIn('approval_at', listed())
+        job['approvals'] = [{'id': 'r1', 'status': 'pending', 'created_at': 100.5}, {'id': 'r2', 'status': 'allowed', 'created_at': 300.0},
+                            {'id': 'r3', 'status': 'pending', 'created_at': 200.25}]
+        self.assertEqual((listed()['approvals_pending'], listed()['approval_at']), (2, 200.25))
+        job['approvals'][2]['status'] = 'denied'
+        self.assertEqual((listed()['approvals_pending'], listed()['approval_at']), (1, 100.5))
+        job['approvals'][0]['status'] = 'expired'
+        self.assertNotIn('approvals_pending', listed())
+        self.assertNotIn('approval_at', listed())
+
     def test_a_stopped_turn_drops_its_requests(self):
         b = self.bridge
         with b.LOCK:
@@ -2956,6 +3027,132 @@ class BridgeTests(unittest.TestCase):
             runner.join(5)
         self.assertEqual(b.STATE['jobs'][new['job_id']]['approvals'][0]['status'], 'expired')
         self.assertIsNone(b.answer_approval(new['thread_id'], 'r1', 'allow'))
+
+    @staticmethod
+    def _ask(request_id, tool, tool_input):
+        return {'type': 'control_request', 'request_id': request_id, 'request': {'subtype': 'can_use_tool', 'tool_name': tool, 'input': tool_input}}
+
+    def test_a_request_claude_makes_after_its_turn_ended_is_not_offered(self):
+        # Claude's input is closed at its first result, yet a message it took meanwhile runs as one more turn: a
+        # request made there can never be answered, so the page gets a note instead of a card.
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def replies(msg):
+            if msg.get('type') == 'user' and not msg.get('uuid'):
+                return [{'type': 'system', 'subtype': 'init'}]
+            if msg.get('type') == 'user':
+                return [{'type': 'user', 'isReplay': True, 'uuid': msg['uuid'], 'message': {'content': msg['message']['content']}},
+                        {'type': 'result', 'is_error': False, 'result': 'first'},
+                        self._ask('late-1', 'Bash', {'command': 'make\nmake install'}),
+                        {'type': 'result', 'is_error': False, 'result': 'I could not build it'}, None]
+            return []
+        Process, written = self._scripted_process(replies, close_ends_output=False)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            self._until(lambda: b.RUNNING.get(new['job_id'], {}).get('steer'))
+            b.post_turn(tid, {'text': 'then build it', 'confirmed': True, 'mode': 'steer'})
+            runner.join(5)
+        job = b.STATE['jobs'][new['job_id']]
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual(job.get('approvals', []), [], 'no card that cannot be answered')
+        self.assertIsNone(b.answer_approval(tid, 'late-1', 'allow'))
+        self.assertEqual([m for m in written if m.get('type') == 'control_response'], [])
+        note = {'id': job['id'] + ':unanswered:late-1', 'role': 'system', 'phase': None,
+                'text': '这一步需要批准，但这一轮已经结束，没有执行：运行命令 make'}
+        self.assertIn(note, b.STATE['threads'][tid]['messages'])
+        # A session file has no such note: the history of a session read from its file shows it all the same.
+        path = Path(self.tmp.name) / 'native.jsonl'
+        rows = [{'uuid': 'u1', 'parentUuid': None, 'type': 'user', 'message': {'content': 'go'}},
+                {'uuid': 'a1', 'parentUuid': 'u1', 'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'first'}]}}]
+        path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+        b.STATE['threads'][tid]['native_path'] = str(path)
+        messages = self._bridge_server()(f'/threads/{tid}')[1]['messages']
+        self.assertEqual([m['id'] for m in messages], ['u1', 'a1', note['id']])
+        self.assertEqual(messages[-1], note)
+
+    def test_an_answer_that_cannot_reach_claude_is_not_reported_as_given(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        Process, written = self._scripted_process(lambda msg: [self._ask('r1', 'Bash', {'command': 'make'})] if msg.get('type') == 'user' else [])
+        procs = []
+        def start(*args, **kwargs):
+            procs.append(Process())
+            return procs[-1]
+        request = self._bridge_server()
+        with patch.object(b.subprocess, 'Popen', side_effect=start):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            self._until(lambda: b.STATE['jobs'][new['job_id']].get('approvals'))
+            def gone(data):
+                raise BrokenPipeError(32, 'Broken pipe')
+            procs[0].write = gone  # Claude has stopped reading
+            with self.assertRaises(urllib.error.HTTPError) as refused:
+                request(f'/threads/{tid}/approvals/r1', {'decision': 'allow'})
+            self.assertEqual(refused.exception.code, 409)
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['approvals'][0]['status'], 'expired')
+            procs[0].close()
+            runner.join(5)
+        self.assertNotIn('decision', b.STATE['jobs'][new['job_id']]['approvals'][0])
+
+    def test_a_request_claude_cancels_leaves_the_page(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def replies(msg):
+            if msg.get('type') == 'user':
+                return [self._ask('r1', 'Bash', {'command': 'sleep 100'}), {'type': 'control_cancel_request', 'request_id': 'r1'},
+                        self._ask('r2', 'Write', {'file_path': '/tmp/x', 'content': 'x'})]
+            if msg.get('type') == 'control_response':
+                return [{'type': 'result', 'is_error': False, 'result': 'done'}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            job = b.STATE['jobs'][new['job_id']]
+            self._until(lambda: len(job.get('approvals', ())) == 2)
+            self.assertEqual([(a['id'], a['status']) for a in job['approvals']], [('r1', 'expired'), ('r2', 'pending')])
+            listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+            self.assertEqual(listed['approvals_pending'], 1)
+            self.assertIsNone(b.answer_approval(tid, 'r1', 'allow'))
+            self.assertEqual(b.answer_approval(tid, 'r2', 'deny')['status'], 'denied')
+            runner.join(5)
+        self.assertEqual([m['response']['request_id'] for m in written if m.get('type') == 'control_response'], ['r2'])
+        self.assertEqual(job['status'], 'completed')
+
+    def test_allowing_a_tool_for_the_session_answers_its_other_waiting_requests(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def replies(msg):
+            if msg.get('type') == 'user':
+                # Calls made side by side (or by subagents) ask at once.
+                return [self._ask('r1', 'Bash', {'command': 'ls'}), self._ask('r2', 'Write', {'file_path': '/tmp/x', 'content': 'x'}),
+                        self._ask('r3', 'Bash', {'command': 'pwd'})]
+            if msg.get('type') == 'control_response' and msg['response']['request_id'] == 'r2':
+                return [{'type': 'result', 'is_error': False, 'result': 'done'}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            job = b.STATE['jobs'][new['job_id']]
+            self._until(lambda: len(job.get('approvals', ())) == 3)
+            self.assertEqual(b.answer_approval(tid, 'r1', 'allow_session')['status'], 'allowed')
+            self.assertEqual([(a['id'], a['status']) for a in job['approvals']], [('r1', 'allowed'), ('r2', 'pending'), ('r3', 'allowed')])
+            self.assertNotIn('tool', b.public_approval(job['approvals'][0]))
+            b.answer_approval(tid, 'r2', 'deny')
+            runner.join(5)
+        answers = [(m['response']['request_id'], m['response']['response']['behavior']) for m in written if m.get('type') == 'control_response']
+        self.assertEqual(answers, [('r1', 'allow'), ('r3', 'allow'), ('r2', 'deny')])
+        self.assertEqual(job['status'], 'completed')
 
     def test_codex_asks_and_the_page_answers(self):
         b = self.bridge
@@ -3067,6 +3264,38 @@ class BridgeTests(unittest.TestCase):
             b.requeue_steer(running, inserted['message_id'])
             self.assertEqual(b.STATE['jobs'][running['steers'][0]['queued_as']]['speed'], 'fast')
 
+    def test_a_codex_subagent_file_change_request_shows_its_changes(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'edit', 'confirmed': True, 'permission': 'ask'}, {'provider': 'codex', 'root': str(b.ROOT)})
+        def replies(msg):
+            method = msg.get('method')
+            if method == 'initialize':
+                return [{'id': 1, 'result': {}}]
+            if method == 'thread/start':
+                return [{'id': 2, 'result': {'thread': {'id': 'main'}}}]
+            if method == 'turn/start':
+                # A subagent's events come under its own thread id.
+                return [{'id': 3, 'result': {'turn': {'id': 't1'}}},
+                        {'method': 'item/started', 'params': {'threadId': 'sub-1', 'item': {'id': 'f9', 'type': 'fileChange', 'changes': [{'path': 'b.py', 'diff': '-old\n+new'}]}}},
+                        {'id': 50, 'method': 'item/fileChange/requestApproval', 'params': {'threadId': 'sub-1', 'turnId': 'st', 'itemId': 'f9'}}]
+            if msg.get('id') == 50:
+                return [{'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
+            runner.start()
+            job = b.STATE['jobs'][new['job_id']]
+            self._until(lambda: job.get('approvals'))
+            card = b.public_approval(job['approvals'][0])
+            b.answer_approval(new['thread_id'], card['id'], 'deny')
+            runner.join(5)
+        self.assertEqual((card['kind'], card['path'], card['detail']), ('file', 'b.py', '-old\n+new'))
+        self.assertEqual(job['status'], 'completed')
+
     def test_codex_auto_review_and_full_access(self):
         b = self.bridge
         b.MULTI = True
@@ -3086,6 +3315,36 @@ class BridgeTests(unittest.TestCase):
             turn = next(m for m in written if m.get('method') == 'turn/start')['params']
             self.assertEqual((start['approvalPolicy'], start['sandbox'], turn['sandboxPolicy'], turn.get('approvalsReviewer')), expected, permission)
             self.assertEqual(start.get('approvalsReviewer'), expected[3])
+
+    def test_a_requeued_message_keeps_the_permission_it_was_sent_with(self):
+        b = self.bridge
+        tid = self.submit(text='Long job', permission='ask')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            self.submit(tid, text='Also this', mode='steer')
+            out.put({'type': 'result', 'is_error': True, 'result': 'API Error: overloaded'})  # it never took the message
+            out.put(None)
+            worker.join(5)
+        with b.LOCK:
+            queued = b.claim_job()
+        self.assertEqual((queued['input_text'], queued['permission']), ('Also this', 'ask'))
+        commands = []
+        def start(command, **kwargs):
+            commands.append(command)
+            raise OSError('stop here')
+        with patch.object(b.subprocess, 'Popen', side_effect=start):
+            b.execute(queued)
+            # A job saved without its mode (before jobs kept one) runs in the session's mode, never with full access.
+            with b.LOCK:
+                legacy = b.submit(tid, {'text': 'old', 'confirmed': True})
+            del b.STATE['jobs'][legacy['job_id']]['permission']
+            b.execute(b.STATE['jobs'][legacy['job_id']])
+        for command in commands:
+            self.assertEqual(command[command.index('--permission-mode') + 1], 'manual')
 
     def test_gemini_always_runs_with_full_access(self):
         b = self.bridge
