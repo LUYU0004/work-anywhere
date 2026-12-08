@@ -41,6 +41,9 @@ QUEUE_WORKERS = set()
 THREAD_CACHE: dict[str, dict] = {}
 THREAD_CACHE_AT = 0.0
 THREAD_CACHE_LOCK = threading.Lock()
+PROJECTS_SNAPSHOT = None
+PROJECTS_SNAPSHOT_AT = 0.0
+PROJECTS_SNAPSHOT_LOCK = threading.Lock()
 MODEL_CACHE = None
 MODEL_CACHE_AT = 0.0
 MODEL_LOCK = threading.Lock()
@@ -459,7 +462,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     while True:
                         try:
-                            changes = inbox.get(timeout=10)
+                            changes = inbox.get(timeout=8)
                             body = ('event: changes\ndata: ' + json.dumps(changes) + '\n\n').encode()
                         except queue.Empty:
                             body = b': keepalive\n\n'
@@ -478,7 +481,14 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/models":
                 return self.send_json(200, model_catalog())
             if url.path == "/projects":
-                return self.send_json(200, threads_snapshot())
+                global PROJECTS_SNAPSHOT, PROJECTS_SNAPSHOT_AT
+                with PROJECTS_SNAPSHOT_LOCK:
+                    now = time.monotonic()
+                    if PROJECTS_SNAPSHOT is None or now - PROJECTS_SNAPSHOT_AT >= 4.0:
+                        PROJECTS_SNAPSHOT = threads_snapshot()
+                        PROJECTS_SNAPSHOT_AT = time.monotonic()
+                    snap = PROJECTS_SNAPSHOT
+                return self.send_json(200, snap)
             match = re.fullmatch(r"/threads/([0-9a-f-]{36})", url.path)
             if match and visible_thread(match.group(1)):
                 cursor = parse_qs(url.query).get("cursor", [None])[0]
