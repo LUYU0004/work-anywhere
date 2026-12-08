@@ -521,7 +521,9 @@ class GeminiBridge:
                         self._save({"projects": True})
                 elif kind == "step_update":
                     step = ev.get("step_update", {})
-                    if step.get("step_type") == "agent_response" and step.get("text_delta"):
+                    step_type = step.get("step_type") or ""
+                    step_index = step.get("step_index", 0)
+                    if step_type == "agent_response" and step.get("text_delta"):
                         chunks.append(step["text_delta"])
                         combined = "".join(chunks)[:30000]
                         now_mono = time.monotonic()
@@ -529,10 +531,36 @@ class GeminiBridge:
                             ex = next((m for m in reversed(item["messages"]) if m.get("id") == live_id), None)
                             if ex:
                                 ex["text"] = combined
+                                ex["streaming"] = True
                             else:
-                                item["messages"].append({"id": live_id, "role": "assistant", "phase": "commentary", "text": combined})
+                                item["messages"].append({"id": live_id, "role": "assistant", "phase": "commentary", "text": combined, "streaming": True})
                             item["updated_at"] = time.time()
                             if now_mono - last_stream_save >= 3.0:
+                                last_stream_save = now_mono
+                                self._save({"history": True})
+                    elif step_type and step_type not in ("user_input", "system_message", "agent_response", "unknown"):
+                        tool_name = step.get("tool_name") or step_type
+                        params = (step.get("tool_info") or {}).get("parameters") or step
+                        if not isinstance(params, dict):
+                            params = {}
+                        if "command" in tool_name.lower() or params.get("CommandLine") or params.get("command"):
+                            cmd_str = str(params.get("toolSummary") or params.get("CommandLine") or params.get("command") or "").strip()
+                            summary = ("$ " + cmd_str[:160]) if cmd_str else ("▶ " + tool_name)
+                        elif params.get("Path") or params.get("path"):
+                            summary = f"▶ {tool_name}: {Path(str(params.get('Path') or params.get('path'))).name}"
+                        else:
+                            summary = f"▶ {tool_name}"
+                        cmd_id = f"{job['id']}:cmd:{step_index}"
+                        is_streaming = step.get("state") != "DONE"
+                        now_mono = time.monotonic()
+                        with self.lock:
+                            ex = next((m for m in reversed(item["messages"]) if m.get("id") == cmd_id), None)
+                            if ex:
+                                ex["streaming"] = is_streaming
+                            else:
+                                item["messages"].append({"id": cmd_id, "role": "command", "phase": "command", "text": summary, "streaming": is_streaming})
+                            item["updated_at"] = time.time()
+                            if not is_streaming or now_mono - last_stream_save >= 3.0:
                                 last_stream_save = now_mono
                                 self._save({"history": True})
                 elif kind == "result":
