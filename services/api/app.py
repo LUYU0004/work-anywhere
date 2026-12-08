@@ -294,7 +294,10 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
                         line = upstream.readline()
                         if not line:
                             break
-                        self.wfile.write(line)
+                        if line.startswith(b': keepalive'):
+                            self.wfile.write(b'event: ping\ndata: {}\n\n')
+                        else:
+                            self.wfile.write(line)
                         self.wfile.flush()
             except (OSError, ConnectionError):
                 pass

@@ -3330,17 +3330,18 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     };
     stream.onopen=syncOnConnect;
     stream.addEventListener('ready',syncOnConnect);
+    stream.addEventListener('ping',()=>{if(eventStream===stream)lastEventAt=Date.now()});
     stream.addEventListener('changes',event=>{if(eventStream!==stream)return;lastEventAt=Date.now();const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}if(changes.jobs&&usesComposerQueue(id))changes.history=true;queueSync(changes)});
     stream.addEventListener('stream',event=>{if(eventStream!==stream)return;lastEventAt=Date.now();handleStreamEvent(JSON.parse(event.data))});
-    stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;$('threadProject').textContent='连接恢复后会自动更新';retrySync({projects:true,history:true,jobs:true});refreshLoginState()}};
+    stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;retrySync({projects:true,history:true,jobs:true});refreshLoginState();setTimeout(()=>{if(eventStream===stream&&streamNeedCatchup&&Date.now()-lastEventAt>8000)$('threadProject').textContent='连接恢复后会自动更新'},5000)}};
   }
-  // Safety-net poller & SSE watchdog: while a turn is running (especially Gemini) or if SSE silently stalls/closes,
-  // poll history/projects/jobs every 4s and reconnect stale SSE so finished replies never get stuck unseen.
+  // Safety-net poller & SSE watchdog: while a turn is running or catching up, poll every 4s;
+  // only force-reopen SSE if it actually closed (readyState===2) or missed pings for >60s.
   setInterval(()=>{
     if(document.hidden)return;
     const activeRun=Boolean((selectedThread&&isRunning(selectedThread))||Object.keys(trackedJobs).length||pendingNewJobId||streamNeedCatchup);
     if(activeRun)queueSync({projects:true,history:true,jobs:true});
-    if(!eventStream||eventStream.readyState===2||(activeRun&&Date.now()-lastEventAt>30000)){
+    if(!eventStream||eventStream.readyState===2||(Date.now()-lastEventAt>60000)){
       streamNeedCatchup=true;
       startEvents(true);
     }
