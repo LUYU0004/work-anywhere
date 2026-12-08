@@ -740,6 +740,8 @@ def submit(thread_id, payload, project=None):
                                      'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
                                      'permission': permission,
                                      **({'continued_from': source_id, 'native_import_source': source_id} if source_id is not None else {})}
+    if STATE['threads'][thread_id].pop('untitled', False):
+        STATE['threads'][thread_id]['title'] = text.strip().splitlines()[0][:80]  # a new session left unnamed: its first message names it
     job_id = uuid.uuid4().hex
     STATE['threads'][thread_id]['permission'] = permission  # the page shows the session's mode; the next turn keeps it
     sent_at = STATE['threads'][thread_id]['last_message_at'] = time.time()
@@ -750,6 +752,34 @@ def submit(thread_id, payload, project=None):
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     # A message meant for the running turn that could not go into it waits for the next turn instead, and says so.
     return {'job_id': job_id, 'thread_id': thread_id, 'status': 'waiting', **({'steer': 'queued'} if busy and mode == 'steer' else {})}
+
+
+def create_thread(payload, project):
+    """新建会话 (the CLI workspace): an empty session with the name given, 新会话 until its first message names it. Nothing
+    runs: the first message sent to it starts the CLI session like any send (submit). Called under LOCK."""
+    title = payload.get('title')
+    if not isinstance(title, str) or len(title.strip()) > 80 or re.search(r'[\x00-\x1f\x7f]', title):
+        raise ValueError('会话名称最多 80 字，且只能一行')
+    if 'continue_from' in payload:
+        raise ValueError('接续会话需要第一条消息')
+    provider = project.get('provider', 'claude')
+    model = payload.get('model') or 'default'
+    if model not in {m['id'] for m in model_catalog() if m['provider'] == provider}:
+        raise ValueError('无效模型')
+    permission = payload.get('permission') or 'full'
+    if permission not in PERMISSIONS:
+        raise ValueError('无效的权限模式')
+    cwd = project.get('root', str(ROOT))
+    if not Path(cwd).is_dir():
+        raise ValueError('项目目录已不存在，只能查看历史')
+    title, thread_id = title.strip(), str(uuid.uuid4())
+    # A name given is kept like a rename (title_override): native discovery and later turns never replace it.
+    STATE['threads'][thread_id] = {'id': thread_id, 'title': title or '新会话', 'updated_at': time.time(), 'model': model,
+                                   'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
+                                   'permission': 'full' if provider == 'gemini' else permission,
+                                   **({'title_override': title} if title else {'untitled': True})}
+    save({'projects': True}, thread_ids={thread_id})
+    return {'thread_id': thread_id, 'title': STATE['threads'][thread_id]['title'], 'status': 'idle'}
 
 
 def steer_running_job(thread_id, text, model, speed=None):
@@ -1723,6 +1753,7 @@ def rename_thread(thread_id, title):
         if item is None:
             raise KeyError(thread_id)
         if item.get('title_override') != title or item['title'] != title:
+            item.pop('untitled', None)  # named now: its first message no longer names it
             item.update(title=title, title_override=title)
             save({'projects': True}, thread_ids={thread_id})
     return {'ok': True, 'title': title}
@@ -2071,6 +2102,10 @@ class Handler(BaseHTTPRequestHandler):
                     req_provider = 'gemini'
                 project = {'id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'workanywhere-chat:' + req_provider)),
                            'name': '普通对话', 'root': str(chat_root.resolve()), 'provider': req_provider, 'plain_chat': True}
+            elif create and isinstance(payload, dict) and 'text' not in payload and 'title' in payload:
+                with LOCK:
+                    created = create_thread(payload, project)  # 新建会话: a name and no text creates the session empty
+                return self.send_json(201, created)
             response = post_turn(None if create else match[1], payload, project)
         except (ValueError, TypeError) as exc:
             return self.send_json(400, {'error': str(exc)})

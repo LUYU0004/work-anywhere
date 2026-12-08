@@ -3114,5 +3114,236 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(post(base + 'abc', {'decision': 'maybe'}), (400, {'error': '无效的批准结果'}))
         self.assertEqual(post(base + 'abc', {'decision': 'allow'}), (409, {'error': '这个请求已经处理过，或者这一轮已经结束'}))
 
+    # 新建会话 (the CLI workspace): the dialog names a session and creates it empty. Nothing runs until its first message,
+    # which starts the CLI session like any send.
+    def _new_session(self, request, provider, body):
+        return request('/projects/' + self.bridge.project_id(provider, str(self.bridge.ROOT)) + '/threads', body)
+
+    def _native_source(self, provider, native_id, native_path):
+        """A session as native discovery lists it once the CLI has written it, under the CLI's own title."""
+        return {'id': native_id, 'native_id': native_id, 'provider': provider, 'cwd': str(self.bridge.ROOT), 'title': 'CLI 自己的标题',
+                'updated_at': time.time() + 5, 'model': 'default', 'resumable': True, 'native_path': str(native_path),
+                'archived': False, 'external_active': False, **({'desktop_only': False} if provider == 'gemini' else {})}
+
+    def _discover(self, *sources):
+        b = self.bridge
+        with patch.object(b.native_sessions, 'discover', return_value=[s for s in sources if s['provider'] != 'gemini']), \
+             patch.object(b.native_sessions, 'gemini_discover', return_value=[s for s in sources if s['provider'] == 'gemini']):
+            b.refresh_native()
+
+    def _claude_cli(self, home, commands):
+        """A `claude -p` stand-in that writes its session file, as Claude Code does, and answers ok."""
+        def process(command, **kwargs):
+            commands.append(command)
+            flag = '--session-id' if '--session-id' in command else '--resume'
+            session = home / '.claude/projects/-tmp' / (command[command.index(flag) + 1] + '.jsonl')
+            session.parent.mkdir(parents=True, exist_ok=True)
+            session.touch()
+            class Process:
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22); the tests patch os.killpg and os.kill as well
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
+                    {'type': 'system', 'subtype': 'init'},
+                    {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'ok'}]}},
+                    {'type': 'result', 'result': 'ok', 'is_error': False}]))
+                def wait(self): return 0
+            return Process()
+        return process
+
+    def test_new_session_is_created_empty_with_its_name_and_starts_nothing(self):
+        b = self.bridge
+        b.MULTI = b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        request = self._bridge_server()
+        with patch.object(b.native_sessions, 'HOME', Path(self.tmp.name) / 'home'), \
+             patch.object(b.subprocess, 'Popen', side_effect=AssertionError('creating a session starts no CLI')) as run:
+            for provider, model in (('claude', 'sonnet'), ('codex', 'default'), ('gemini', 'default')):
+                with self.subTest(provider=provider):
+                    name = '整理交易日志 ' + provider
+                    status, created = self._new_session(request, provider, {'title': '  ' + name + ' ', 'model': model, 'permission': 'auto'})
+                    self.assertEqual(status, 201)
+                    tid = created['thread_id']
+                    self.assertEqual(created, {'thread_id': tid, 'title': name, 'status': 'idle'})
+                    item = b.STATE['threads'][tid]
+                    self.assertEqual((item['provider'], item['cwd'], item['model'], item['messages'], item['resumable']),
+                                     (provider, str(b.ROOT), model, [], False))
+                    self.assertEqual(item['permission'], 'full' if provider == 'gemini' else 'auto')
+                    self.assertFalse([j for j in b.STATE['jobs'].values() if j['thread_id'] == tid], 'no job is created')
+                    listed = next(t for p in request('/projects')[1]['projects'] for t in p['threads'] if t['id'] == tid)
+                    self.assertEqual((listed['title'], listed['provider'], listed['status'], listed['runtime_phase'], listed['queued_count']),
+                                     (name, provider, {'type': 'idle'}, 'idle', 0))
+                    self.assertNotIn('last_message_at', listed, 'nothing was said in it yet')
+                    self.assertEqual(request('/threads/' + tid)[1]['messages'], [])
+                    self.assertEqual(json.loads(b.STATE_FILE.read_text())['threads'][tid]['title'], name)
+            run.assert_not_called()
+        with b.LOCK:
+            self.assertIsNone(b.claim_job(), 'the workers find nothing to run')
+
+    def test_new_session_checks_its_name_and_settings(self):
+        b = self.bridge
+        request = self._bridge_server()
+        source = self.submit()['thread_id']
+        for body in ({'title': 'x' * 81}, {'title': '两行\n名称'}, {'title': 'tab\there'}, {'title': 7}, {'title': None}, {'title': ['x']},
+                     {'title': 'ok', 'model': 'no-such-model'}, {'title': 'ok', 'permission': 'root'}, {'title': 'ok', 'continue_from': source}):
+            with self.subTest(body=body), self.assertRaises(urllib.error.HTTPError) as caught:
+                self._new_session(request, 'claude', body)
+            self.assertEqual(caught.exception.code, 400)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            request('/quick-chat', {'title': 'a chat needs its first message'})
+        self.assertEqual(caught.exception.code, 400)
+        self.assertEqual(list(b.STATE['threads']), [source])
+        status, created = self._new_session(request, 'claude', {'title': ' ' + 'x' * 80 + ' '})
+        self.assertEqual((status, created['title']), (201, 'x' * 80))
+        # With text, the request is a task as before: it creates the session and runs the text at once.
+        status, task = self._new_session(request, 'claude', {'title': 'ignored', 'text': 'first task', 'confirmed': True})
+        self.assertEqual((status, task['status']), (202, 'waiting'))
+        self.assertEqual(b.STATE['threads'][task['thread_id']]['title'], 'first task')
+
+    def test_unnamed_new_session_takes_the_first_line_of_its_first_message(self):
+        b = self.bridge
+        request = self._bridge_server()
+        for name in ('', '   '):
+            with self.subTest(name=name):
+                status, created = self._new_session(request, 'claude', {'title': name})
+                tid = created['thread_id']
+                self.assertEqual((status, created['title']), (201, '新会话'))
+                self.assertEqual(next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)['title'], '新会话')
+                request('/threads/' + tid + '/turns', {'text': '  修复登录页\n细节见日志', 'confirmed': True, 'mode': 'queue'})
+                self.assertEqual(b.STATE['threads'][tid]['title'], '修复登录页')
+                self.assertEqual(json.loads(b.STATE_FILE.read_text())['threads'][tid]['title'], '修复登录页')
+                request('/threads/' + tid + '/turns', {'text': '第二条消息', 'confirmed': True, 'mode': 'queue'})
+                self.assertEqual(b.STATE['threads'][tid]['title'], '修复登录页', 'later messages leave the name alone')
+        # Renamed before its first message: the name given stays.
+        tid = self._new_session(request, 'claude', {'title': ''})[1]['thread_id']
+        request('/threads/' + tid + '/rename', {'title': '手动命名'})
+        request('/threads/' + tid + '/turns', {'text': '第一条', 'confirmed': True, 'mode': 'queue'})
+        self.assertEqual(b.STATE['threads'][tid]['title'], '手动命名')
+
+    def test_first_message_in_a_new_session_starts_a_new_claude_session_and_keeps_the_name(self):
+        b = self.bridge
+        b.MULTI = True  # native discovery runs on multi-tool bridges
+        home = Path(self.tmp.name) / 'home'
+        request = self._bridge_server()
+        tid = self._new_session(request, 'claude', {'title': '交易日志', 'model': 'sonnet'})[1]['thread_id']
+        commands = []
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=self._claude_cli(home, commands)), \
+             patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            sent = request('/threads/' + tid + '/turns', {'text': '把交易日志整理成表格\n按日期排序', 'confirmed': True, 'model': 'sonnet', 'mode': 'queue'})[1]
+            self.assertEqual((sent['thread_id'], sent['status']), (tid, 'waiting'))
+            b.execute(b.STATE['jobs'][sent['job_id']])
+            first = commands[-1]
+            self.assertEqual(first[first.index('--session-id') + 1], tid, 'a new Claude session under the session\'s id')
+            self.assertNotIn('--resume', first)
+            self.assertEqual(first[first.index('--model') + 1], 'sonnet')
+            self.assertEqual(b.STATE['jobs'][sent['job_id']]['status'], 'completed')
+            # Discovery finds the session file under the same id: no second session, and the CLI's title does not replace the name.
+            self._discover(self._native_source('claude', tid, next((home / '.claude/projects').glob('*/' + tid + '.jsonl'))))
+            self.assertEqual(list(b.STATE['threads']), [tid])
+            self.assertEqual(b.STATE['threads'][tid]['title'], '交易日志')
+            again = request('/threads/' + tid + '/turns', {'text': '再加一列', 'confirmed': True, 'model': 'sonnet', 'mode': 'queue'})[1]
+            b.execute(b.STATE['jobs'][again['job_id']])
+            self.assertEqual(commands[-1][commands[-1].index('--resume') + 1], tid, 'later messages resume it')
+        self.assertEqual(b.STATE['threads'][tid]['title'], '交易日志')
+
+    def test_first_message_in_a_new_session_starts_a_new_codex_thread_and_keeps_the_name(self):
+        b = self.bridge
+        b.MULTI = True
+        request = self._bridge_server()
+        tid = self._new_session(request, 'codex', {'title': '交易日志'})[1]['thread_id']
+        def replies(msg):
+            return {'initialize': [{'id': 1, 'result': {}}], 'thread/start': [{'id': 2, 'result': {'thread': {'id': 'codex-new'}}}],
+                    'turn/start': [{'id': 3, 'result': {'turn': {'id': 't'}}},
+                                   {'method': 'turn/completed', 'params': {'turn': {'id': 't', 'status': 'completed'}}}]}.get(msg.get('method'), [])
+        Process, written = self._scripted_process(replies)
+        rollout = Path(self.tmp.name) / 'rollout-codex-new.jsonl'
+        rollout.write_text('')
+        with patch.object(b.native_sessions, 'HOME', Path(self.tmp.name) / 'home'), \
+             patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()), \
+             patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            sent = request('/threads/' + tid + '/turns', {'text': '整理交易日志\n按日期', 'confirmed': True, 'mode': 'queue'})[1]
+            b.execute(b.STATE['jobs'][sent['job_id']])
+        methods = [m.get('method') for m in written]
+        self.assertIn('thread/start', methods)
+        self.assertNotIn('thread/resume', methods)
+        turn = next(m for m in written if m.get('method') == 'turn/start')['params']
+        self.assertEqual(turn['input'], [{'type': 'text', 'text': '整理交易日志\n按日期'}])
+        self.assertEqual(b.STATE['jobs'][sent['job_id']]['status'], 'completed')
+        self.assertEqual(b.STATE['threads'][tid]['native_id'], 'codex-new')
+        self._discover(self._native_source('codex', 'codex-new', rollout))
+        self.assertEqual(list(b.STATE['threads']), [tid], 'the Codex thread is not listed twice')
+        self.assertEqual(b.STATE['threads'][tid]['title'], '交易日志')
+        self.assertEqual(b.STATE['threads'][tid]['native_path'], str(rollout))
+
+    def test_first_message_in_an_unnamed_new_session_starts_a_new_gemini_conversation(self):
+        b = self.bridge
+        b.MULTI = b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        home = Path(self.tmp.name) / 'home'
+        request = self._bridge_server()
+        tid = self._new_session(request, 'gemini', {'title': ''})[1]['thread_id']
+        commands = []
+        def process(command, **kwargs):
+            commands.append(command)
+            conversation = home / '.gemini/antigravity-cli/conversations/gemini-new.db'
+            conversation.parent.mkdir(parents=True, exist_ok=True)
+            conversation.touch()
+            class Process:
+                pid = 2 ** 22 + 1  # no such process (pid_max is 2 ** 22); the tests patch os.killpg and os.kill as well
+                stdin = io.StringIO()
+                stdout = io.StringIO('\n'.join(json.dumps(e) for e in [
+                    {'event': 'init', 'conversation_id': 'gemini-new'},
+                    {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}]))
+                def wait(self): return 0
+            return Process()
+        with patch.object(b.native_sessions, 'HOME', home), patch.object(b.subprocess, 'Popen', side_effect=process), \
+             patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            sent = request('/threads/' + tid + '/turns', {'text': '查一下天气\n明天的', 'confirmed': True, 'mode': 'queue'})[1]
+            self.assertEqual(b.STATE['threads'][tid]['title'], '查一下天气')
+            b.execute(b.STATE['jobs'][sent['job_id']])
+            self.assertNotIn('--conversation', commands[-1])
+            self.assertEqual(b.STATE['jobs'][sent['job_id']]['status'], 'completed')
+            self.assertEqual(b.STATE['threads'][tid]['native_id'], 'gemini-new')
+            self._discover(self._native_source('gemini', 'gemini-new', home / '.gemini/antigravity-cli/conversations/gemini-new.db'))
+            self.assertEqual(list(b.STATE['threads']), [tid], 'the conversation is not listed twice')
+            self.assertEqual(b.STATE['threads'][tid]['title'], '查一下天气')
+            again = request('/threads/' + tid + '/turns', {'text': '后天呢', 'confirmed': True, 'mode': 'queue'})[1]
+            b.execute(b.STATE['jobs'][again['job_id']])
+            self.assertEqual(commands[-1][commands[-1].index('--conversation') + 1], 'gemini-new')
+        self.assertEqual(b.STATE['threads'][tid]['title'], '查一下天气')
+
+    def test_new_session_survives_a_bridge_restart_and_discovery(self):
+        b = self.bridge
+        b.MULTI = True
+        home = Path(self.tmp.name) / 'home'
+        request = self._bridge_server()
+        named = self._new_session(request, 'claude', {'title': '重启后还在'})[1]['thread_id']
+        unnamed = self._new_session(request, 'codex', {'title': ''})[1]['thread_id']
+        with patch.dict(os.environ, WORKANYWHERE_CONFIG=str(Path(self.tmp.name) / 'config.json')):
+            spec = importlib.util.spec_from_file_location('bridge_restarted', Path(__file__).resolve().parents[1] / 'services/bridge/claude_bridge.py')
+            restarted = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(restarted)
+        restarted.MULTI = True
+        self.bridge = restarted
+        restarted.fail_interrupted_jobs()
+        self._discover()  # nothing on disk yet: an empty session has no CLI session to find, and is kept
+        for tid, title, provider in ((named, '重启后还在', 'claude'), (unnamed, '新会话', 'codex')):
+            item = restarted.STATE['threads'][tid]
+            self.assertEqual((item['title'], item['provider'], item['messages'], item['resumable']), (title, provider, [], False))
+            self.assertEqual(next(t for p in restarted.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)['title'], title)
+        self.assertEqual(restarted.STATE['jobs'], {})
+        commands = []
+        with patch.object(restarted.native_sessions, 'HOME', home), \
+             patch.object(restarted.subprocess, 'Popen', side_effect=self._claude_cli(home, commands)), \
+             patch.object(restarted.os, 'killpg'), patch.object(restarted.os, 'kill'):
+            with restarted.LOCK:
+                sent = restarted.submit(named, {'text': '重启后的第一条', 'confirmed': True})
+            restarted.execute(restarted.STATE['jobs'][sent['job_id']])
+            with restarted.LOCK:
+                restarted.submit(unnamed, {'text': '重启后起名', 'confirmed': True})
+        self.assertEqual(commands[-1][commands[-1].index('--session-id') + 1], named)
+        self.assertEqual(restarted.STATE['threads'][named]['title'], '重启后还在')
+        self.assertEqual(restarted.STATE['threads'][unnamed]['title'], '重启后起名', 'an unnamed session is still named by its first message')
+
 if __name__ == '__main__':
     unittest.main()
