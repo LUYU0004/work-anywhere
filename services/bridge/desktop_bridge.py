@@ -24,6 +24,7 @@ from change_monitor import ChangeMonitor, codex_last_message_ms
 
 HOME = Path.home()
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
+CHAT_ROOT = HOME / ".workanywhere-chat"
 TOKEN_FILE = Path(os.environ.get("VOICEIDE_BRIDGE_TOKEN_FILE", HOME / ".config" / "voice-ide" / "bridge-token"))
 PATHS_FILE = HOME / ".config" / "voice-ide" / "bridge-paths.json"
 PATHS = json.loads(PATHS_FILE.read_text(encoding="utf-8")) if PATHS_FILE.exists() else {}
@@ -186,8 +187,18 @@ def project_roots() -> list[dict]:
     try:
         rows = connection.execute("SELECT p.id,p.name,r.path FROM projects p "
                                   "JOIN project_roots r ON r.project_id=p.id ORDER BY p.position,r.position")
-        return [{"id": row[0], "name": row[1], "root": str(Path(row[2]).resolve())}
-                for row in rows]
+        items = [{"id": row[0], "name": row[1], "root": str(Path(row[2]).resolve())}
+                 for row in rows]
+        if CHAT_ROOT.is_dir():
+            chat_root = str(CHAT_ROOT.resolve())
+            if not any(p["root"].lower() == chat_root.lower() for p in items):
+                items.append({
+                    "id": str(uuid.uuid5(uuid.NAMESPACE_URL, "workanywhere-chat:" + chat_root.lower())),
+                    "name": "普通对话",
+                    "root": chat_root,
+                    "plain_chat": True,
+                })
+        return items
     finally:
         connection.close()
 
@@ -498,9 +509,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self.authorized():
             return self.send_json(403, {"error": "Forbidden"})
+        quick_chat = self.path == "/quick-chat"
         new_match = re.fullmatch(r"/projects/([0-9a-f-]{36})/threads", self.path)
         continue_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/turns", self.path)
-        if not new_match and not continue_match:
+        if not quick_chat and not new_match and not continue_match:
             return self.send_json(404, {"error": "Not found"})
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             return self.send_json(415, {"error": "JSON required"})
@@ -520,7 +532,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Confirmation required")
             if not prompt.strip() or len(prompt.encode("utf-8")) > 32000:
                 raise ValueError("Invalid text")
-            if new_match:
+            if quick_chat:
+                CHAT_ROOT.mkdir(parents=True, exist_ok=True)
+                cwd = str(CHAT_ROOT.resolve())
+                thread_id = None
+            elif new_match:
                 project = next((p for p in project_roots() if p["id"] == new_match.group(1)), None)
                 if not project or not Path(project["root"]).is_dir():
                     return self.send_json(404, {"error": "Project unavailable"})
