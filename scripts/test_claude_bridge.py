@@ -30,6 +30,19 @@ class BridgeTests(unittest.TestCase):
     def submit(self, tid=None, **kwargs):
         return self.bridge.post_turn(tid, {'text': 'hello', 'confirmed': True, **kwargs})
 
+    def test_project_list_reports_latest_native_or_web_message(self):
+        bridge = self.bridge
+        tid = self.submit()['thread_id']
+        item = bridge.STATE['threads'][tid]
+        def listed():
+            return next(t for p in bridge.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+        sent_at = listed()['last_message_at']
+        item['native_last_message_at'] = sent_at - 10
+        item['updated_at'] = sent_at + 60
+        self.assertEqual(listed()['last_message_at'], sent_at)
+        item['native_last_message_at'] = sent_at + 30
+        self.assertEqual(listed()['last_message_at'], sent_at + 30)
+
     def test_slow_history_does_not_block_projects(self):
         b = self.bridge
         new = self.submit()
@@ -108,6 +121,34 @@ class BridgeTests(unittest.TestCase):
             self.assertIsNone(b.claim_job())
             b.STATE['jobs'][first['job_id']]['status'] = 'completed'
             self.assertEqual(b.claim_job()['id'], queued['job_id'])
+
+    def test_codex_queue_previews_are_independent_of_history_pagination(self):
+        b = self.bridge
+        b.MULTI = True
+        with patch.object(b.native_sessions, 'models', return_value=[{'id': 'default', 'provider': 'codex'}]):
+            with b.LOCK:
+                first = b.submit(None, {'text': 'first', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            tid = first['thread_id']
+            queued = [self.submit(tid, mode='queue', text=f'{n} ' + '字' * 300)['job_id'] for n in range(8)]
+        with b.LOCK:
+            self.assertEqual(b.claim_job()['id'], first['job_id'])
+        request = self._bridge_server()
+        _, page = request(f'/threads/{tid}?limit=1')
+        self.assertEqual(len(page['messages']), 10)
+        self.assertNotIn(queued[0] + ':user', [m['id'] for m in page['messages']])
+        self.assertEqual([j['id'] for j in page['queued_instructions']], queued)
+        self.assertEqual(page['queued_instructions'][0]['preview'], ('0 ' + '字' * 300)[:240])
+        with b.LOCK:
+            b.STATE['threads'][tid]['messages'] = [{'id': str(n), 'role': 'assistant', 'text': str(n)} for n in range(12)]
+        _, page = request(f'/threads/{tid}?limit=1&queue=separate')
+        self.assertEqual([m['id'] for m in page['messages']], list(map(str, range(2, 12))))
+        self.assertEqual(page['next_cursor'], '2')
+        self.assertEqual([j['id'] for j in page['queued_instructions']], queued)
+        with b.LOCK:
+            b.STATE['jobs'][first['job_id']]['status'] = 'completed'
+            self.assertEqual(b.claim_job()['id'], queued[0])
+        _, page = request(f'/threads/{tid}?limit=1')
+        self.assertEqual([j['id'] for j in page['queued_instructions']], queued[1:])
 
     def test_execution_and_resume(self):
         b = self.bridge

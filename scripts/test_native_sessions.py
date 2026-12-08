@@ -15,6 +15,33 @@ import native_sessions as native
 
 
 class NativeTests(unittest.TestCase):
+    def test_latest_message_ignores_tools_metadata_and_file_mtime(self):
+        cases = {
+            'codex': ({'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'hi'}},
+                      {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': 'yes'}},
+                      {'type': 'event_msg', 'payload': {'type': 'token_count'}}),
+            'claude': ({'uuid': 'u', 'type': 'user', 'message': {'content': 'hi'}},
+                       {'uuid': 'a', 'type': 'assistant', 'message': {'content': 'yes'}},
+                       {'type': 'custom-title', 'customTitle': 'renamed'}),
+            'gemini': ({'step_index': 1, 'type': 'USER_INPUT', 'content': 'hi'},
+                       {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': 'yes'},
+                       {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command'}]}),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for provider, (user, reply, meta) in cases.items():
+                with self.subTest(provider=provider):
+                    path = Path(directory) / provider
+                    field = 'created_at' if provider == 'gemini' else 'timestamp'
+                    path.write_text(json.dumps({**user, field: 100}) + '\n')
+                    self.assertEqual(native.last_transcript_message(path, provider), 100)
+                    with path.open('a') as out:
+                        for row, stamp in [(reply, 200), ({**meta, 'padding': 'x' * 140000}, 999)]:
+                            out.write(json.dumps({**row, field: stamp}) + '\n')
+                        out.write('{"partial":')
+                    self.assertEqual(native.last_transcript_message(path, provider), 200)
+                    os.utime(path, (5000, 5000))
+                    self.assertEqual(native.last_transcript_message(path, provider), 200)
+
     def test_unchanged_history_is_cached_and_file_changes_invalidate_it(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'rollout.jsonl'

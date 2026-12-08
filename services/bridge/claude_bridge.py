@@ -315,6 +315,9 @@ def snapshot():
         waiting = any(j['status'] == 'waiting' for j in jobs)
         active = running or waiting
         thread = {k: item[k] for k in ('id', 'title', 'updated_at', 'model')}
+        last_message = max(item.get('last_message_at', 0), item.get('native_last_message_at', 0))
+        if last_message:
+            thread['last_message_at'] = last_message
         if item.get('archived'):
             thread['title'] += ' · 已归档'
         if item.get('desktop_only'):
@@ -376,6 +379,7 @@ def refresh_native():
                 active = any(j['thread_id'] == item['id'] and j['status'] == 'running' for j in STATE['jobs'].values())
                 for field in (['native_path', 'cwd', 'archived', 'external_active'] + (['desktop_only'] if source['provider'] == 'gemini' else [])
                               + (['local_open'] if 'local_open' in source else [])
+                              + (['native_last_message_at'] if source.get('native_last_message_at') else [])
                               + (['updated_at', 'title', 'model'] if item.get('imported') and not active else [])):
                     value = source[field]
                     # Claude activity is inferred from a recent session-file write, and the
@@ -606,8 +610,9 @@ def submit(thread_id, payload, project=None):
                                      'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
                                      **({'continued_from': source_id} if source_id is not None else {})}
     job_id = uuid.uuid4().hex
+    sent_at = STATE['threads'][thread_id]['last_message_at'] = time.time()
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
-                             'input_text': text, 'model': model, 'created_at': time.time(),
+                             'input_text': text, 'model': model, 'created_at': sent_at,
                              **({'draft_text': draft} if draft is not None else {})}
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     # A message meant for the running turn that could not go into it waits for the next turn instead, and says so.
@@ -627,7 +632,8 @@ def steer_running_job(thread_id, text, model):
     # Claude records the message under the id it was sent with, so history finds this copy in the session file.
     message_id, steer = str(uuid.uuid4()), handle['steer']
     STATE['threads'][thread_id]['messages'].append({'id': message_id, 'role': 'user', 'text': text})
-    STATE['threads'][thread_id]['updated_at'] = time.time()
+    item = STATE['threads'][thread_id]
+    item['updated_at'] = item['last_message_at'] = time.time()
     running.setdefault('steers', []).append({'id': message_id, 'text': text, 'model': model, 'at': time.time(), 'writing': True})
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     return {'job_id': running['id'], 'thread_id': thread_id, 'status': 'steered', 'message_id': message_id,
@@ -988,8 +994,8 @@ def execute(job):
                             with LOCK:
                                 item['messages'].append({'id': msg_id, 'role': 'assistant',
                                                          'phase': phase, 'text': text[:30000]})
-                                item['updated_at'] = time.time()
-                                save({'history': True}, thread_ids={thread_id})
+                                item['last_message_at'] = item['updated_at'] = time.time()
+                                save({'projects': True, 'history': True}, thread_ids={thread_id})
                             last_assistant_id = msg_id
                         emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
                     elif ctype == 'commandExecution':
@@ -1110,8 +1116,8 @@ def execute(job):
                                     with LOCK:
                                         item['messages'].append({'id': msg_id, 'role': 'assistant',
                                                                  'phase': 'commentary', 'text': text[:30000]})
-                                        item['updated_at'] = time.time()
-                                        save({'history': True}, thread_ids={thread_id})
+                                        item['last_message_at'] = item['updated_at'] = time.time()
+                                        save({'projects': True, 'history': True}, thread_ids={thread_id})
                                     last_assistant_id = msg_id
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
@@ -1129,7 +1135,8 @@ def execute(job):
                                 gemini_saved.add(msg_id)
                                 with LOCK:
                                     item['messages'].append({**found, 'id': msg_id})
-                                    item['updated_at'] = time.time()
+                                    item['last_message_at'] = item['updated_at'] = time.time()
+                                    publish_changes({'projects': True}, thread_ids={thread_id})
                                 emit_stream_done(thread_id, msg_id, final_text=found['text'], phase=found['phase'], role=found['role'])
                         # A notice agy hands Gemini (a background task ended, a timer fired): the saved turn replaces
                         # the transcript's, so it keeps a slot here that gemini_history fills with the notice's text.
@@ -1249,8 +1256,8 @@ def execute(job):
                         with LOCK:
                             item['messages'].append({'id': final_id, 'role': 'assistant',
                                                      'phase': phase, 'text': text[:30000]})
-                            item['updated_at'] = time.time()
-                            save({'history': True}, thread_ids={thread_id})
+                            item['last_message_at'] = item['updated_at'] = time.time()
+                            save({'projects': True, 'history': True}, thread_ids={thread_id})
                         last_assistant_id = final_id
                         if claude_stream_id:
                             emit_stream_done(thread_id, claude_stream_id, final_text=text, phase=phase, final_id=final_id)
@@ -1270,6 +1277,8 @@ def execute(job):
                 with LOCK:
                     for index, role, text in unfinished:
                         if text.strip():
+                            if role == 'assistant':
+                                item['last_message_at'] = time.time()
                             item['messages'].append({'id': f"{job['id']}:{'step' if role == 'assistant' else 'cmd'}:{index}", 'role': role,
                                                      'phase': 'commentary' if role == 'assistant' else 'command', 'text': text.strip()[:30000]})
             code = process.wait()
@@ -1302,6 +1311,7 @@ def execute(job):
                          or (provider == 'gemini' and final.strip().endswith(last['text'].strip()))):
                 last['phase'] = 'final_answer'
             elif final:
+                item['last_message_at'] = time.time()
                 item['messages'].append({'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
             job['status'] = 'completed'
             item['resumable'] = True
@@ -1591,9 +1601,11 @@ class Handler(BaseHTTPRequestHandler):
             # next step); until then it shows here, after what the turn has done so far.
             shown_ids = {m.get('id') for m in messages}
             messages += [{'id': s['id'], 'role': 'user', 'text': s['text']} for s in steering if s['id'] not in shown_ids]
-            for job in waiting_jobs:
-                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
-                             {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
+            separate_queue = item.get('provider') == 'codex' and query.get('queue') == ['separate']
+            if not separate_queue:
+                for job in waiting_jobs:
+                    messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
+                                 {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
             # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
             note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
                     else ('turn_failed', latest_job.get('error') or '执行失败') if latest_job and latest_job['status'] == 'failed' else None)
@@ -1601,7 +1613,12 @@ class Handler(BaseHTTPRequestHandler):
                 messages.append({'id': latest_job['id'] + ':end', 'role': 'system', 'phase': note[0], 'text': note[1]})
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
-            return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
+            page = {'messages': messages[start:end], 'next_cursor': str(start) if start else None}
+            if item.get('provider') == 'codex':
+                # The composer shows the whole pending queue even when the history page cuts through it.
+                page['queued_instructions'] = [{'id': j['id'], 'preview': (j.get('draft_text') or j['input_text'])[:240]}
+                                               for j in sorted(waiting_jobs, key=lambda j: j.get('created_at', 0))]
+            return self.send_json(200, page)
         data = None
         with LOCK:
             if url.path == '/projects':

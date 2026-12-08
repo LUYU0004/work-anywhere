@@ -6,6 +6,13 @@ import threading
 import time
 
 
+def codex_last_message_ms(db, thread_id):
+    row = db.execute("SELECT created_at_ms FROM thread_items WHERE thread_id=? "
+                     "AND item_type IN ('userMessage','agentMessage') AND created_at_ms>0 "
+                     "ORDER BY rollout_ordinal DESC LIMIT 1", (thread_id,)).fetchone()
+    return row[0] if row else 0
+
+
 class ChangeMonitor:
     def __init__(self, home, thread_ids, jobs):
         self.home, self.thread_ids, self.jobs = home, thread_ids, jobs
@@ -41,6 +48,7 @@ class ChangeMonitor:
         history = state = None
         versions = None
         previous_turns, previous_meta, previous_jobs = None, None, None
+        previous_messages = None
         message_stamps = {}
         while not self.stopped.wait(1):
             with self.lock:
@@ -58,11 +66,14 @@ class ChangeMonitor:
                 projects_changed = False
                 changed_threads = set()
                 if versions != current_versions or not watched.issubset(message_stamps):
+                    has_times = 'created_at_ms' in {r[1] for r in history.execute('PRAGMA table_info(thread_items)')}
+                    messages = {tid: codex_last_message_ms(history, tid) for tid in ids} if has_times else {}
                     turns = {tid: history.execute(
                         'SELECT turn_id,status,completed_at FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1',
                         (tid,)).fetchone() for tid in ids}
                     meta = state.execute('SELECT id,name,title,archived,project_id,cwd,model FROM threads WHERE archived=0 ORDER BY id').fetchall()
-                    projects_changed = turns != previous_turns or meta != previous_meta
+                    projects_changed = turns != previous_turns or meta != previous_meta or messages != previous_messages
+                    previous_messages = messages
                     previous_turns, previous_meta = turns, meta
                     for tid in watched:
                         item = history.execute(
