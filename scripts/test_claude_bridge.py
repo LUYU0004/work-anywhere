@@ -384,7 +384,7 @@ class BridgeTests(unittest.TestCase):
         self._desktop_gemini_thread()
         with b.LOCK:
             new = b.submit(None, {'text': '再采一批数据', 'confirmed': True, 'continue_from': 'desk-1'}, {'provider': 'gemini', 'root': str(b.ROOT)})
-        self.assertTrue(b.STATE['jobs'][new['job_id']]['input_text'].startswith('【接续说明】'))
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['input_text'], '再采一批数据')
         self.assertEqual(b.stop_thread(new['thread_id'])['cancelled'], ['再采一批数据'])
 
     def test_gemini_turn_keeps_real_tool_calls_with_their_commands(self):
@@ -468,10 +468,10 @@ class BridgeTests(unittest.TestCase):
         thread, job = b.STATE['threads'][new['thread_id']], b.STATE['jobs'][new['job_id']]
         self.assertEqual(thread['title'], '接续：Creating MATARIA-GYM Environment Ideas')
         self.assertNotIn('desktop_only', thread)
-        self.assertIn(str(transcript), job['input_text'])
-        self.assertIn('最新结论', job['input_text'])
-        self.assertTrue(job['input_text'].rstrip().endswith('再采一批数据'))
-        self.assertEqual(job['draft_text'], '再采一批数据')
+        self.assertEqual(job['input_text'], '再采一批数据')
+        self.assertNotIn('draft_text', job)
+        self.assertEqual(thread['native_import_source'], 'desk-1')
+        self.assertTrue(listed[0]['native_import_available'])
         with b.LOCK:
             for source, root in [('missing', str(b.ROOT)), (new['thread_id'], str(b.ROOT)), ('desk-1', str(Path(self.tmp.name) / 'other'))]:
                 with self.assertRaises(ValueError):
@@ -515,6 +515,8 @@ class BridgeTests(unittest.TestCase):
             first = b.submit(None, {'text': 'first', 'confirmed': True, 'continue_from': 'desk-1'},
                              {'provider': 'gemini', 'root': str(b.ROOT)})
         item = b.STATE['threads'][first['thread_id']]
+        item.pop('native_import_source')  # a pre-native-import continuation
+        b.STATE['jobs'][first['job_id']]['input_text'] = b.native_sessions.gemini_handoff_context(b.STATE['threads']['desk-1']) + b.native_sessions.HANDOFF_SEPARATOR + 'first'
         del item['continued_from']
         with patch.object(b.native_sessions, 'discover', return_value=[]), patch.object(b.native_sessions, 'gemini_discover', return_value=[]):
             b.refresh_native()
@@ -536,6 +538,8 @@ class BridgeTests(unittest.TestCase):
             first = b.submit(None, {'text': 'first', 'confirmed': True, 'continue_from': 'desk-1'},
                              {'provider': 'gemini', 'root': str(b.ROOT)})
         item = b.STATE['threads'][first['thread_id']]
+        item.pop('native_import_source')  # a pre-native-import continuation
+        b.STATE['jobs'][first['job_id']]['input_text'] = b.native_sessions.gemini_handoff_context(b.STATE['threads']['desk-1']) + b.native_sessions.HANDOFF_SEPARATOR + 'first'
         del item['continued_from']
         item['cwd'] = str(b.ROOT / 'other-project')
         self.assertEqual(b.recover_gemini_continuations(), set())
@@ -562,6 +566,83 @@ class BridgeTests(unittest.TestCase):
             self.assertIsNone(b.gemini_cli_resume({**item, 'native_id': '../../other'}))
             conversation.unlink()
             self.assertIsNone(b.gemini_cli_resume(item), 'never offer a command for a missing native record')
+
+    def test_explicit_native_import_keeps_legacy_continuation_and_reuses_new_import(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        payload = {'text': 'first', 'confirmed': True, 'continue_from': 'desk-1'}
+        project = {'provider': 'gemini', 'root': str(b.ROOT)}
+        legacy = b.post_turn(None, payload, project)
+        b.STATE['threads'][legacy['thread_id']].pop('native_import_source')
+        plain = b.post_turn(None, {**payload, 'text': 'continue legacy'}, project)
+        self.assertEqual(plain['thread_id'], legacy['thread_id'])
+        new = b.post_turn(None, {**payload, 'native_import': True}, project)
+        again = b.post_turn(None, {**payload, 'native_import': True}, project)
+        self.assertNotEqual(new['thread_id'], legacy['thread_id'])
+        self.assertEqual(new['thread_id'], again['thread_id'])
+        self.assertIn(legacy['thread_id'], b.STATE['threads'])
+
+    def test_import_failure_never_sends_a_summary_or_starts_an_empty_conversation(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        new = b.post_turn(None, {'text': 'next', 'confirmed': True, 'continue_from': 'desk-1'},
+                          {'provider': 'gemini', 'root': str(b.ROOT)})
+        with patch.object(b.gemini_import, 'prepare', side_effect=RuntimeError('导入失败')), patch.object(b.subprocess, 'Popen') as launch:
+            b.execute(b.STATE['jobs'][new['job_id']])
+            launch.assert_not_called()
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'failed')
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['error'], '导入失败')
+        again = b.post_turn(None, {'text': 'retry', 'confirmed': True, 'continue_from': 'desk-1'},
+                            {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertEqual(again['thread_id'], new['thread_id'])
+
+    def test_imported_native_id_is_used_for_the_first_web_prompt(self):
+        from contextlib import contextmanager
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        new = b.post_turn(None, {'text': 'next', 'confirmed': True, 'continue_from': 'desk-1'},
+                          {'provider': 'gemini', 'root': str(b.ROOT)})
+        native_id = 'native-imported-id'
+        class Prepared:
+            steps = 27
+            def publish(self, destination):
+                path = destination / 'conversations' / (native_id + '.db')
+                path.parent.mkdir(parents=True)
+                path.touch()
+                return {'native_id': native_id, 'native_path': str(path), 'resumable': True,
+                        'gemini_import': {'kind': 'native', 'steps': 27}}
+        @contextmanager
+        def prepare(*args, **kwargs):
+            yield Prepared()
+        events = [{'event': 'init', 'conversation_id': native_id},
+                  {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'kept context'}}]
+        class Process:
+            pid = 2 ** 22 + 1
+            stdin = io.StringIO()
+            stdout = io.StringIO('\n'.join(json.dumps(e) for e in events))
+            def poll(self): return 0
+            def wait(self): return 0
+        with patch.object(b.native_sessions, 'HOME', b.ROOT), patch.object(b.gemini_import, 'prepare', prepare), patch.object(b.subprocess, 'Popen', return_value=Process()) as launch:
+            b.execute(b.STATE['jobs'][new['job_id']])
+        command = launch.call_args.args[0]
+        self.assertEqual(command[command.index('--conversation') + 1], native_id)
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
+        self.assertEqual(b.STATE['threads'][new['thread_id']]['native_id'], native_id)
+        Path(b.STATE['threads'][new['thread_id']]['native_path']).unlink()
+        with patch.object(b.subprocess, 'Popen') as launch:
+            retry = b.post_turn(new['thread_id'], {'text': 'try missing record', 'confirmed': True})
+            b.execute(b.STATE['jobs'][retry['job_id']])
+            launch.assert_not_called()
+        self.assertIn('回到桌面原会话', b.STATE['jobs'][retry['job_id']]['error'])
+        fresh = b.post_turn(None, {'text': 'reimport', 'confirmed': True, 'continue_from': 'desk-1'},
+                            {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertNotEqual(fresh['thread_id'], new['thread_id'], 'missing imports can be replaced from the original')
 
     def test_a_desktop_gemini_conversation_running_in_the_app_is_not_continued_on_the_web(self):
         # Two agents must not work in the same folder at once.

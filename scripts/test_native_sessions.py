@@ -15,6 +15,29 @@ import native_sessions as native
 
 
 class NativeTests(unittest.TestCase):
+    def test_native_import_preserves_old_tools_after_cli_rewrites_live_transcript(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            log = base / 'brain' / 'native' / '.system_generated/logs/transcript.jsonl'
+            archive = base / 'brain' / 'native' / '.workanywhere-import/transcript.jsonl'
+            log.parent.mkdir(parents=True)
+            archive.parent.mkdir()
+            old = [{'step_index': 0, 'type': 'USER_INPUT', 'content': 'original question'},
+                   {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'read_file', 'args': {'Path': '/project/old.txt'}}]},
+                   {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': 'original answer'}]
+            new = [{'step_index': 3, 'type': 'USER_INPUT', 'content': 'CLI follow-up'},
+                   {'step_index': 4, 'type': 'PLANNER_RESPONSE', 'content': 'new answer'}]
+            archive.write_text('\n'.join(map(json.dumps, old)) + '\n')
+            log.write_text('\n'.join(map(json.dumps, new)) + '\n')
+            item = {'id': 'web', 'native_id': 'native', 'native_path': str(base / 'conversations/native.db'), 'messages': []}
+            history = native.gemini_history(item)
+            self.assertEqual([m['text'] for m in history if m['role'] == 'user'], ['original question', 'CLI follow-up'])
+            self.assertTrue(any(m['role'] == 'command' and 'old.txt' in m['text'] for m in history))
+            self.assertEqual(len({m['id'] for m in history}), len(history))
+            # A later full live transcript must not duplicate the archived prefix.
+            log.write_text('\n'.join(map(json.dumps, old + new)) + '\n')
+            self.assertEqual([m['text'] for m in native.gemini_history(item)], [m['text'] for m in history])
+
     def test_latest_message_ignores_tools_metadata_and_file_mtime(self):
         cases = {
             'codex': ({'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'hi'}},

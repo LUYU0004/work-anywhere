@@ -249,6 +249,8 @@ def _parse_antigravity_transcript_row(row, thread_id, line, full, tasks):
             records.append({'id': key, 'role': 'system', 'text': '；'.join(notes), 'phase': None, '_order': line, '_notice': True})
     elif typ == 'CHECKPOINT' and str(row.get('content') or '').startswith('# Resuming from a compaction'):
         records.append({'id': key, 'role': 'system', 'text': COMPACTED, 'phase': None, '_order': line})
+    for record in records:
+        record['_step'] = row['step_index']
     return records
 
 
@@ -1050,7 +1052,7 @@ def codex_binary():
 GEMINI_CLI_STORE = 'antigravity-cli'
 # Listed with every Gemini thread. Bump it when Gemini history ids or contents change shape:
 # the page then replaces its saved copies instead of mixing them with the new ones.
-GEMINI_HISTORY_REV = 5
+GEMINI_HISTORY_REV = 6
 
 
 def _gemini_first_prompt(transcript):
@@ -1307,9 +1309,17 @@ def gemini_history(item):
     # its first step on; the search index only fills in steps from before the transcript began.
     transcript = antigravity_transcript_path(item)
     live, first = _gemini_transcript_records(item, transcript) if transcript is not None and transcript.is_file() else ([], None)
-    earlier = [] if first == 0 else sorted((r for r in _gemini_indexed_records(item) if first is None or r['_step'] < first),
-                                           key=lambda r: r['_step'])
-    records = [_visible_prompt(r) for r in earlier + live]
+    imported, imported_first = [], None
+    if transcript is not None:
+        archive = transcript.parent.parent.parent / '.workanywhere-import' / 'transcript.jsonl'
+        if archive.is_file():
+            imported, imported_first = _gemini_transcript_records({**item, 'id': item['id'] + ':import'}, archive)
+            imported = [r for r in imported if first is None or r['_step'] < first]
+    starts = [i for i in (first, imported_first) if i is not None]
+    earliest = min(starts) if starts else None
+    earlier = [] if earliest == 0 else sorted((r for r in _gemini_indexed_records(item) if earliest is None or r['_step'] < earliest),
+                                              key=lambda r: r['_step'])
+    records = [_visible_prompt(r) for r in earlier + imported + live]
     # Before 2026-12-06 the bridge saved agy's prompt and notice steps as commands too: the prompt is left
     # out, a notice is a slot for _fill_bare_rows. Gemini's progress bookkeeping is left out as in the transcript.
     dropped = ('▶ user_input',) + tuple('▶ ' + name for name in GEMINI_HIDDEN_TOOLS)
