@@ -740,7 +740,9 @@ dialog:focus,dialog:focus-visible{outline:none}
 #cliResumeCommand{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:16px;line-height:1.5;min-height:120px;resize:vertical}
 #cliResumeStatus:empty{display:none}
 /* Home quick-chat composer: identical look & geometry to the chat .composer. */
-.quick-chat-wrap{flex:none;padding:6px 16px 4px;background:transparent}
+.quick-chat-wrap{flex:none;padding:4px 16px 0;background:transparent}
+.sidebar>.projects{padding-bottom:10px}
+.sidebar>.sidebar-bottom{padding-top:6px}
 .quick-chat-wrap .compose-error{margin:0 0 8px;padding:10px 14px;border-radius:16px}
 .quick-composer{border-radius:28px}
 #quickReply{flex:none;min-width:0;width:100%;height:44px;min-height:44px;max-height:132px;resize:none;border:0;border-radius:28px 28px 0 0;background:transparent;padding:12px 22px 8px;line-height:24px;font-size:16px;overflow-y:auto}
@@ -756,7 +758,7 @@ dialog:focus,dialog:focus-visible{outline:none}
 html[data-theme="orange"] .quick-compose-actions #quickSend{background:#3d3531;color:#fff8ef;border-color:#3d3531;box-shadow:0 2px 5px #30271f18}
 html[data-theme="orange"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="orange"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{background:#51443c;border-color:#51443c}
 html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#302925}
-@media(max-width:700px){.quick-chat-wrap{padding:6px 10px 4px}.quick-compose-actions #quickModelButton{max-width:160px}}
+@media(max-width:700px){.quick-chat-wrap{padding:4px 12px 0}.quick-compose-actions #quickModelButton{max-width:160px}}
 /* Homepage recent sessions section (#recentTasks), matching #completedTasks. */
 #recentTasks{margin:0 4px var(--section-gap);padding:7px 6px 5px;border:0;border-radius:14px;box-shadow:none;background:color-mix(in srgb,var(--ink) 5%,var(--sidebar-bg))}
 #recentTasks .activity-heading{display:flex;align-items:center;gap:7px;padding:0 6px 4px;margin:0;font-size:12px;font-weight:600;color:var(--ink-2);line-height:18px}
@@ -790,7 +792,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     <div id="quickChatWrap" class="quick-chat-wrap">
       <div id="quickChatError" class="compose-error hidden" role="alert"></div>
       <div class="composer quick-composer">
-        <textarea id="quickReply" rows="1" aria-label="纯对话（不走项目）" placeholder="随便聊聊（不走项目）…"></textarea>
+        <textarea id="quickReply" rows="1" aria-label="普通会话" placeholder="普通会话"></textarea>
         <div class="compose-actions quick-compose-actions">
           <div class="model-picker">
             <button id="quickModelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="quickModelOptions" title="切换模型"><span id="quickModelIcon" class="model-button-icon" aria-hidden="true"></span><span id="quickModelLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
