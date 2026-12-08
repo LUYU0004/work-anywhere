@@ -632,6 +632,7 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
 
 /* Shared form geometry, matching the send-confirmation dialog. */
 #newDialog textarea,#newDialog select,.question-form textarea{font-family:inherit;font-size:16px;line-height:1.45;border:1px solid var(--line-strong);border-radius:16px;padding:14px 16px;box-sizing:border-box;background:var(--field-bg);color:var(--ink)}
+#newDialog #newTitle{display:block;width:100%;font-family:inherit;font-size:16px;line-height:1.45;border:1px solid var(--line-strong);border-radius:16px;padding:14px 16px;box-sizing:border-box;background:var(--field-bg);color:var(--ink);outline:0}#newDialog #newTitle:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
 #newDialog .dialog-actions{align-items:center;gap:20px}
 #newDialog .dialog-actions button{flex:0 0 auto;font-family:inherit;font-size:13px;line-height:1.35;min-height:40px;margin:0;white-space:nowrap}
 #newDialog .dialog-actions .secondary{appearance:none;-webkit-appearance:none;padding:10px 0;border:0;background:transparent;box-shadow:none;-webkit-tap-highlight-color:transparent}
@@ -1042,7 +1043,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
 </section><section id="pushSettings" class="relay-settings cli-only" aria-labelledby="pushTitle"><h3 id="pushTitle">手机通知</h3><p class="relay-hint">AI 等你批准、任务跑完时，这台设备会收到通知，点一下就打开那条会话。</p><div class="push-row"><span id="pushStatus" class="push-status" role="status">未开启</span><button id="pushToggle" class="primary" type="button">开启通知</button></div></section><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
 <dialog id="cliResumeDialog" aria-labelledby="cliResumeTitle"><div class="settings-head"><h2 id="cliResumeTitle">在终端继续</h2><button id="cliResumeClose" class="secondary" type="button" aria-label="关闭终端续聊">关闭</button></div><p id="cliResumeMachine"></p><textarea id="cliResumeCommand" readonly rows="4" aria-label="继续当前会话的终端命令" spellcheck="false"></textarea><p class="settings-note">等当前这一轮结束后再切换。终端已打开时，先退出当前 CLI，再运行这条命令加载网页上的最新消息。终端的后续回复会同步回网页。</p><p id="cliResumeStatus" class="settings-note" role="status"></p><div class="dialog-actions"><button id="cliResumeCopy" class="primary" type="button">复制命令</button></div></dialog>
 <dialog id="activityDialog" tabindex="-1" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
-<dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><div class="project-field-head"><label class="field" for="newProject">项目</label><div id="manageProjects" class="hidden"><button id="createProject" type="button">新建项目</button><button id="addProject" type="button">添加已有项目</button></div></div><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="codex-speed hidden"><span>Codex 速度</span><select id="newSpeed"></select><small class="speed-hint">Fast 加快输出，会增加额度消耗；从下一条消息生效。</small></label><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newClear" class="secondary" type="button">清空</button><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
+<dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><div class="project-field-head"><label class="field" for="newProject">项目</label><div id="manageProjects" class="hidden"><button id="createProject" type="button">新建项目</button><button id="addProject" type="button">添加已有项目</button></div></div><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="codex-speed hidden"><span>Codex 速度</span><select id="newSpeed"></select><small class="speed-hint">Fast 加快输出，会增加额度消耗；从下一条消息生效。</small></label><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><label class="field hidden" for="newTitle">会话名称</label><input id="newTitle" class="hidden" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="可不填，默认用第一条消息"><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newClear" class="secondary" type="button">清空</button><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
 <dialog id="projectDialog" aria-labelledby="projectTitle">
   <form id="projectForm"><fieldset id="projectFields">
     <h2 id="projectTitle">新建项目</h2>
@@ -1339,6 +1340,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     syncSpeed($('newSpeed'),newTool,select.value);
   }
   function newError(text){$('newError').textContent=text;$('newError').classList.toggle('hidden',!text)}
+  // What the dialog asks for: the CLI workspace names the new session (会话名称), the desktop one takes the task (任务内容).
+  function newField(){return $(cliBridge()?'newTitle':'newTask')}
   const providerNames={codex:'Codex',gemini:'Gemini',claude:'Claude Code'};
   const providerIcons={codex:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',gemini:'<path d="M12 2c1.2 6 4 8.8 10 10-6 1.2-8.8 4-10 10-1.2-6-4-8.8-10-10 6-1.2 8.8-4 10-10Z"/>',claude:'<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21 16 3"/>'};
   let workspaceFingerprint='',workspaceTools=[];
@@ -1368,9 +1371,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     agentName=providerNames[data.provider]||'Codex';showUsage(data.provider);
     document.title=cliMode()&&!selectedThread?'Work Anywhere':'Work Anywhere · '+agentName;if(cliMode()&&!$('shell').classList.contains('chat-open'))$('threadProject').textContent='从左侧打开一条会话';
     $('projects').setAttribute('aria-label',cliMode()?'项目和会话':agentName+' 项目和会话');
-    $('newDialog').querySelector('h2').textContent=(cliMode()?'新建任务':'新建 '+agentName+' 任务')+(multiMachine()?' · '+machineLabel():'');$('newReview').textContent=cliMode()?'开始执行':'核对任务';$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode());
+    $('newDialog').querySelector('h2').textContent=(cliBridge()?'新建会话':cliMode()?'新建任务':'新建 '+agentName+' 任务')+(multiMachine()?' · '+machineLabel():'');$('newReview').textContent=cliBridge()?'创建':cliMode()?'开始执行':'核对任务';$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode());
     $('confirmDialog').querySelector('h2').textContent='确认发送给 '+agentName;
     $('newTask').placeholder=cliMode()?'描述要完成的任务':'描述要 '+agentName+' 完成的任务';
+    for(const id of ['newTask','newTitle'])for(const node of [$(id),...$(id).labels])node.classList.toggle('hidden',(id==='newTitle')!==cliBridge());
     $('reply').setAttribute('aria-label','发送给当前 '+agentName+' 会话');
     $('empty').querySelector('strong').textContent=cliMode()?'继续你的工作':'继续你的 '+agentName+' 工作';
     $('deliveryModes').querySelector('input[value="immediate"]').nextElementSibling.textContent=data.provider==='codex'?'立即执行':'立即执行';
@@ -2181,8 +2185,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const frag=document.createDocumentFragment();
     if(!project.threads.length&&!$('manageProjects').classList.contains('hidden')){
       const start=document.createElement('button');
-      start.type='button';start.className='show-more';start.textContent='在此新建任务';
-      start.onclick=()=>{$('newButton').click();newRoot=project.root;fillNewDialog();$('newTask').focus()};
+      start.type='button';start.className='show-more';start.textContent=cliBridge()?'在此新建会话':'在此新建任务';
+      start.onclick=()=>{$('newButton').click();newRoot=project.root;fillNewDialog();newField().focus()};
       frag.append(start);
     }
     for(const thread of threads.slice(0,limit))frag.append(card(thread));
@@ -3081,7 +3085,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // Going back to the list closes the conversation, so a later refresh or page reload stays on the list.
   function leaveThread(){cancelRewrite();selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
   $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length||!$('manageProjects').classList.contains('hidden')?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
-  $('newClear').onclick=()=>{if($('newReview').disabled)return;$('newTask').value='';newError('');$('newTask').focus()};
+  $('newClear').onclick=()=>{if($('newReview').disabled)return;const field=newField();field.value='';newError('');field.focus()};
   let projectMode='create', directoryPath='', directoryVersion=0;
   function projectError(message){
     $('projectError').textContent=message;
@@ -3159,7 +3163,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       projectEditRevision++;newRoot=result.root;
       if(cliMode())fillNewDialog();else{refreshNewProjects();const added=result.projects.find(p=>p.provider==='codex')||result.projects[0];if(added)$('newProject').value=added.id}
       renderSidebar();newError('');queueSync({projects:true});
-      $('projectDialog').close();$('newTask').focus();
+      $('projectDialog').close();newField().focus();
     }catch(error){if(epoch===machineEpoch)projectError(error.message)}
     finally{
       if(epoch===machineEpoch){
@@ -3170,7 +3174,27 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   };
   $('newCancel').onclick=()=>$('newDialog').close();
   // A tool picked in the dialog becomes the page's tool only once its task starts, as if picked in the top bar.
-  $('newReview').onclick=()=>{if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value='';if(cliBridge()&&project.provider!==activeProvider)$('providerSwitch').querySelector('[data-provider="'+project.provider+'"]').click()});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
+  // 新建会话 (CLI workspace): the bridge creates the session empty with the name given; nothing runs until its first message,
+  // sent from the composer like any other. Left unnamed, it is 新会话 until that message names it.
+  let creatingSession=false;
+  async function createSession(){
+    const project=projects.find(p=>p.id===$('newProject').value),title=$('newTitle').value.trim(),model=$('newModel').value,button=$('newReview');
+    if(!project){newError('请选择项目');return}
+    if(creatingSession)return;creatingSession=true;newError('');button.disabled=true;
+    const permission=currentPermission({provider:project.provider}),machine=currentMachine;
+    try{
+      const data=await api('/api/codex/projects/'+project.id+'/threads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,...(model?{model}:{}),...(permission!=='full'?{permission}:{})})});
+      $('newDialog').close();$('newTitle').value='';if(machine!==currentMachine)return;
+      // Listed and opened at once; the next refresh brings the bridge's own entry.
+      const owner=projects.find(p=>p.id===project.id)||project;
+      if(!owner.threads.some(t=>t.id===data.thread_id))owner.threads=[{id:data.thread_id,title:data.title||title||'新会话',provider:project.provider,model:model||'default',status:{type:'idle'},runtime_phase:'idle',queued_count:0,updated_at:Date.now()/1000,cwd:project.root,can_rename:true,can_cancel_queued:true,...(permission!=='full'?{permission}:{})},...owner.threads];
+      if(project.provider!==activeProvider)$('providerSwitch').querySelector('[data-provider="'+project.provider+'"]').click();else renderSidebar();
+      const found=findThread(data.thread_id);if(found)await openThread(found.project,found.thread);
+      $('reply').focus();queueSync({projects:true});
+    }catch(error){if(!error.stale)newError('创建失败：'+error.message)}
+    finally{creatingSession=false;button.disabled=false}
+  }
+  $('newReview').onclick=()=>{if(cliBridge()){void createSession();return}if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value='';if(cliBridge()&&project.provider!==activeProvider)$('providerSwitch').querySelector('[data-provider="'+project.provider+'"]').click()});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   // Draft editing is independent of task submission and never queues a command. 整理 in the composer rewrites the open
   // conversation's box; 整理表达 in the confirmation dialog the text about to be confirmed there. One rewrite at a time.
   function rewriteError(text){$('rewriteError').textContent=text;$('rewriteError').classList.toggle('hidden',!text)}
@@ -3248,7 +3272,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('draftActionsDialog').addEventListener('click',event=>{if(event.target===$('draftActionsDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()}});
   for(const [button,source] of [['draftActionsRewrite','rewriteDraft'],['draftActionsClear','clear']])$(button).onclick=()=>{$('draftActionsDialog').close();$(source).click()};
 
-  $('reply').addEventListener('input',()=>{cancelRewrite();resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
+  $('reply').addEventListener('input',()=>{cancelRewrite();resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newTitle').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline. So do touch tablets
   // (an iPad): a page cannot tell a keyboard case from the on-screen keyboard, and a stray Enter would send half an
   // instruction to a running session. Ctrl/⌘+Enter sends everywhere, and the CLI workspace's hint says so on a touch screen.
@@ -3266,6 +3290,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   refreshHint();
   $('reply').addEventListener('keydown',event=>{if(isSendKey(event)){event.preventDefault();if($('reply').value.trim())$('send').click()}});
   $('newTask').addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();$('newReview').click()}});
+  $('newTitle').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();$('newReview').click()}});
   $('confirmText').addEventListener('keydown',event=>{if(isSendKey(event)&&!$('confirmSend').disabled){event.preventDefault();$('confirmSend').click()}});
   // Stops the session's running web task; queued messages come back to the box, in front of what is being typed.
   let stopBusy=false;

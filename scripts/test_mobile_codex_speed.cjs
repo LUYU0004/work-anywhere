@@ -6,8 +6,8 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
   const browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true});
   try {
     const page = await browser.newPage({viewport: {width: 390, height: 844}});
-    const tid = '00000000-0000-4000-8000-000000000001', posts = [], errors = [];
-    let fastSupported = true;
+    const tid = '00000000-0000-4000-8000-000000000001', made = '00000000-0000-4000-8000-000000000002', posts = [], errors = [];
+    let fastSupported = true, created = false;
     page.setDefaultTimeout(5000);
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {
@@ -25,10 +25,13 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
         {id:'plain',name:'Plain',provider:'codex'}
       ]}});
       if (path.endsWith('/projects')) return route.fulfill({json:{provider:'multi',machine:new URL(request.url()).searchParams.get('machine')||'217',machines:[{id:'217',label:'217'},{id:'218',label:'218'}],providers:[{id:'codex',ready:true}],projects:[
-        {id:'p',name:'Project',root:'/repo',provider:'codex',threads:[{id:tid,provider:'codex',title:'First',model:'model-a',status:{type:'idle'}}]}
+        {id:'p',name:'Project',root:'/repo',provider:'codex',threads:[{id:tid,provider:'codex',title:'First',model:'model-a',status:{type:'idle'}},
+          ...(created?[{id:made,provider:'codex',title:'test standard',model:'model-a',status:{type:'idle'}}]:[])]}
       ]}});
       if (request.method()==='POST') {
         posts.push({path,body:request.postDataJSON()});
+        // 新建会话: a name and no text creates the session empty.
+        if (path==='/api/codex/projects/p/threads'&&!('text' in posts.at(-1).body)) {created=true;return route.fulfill({status:201,json:{thread_id:made,title:'test standard',status:'idle'}})}
         return route.fulfill({status:409,json:{error:'测试已记录请求'}});
       }
       if(path.includes('/threads/')) return route.fulfill({json:{messages:[],next_cursor:null}});
@@ -90,12 +93,17 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.click('#newButton');
     await page.selectOption('#newModel','model-a');
     await page.selectOption('#newSpeed','standard');
-    await page.fill('#newTask','test standard');
+    await page.fill('#newTitle','test standard');
     await page.click('#newReview');
+    await page.waitForFunction(id=>selectedThread?.id===id,made);
+    assert.deepEqual(posts.at(-1),{path:'/api/codex/projects/p/threads',body:{title:'test standard',model:'model-a'}});
+    // The speed picked in the dialog goes with the new session's first message.
+    await page.fill('#reply','test standard');
+    await page.click('#send');
     await page.waitForFunction(()=>!directBusy);
-    assert.equal(posts.at(-1).path,'/api/codex/projects/p/threads');
+    assert.equal(posts.at(-1).path,`/api/codex/threads/${made}/turns`);
     assert.equal(posts.at(-1).body.speed,'standard');
-    await page.keyboard.press('Escape');
+    await page.click('#back');
     await page.click('#quickModelButton');
     await page.locator('#quickModelOptions [data-value="model-a"]').click();
     await page.click('#quickModelButton');

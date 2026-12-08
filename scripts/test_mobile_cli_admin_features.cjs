@@ -102,10 +102,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await shown('#rewriteDraft'),true,'整理 with text');
  await page.fill('#reply','');
 
- // 新建任务: his 清空 empties the task text.
+ // 新建会话: his 清空 empties the name.
  await page.click('#newButton');
- await page.fill('#newTask','新的任务');await page.click('#newClear');
- assert.equal(await page.inputValue('#newTask'),'');
+ await page.fill('#newTitle','新的会话');await page.click('#newClear');
+ assert.equal(await page.inputValue('#newTitle'),'');
  await page.click('#newCancel');
 
  // Settings keep 运行中发送, with its roomy choices.
