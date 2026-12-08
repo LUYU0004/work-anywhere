@@ -774,6 +774,31 @@ html[data-theme="classic"] #recentTasks .activity-heading{color:#505e49}
 html[data-theme="orange"] #recentTasks{background:#e3ddd3;box-shadow:none}
 html[data-theme="orange"] #recentTasks .activity-heading{color:#686056}
 html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#753f2e}
+/* Widescreen desktop adaptation (mobile <=700px untouched). */
+:root{--chat-max:760px}
+@media(min-width:1024px){
+  .shell{grid-template-columns:clamp(330px,24vw,420px) minmax(0,1fr)}
+  .cli-mode:not(.desktop-multi) .shell{grid-template-columns:clamp(340px,24vw,430px) minmax(0,1fr)}
+  .quick-compose-actions #quickModelButton{max-width:175px}
+  .history{padding:24px max(32px,calc((100% - var(--chat-max))/2))}
+  .composer-wrap{padding:8px max(32px,calc((100% - var(--chat-max))/2)) max(16px,env(safe-area-inset-bottom))}
+  .chat-head{padding:0 max(32px,calc((100% - var(--chat-max))/2))}
+  .bubble.user{max-width:min(82%,680px)}
+  dialog{width:min(92vw,540px)}
+  #activityDialog{width:min(460px,calc(100vw - 48px))}
+}
+@media(min-width:1280px){
+  :root{--chat-max:920px}
+  .quick-compose-actions #quickModelButton{max-width:200px}
+  .markdown th,.markdown td{max-width:360px}
+}
+@media(min-width:1680px){
+  :root{--chat-max:1080px}
+  .shell{grid-template-columns:clamp(380px,22vw,460px) minmax(0,1fr)}
+  .cli-mode:not(.desktop-multi) .shell{grid-template-columns:clamp(380px,22vw,460px) minmax(0,1fr)}
+  .quick-compose-actions #quickModelButton{max-width:220px}
+  .markdown th,.markdown td{max-width:440px}
+}
 </style>
 </head>
 <body>
