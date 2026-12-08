@@ -1,0 +1,712 @@
+"""Standalone Windows Gemini (Antigravity CLI) bridge for Work Anywhere.
+
+Listens only on loopback and maintains a restricted reverse SSH tunnel.
+Reads paths, port, device name, and project directories from
+~/.config/voice-ide/bridge-paths.json and the bridge token from
+~/.config/voice-ide/bridge-token.
+"""
+
+import hmac
+import json
+import os
+import queue
+import re
+import sqlite3
+import subprocess
+import threading
+import time
+import uuid
+from contextlib import closing
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.request import url2pathname
+
+HOME = Path.home()
+CFG_DIR = HOME / ".config" / "voice-ide"
+TOKEN_FILE = Path(os.environ.get("VOICEIDE_BRIDGE_TOKEN_FILE", CFG_DIR / "bridge-token"))
+PATHS_FILE = CFG_DIR / "bridge-paths.json"
+STATE_FILE = CFG_DIR / "gemini-state.json"
+
+PATHS = json.loads(PATHS_FILE.read_text(encoding="utf-8")) if PATHS_FILE.exists() else {}
+SSH_KEY = Path(os.environ.get("VOICEIDE_BRIDGE_SSH_KEY", PATHS.get("ssh_key") or HOME / ".ssh" / "workanywhere_bridge"))
+SERVER = os.environ.get("VOICEIDE_BRIDGE_SERVER", PATHS.get("server") or "47.250.220.160")
+PORT = int(os.environ.get("VOICEIDE_BRIDGE_PORT", str(PATHS.get("port") or 19001)))
+DEVICE_NAME = os.environ.get("VOICEIDE_DEVICE_NAME", PATHS.get("device") or os.environ.get("COMPUTERNAME") or "Windows")
+AGY = Path(PATHS.get("agy") or HOME / "AppData" / "Local" / "agy" / "bin" / "agy.exe")
+SSH = PATHS.get("ssh") or r"C:\Windows\System32\OpenSSH\ssh.exe"
+DEFAULT_PROJECTS = PATHS.get("projects") or [str(HOME / "Desktop")]
+FALLBACK_CWD = str(HOME / "Desktop") if (HOME / "Desktop").is_dir() else str(HOME)
+DESKTOP_CHAT_PROJECT_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "gemini:desktop-chats"))
+FALLBACK_MODELS = [
+    {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)", "provider": "gemini"},
+    {"id": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)", "provider": "gemini"},
+    {"id": "gemini-4-carbon-high", "name": "Gemini 4 Carbon (High)", "provider": "gemini"},
+    {"id": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon (Medium)", "provider": "gemini"},
+]
+
+
+def project_id(root: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "gemini:" + str(Path(root).resolve()).lower()))
+
+
+def parse_ts(value) -> float:
+    try:
+        if isinstance(value, (int, float)):
+            return value / 1000.0 if value > 1e12 else float(value)
+        if isinstance(value, str) and value:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        pass
+    return 0.0
+
+
+def uri_to_local_path(uri: str) -> str | None:
+    if not uri:
+        return None
+    try:
+        parsed = urlsplit(uri)
+        raw = url2pathname(unquote(parsed.path)) if parsed.scheme == "file" else uri
+        resolved = Path(raw).resolve()
+        if resolved.is_dir():
+            return str(resolved)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+class GeminiBridge:
+    def __init__(self):
+        self.lock = threading.Condition(threading.RLock())
+        self.state = self._load_state()
+        self.processes: dict[str, subprocess.Popen] = {}
+        self.subscribers: list[tuple[str, queue.Queue]] = []
+        self.model_cache = None
+        self.model_cache_at = 0.0
+        self.usage_cache = None
+        self.usage_cache_at = 0.0
+
+    def _load_state(self) -> dict:
+        if STATE_FILE.exists():
+            try:
+                data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data.setdefault("threads", {})
+                    data.setdefault("jobs", {})
+                    data.setdefault("revision", 0)
+                    return data
+            except (OSError, ValueError):
+                pass
+        return {"threads": {}, "jobs": {}, "revision": 0}
+
+    def _notify(self, changes: dict) -> None:
+        with self.lock:
+            for _, inbox in list(self.subscribers):
+                try:
+                    inbox.put_nowait(changes)
+                except queue.Full:
+                    pass
+
+    def _save(self, changes: dict | None = None) -> None:
+        self.state["revision"] = self.state.get("revision", 0) + 1
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.state, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(STATE_FILE)
+        self.lock.notify_all()
+        self._notify(changes or {"projects": True, "history": True, "jobs": True})
+
+    def start(self) -> None:
+        with self.lock:
+            changed = False
+            for job in self.state["jobs"].values():
+                if job.get("status") == "running":
+                    job.update(status="failed", error="桥接重启中断了任务，请查看结果后再决定是否重试", finished_at=time.time())
+                    changed = True
+            if changed:
+                self._save()
+        try:
+            self.refresh_native()
+        except Exception:
+            pass
+        threading.Thread(target=self._native_monitor, daemon=True).start()
+        for _ in range(3):
+            threading.Thread(target=self._worker, daemon=True).start()
+
+    def models(self) -> list[dict]:
+        now = time.monotonic()
+        if self.model_cache is not None and now - self.model_cache_at < 600:
+            return list(self.model_cache)
+        result = [{"id": "default", "name": "Gemini 默认", "provider": "gemini"}]
+        parsed = []
+        try:
+            proc = subprocess.run([str(AGY), "models"], capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    if "\t" in line:
+                        mid, name = line.split("\t", 1)
+                        mid, name = mid.strip(), name.strip()
+                        if mid and not mid.startswith("Fetching"):
+                            parsed.append({"id": mid, "name": name or mid, "provider": "gemini"})
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        result.extend(parsed or FALLBACK_MODELS)
+        self.model_cache, self.model_cache_at = result, now
+        return list(result)
+
+    def usage(self) -> dict:
+        now = time.monotonic()
+        if self.usage_cache is not None and now - self.usage_cache_at < 60:
+            return dict(self.usage_cache)
+        primary = secondary = None
+        try:
+            proc = subprocess.run([str(AGY), "usage"], capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    parts = [p.strip() for p in line.split("\t")]
+                    if len(parts) < 3 or "gemini" not in parts[0].lower():
+                        continue
+                    label, pct = parts[1].lower(), parts[2].rstrip("%")
+                    try:
+                        remaining = float(pct)
+                    except ValueError:
+                        continue
+                    used = max(0.0, min(100.0, 100.0 - remaining))
+                    resets_at = int(parse_ts(parts[3])) if len(parts) > 3 else 0
+                    resets_at = resets_at if resets_at > 0 else None
+                    if "weekly" in label:
+                        secondary = {"windowDurationMins": 10080, "usedPercent": used, "resetsAt": resets_at}
+                    elif "five hour" in label or "5" in label:
+                        primary = {"windowDurationMins": 300, "usedPercent": used, "resetsAt": resets_at}
+        except (OSError, subprocess.TimeoutExpired):
+            if self.usage_cache is not None:
+                return {**self.usage_cache, "stale": True}
+            return {"error": "Gemini 额度暂时无法读取"}
+        data = {"rateLimits": {"primary": primary, "secondary": secondary}} if (primary or secondary) else {}
+        self.usage_cache, self.usage_cache_at = data, now
+        return dict(data)
+
+    def _discover_native(self) -> list[dict]:
+        found: dict[str, dict] = {}
+        for directory in ("antigravity", "antigravity-cli"):
+            base = HOME / ".gemini" / directory
+            db_path = base / "conversation_summaries.db"
+            if not db_path.is_file():
+                continue
+            try:
+                with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+                    db.row_factory = sqlite3.Row
+                    for row in db.execute("SELECT * FROM conversation_summaries"):
+                        if row["parent_conversation_id"] or row["nesting_depth"]:
+                            continue
+                        cid = row["conversation_id"]
+                        native = base / "conversations" / (cid + ".db")
+                        if not native.is_file():
+                            continue
+                        raw_uris = row["workspace_uris"] or "[]"
+                        try:
+                            uris = json.loads(raw_uris) if raw_uris.strip().startswith("[") else [raw_uris]
+                        except ValueError:
+                            uris = []
+                        cwd = next((p for u in uris if (p := uri_to_local_path(u))), None)
+                        workspace_less = cwd is None
+                        item = {
+                            "id": cid, "native_id": cid, "provider": "gemini",
+                            "cwd": cwd or FALLBACK_CWD, "workspace_less": workspace_less,
+                            "title": (row["title"] or "Gemini 会话").strip()[:140],
+                            "updated_at": parse_ts(row["last_modified_time"]),
+                            "model": "default", "resumable": True, "native_path": str(native),
+                            "archived": False,
+                            "external_active": row["status"] in ("CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_PENDING"),
+                        }
+                        prev = found.get(cid)
+                        if prev is None or prev["updated_at"] < item["updated_at"]:
+                            found[cid] = item
+            except (sqlite3.Error, OSError):
+                continue
+        return list(found.values())
+
+    def refresh_native(self) -> None:
+        discovered = self._discover_native()
+        with self.lock:
+            by_native = {t.get("native_id", t["id"]): t for t in self.state["threads"].values()}
+            changed = False
+            for src in discovered:
+                item = by_native.get(src["native_id"])
+                if item is None:
+                    item = {**src, "messages": [], "imported": True}
+                    self.state["threads"][item["id"]] = item
+                    changed = True
+                else:
+                    active = any(j.get("thread_id") == item["id"] and j.get("status") == "running"
+                                 for j in self.state["jobs"].values())
+                    fields = ["native_path", "cwd", "workspace_less", "archived", "external_active"]
+                    if item.get("imported") and not active and not item.get("custom_title"):
+                        fields.extend(["updated_at", "title"])
+                    for field in fields:
+                        val = False if field == "external_active" and active else src[field]
+                        if item.get(field) != val:
+                            item[field] = val
+                            changed = True
+            if changed:
+                self._save({"projects": True, "history": True})
+
+    def _native_monitor(self) -> None:
+        while True:
+            try:
+                self.refresh_native()
+            except Exception:
+                pass
+            time.sleep(5)
+
+    def projects_snapshot(self) -> dict:
+        roots: dict[str, dict] = {}
+        for raw in DEFAULT_PROJECTS:
+            p = Path(raw)
+            if p.is_dir():
+                root = str(p.resolve())
+                pid = project_id(root)
+                roots[pid] = {"id": pid, "name": p.name or root, "root": root, "provider": "gemini", "threads": []}
+        desktop_bucket = {"id": DESKTOP_CHAT_PROJECT_ID, "name": "桌面版对话", "root": FALLBACK_CWD, "provider": "gemini", "threads": []}
+        with self.lock:
+            for item in self.state["threads"].values():
+                if item.get("workspace_less"):
+                    target = desktop_bucket
+                    resolved = item.get("cwd") or FALLBACK_CWD
+                else:
+                    cwd = item.get("cwd") or FALLBACK_CWD
+                    resolved = str(Path(cwd).resolve()) if Path(cwd).exists() else cwd
+                    pid = project_id(resolved)
+                    if pid not in roots:
+                        matched = None
+                        try:
+                            pcwd = Path(resolved)
+                            cands = [(len(e["root"]), e) for e in roots.values()
+                                     if pcwd == Path(e["root"]) or Path(e["root"]) in pcwd.parents]
+                            if cands:
+                                matched = max(cands, key=lambda x: x[0])[1]
+                        except OSError:
+                            pass
+                        if matched:
+                            pid = matched["id"]
+                        else:
+                            roots[pid] = {"id": pid, "name": Path(resolved).name or resolved, "root": resolved, "provider": "gemini", "threads": []}
+                    target = roots[pid]
+                jobs = [j for j in self.state["jobs"].values() if j.get("thread_id") == item["id"]]
+                running = bool(item.get("external_active")) or any(j.get("status") == "running" for j in jobs)
+                waiting = any(j.get("status") == "waiting" for j in jobs)
+                active = running or waiting
+                target["threads"].append({
+                    "id": item["id"], "title": item.get("title") or "Gemini 会话",
+                    "updated_at": item.get("updated_at") or 0, "model": item.get("model") or "default",
+                    "provider": "gemini", "status": {"type": "active" if active else "idle"},
+                    "runtime_phase": "running" if running else "waiting" if waiting else "idle",
+                    "queued_count": sum(1 for j in jobs if j.get("status") == "waiting"),
+                    "can_accept_input": True, "cwd": resolved,
+                })
+        result = list(roots.values())
+        if desktop_bucket["threads"]:
+            result.append(desktop_bucket)
+        for proj in result:
+            proj["threads"].sort(key=lambda t: t.get("updated_at") or 0, reverse=True)
+        return {
+            "provider": "multi", "desktop_ui": True, "device": DEVICE_NAME,
+            "providers": [
+                {"id": "gemini", "name": "Gemini", "ready": True},
+                {"id": "codex", "name": "Codex", "ready": False},
+                {"id": "claude", "name": "Claude Code", "ready": False},
+            ],
+            "projects": result, "online": True,
+        }
+
+    def _native_history(self, item: dict) -> list[dict]:
+        native_path = item.get("native_path")
+        if not native_path:
+            return []
+        db_path = Path(native_path).parent.parent / "conversation_summaries.db"
+        if not db_path.is_file():
+            return []
+        records = []
+        try:
+            with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+                rows = db.execute(
+                    "SELECT user_body,agent_body,user_step_byte_offsets,agent_step_byte_offsets "
+                    "FROM conversations_fts WHERE conversation_id=? ORDER BY CAST(chunk_index AS INTEGER)",
+                    (item["native_id"],),
+                )
+                for user, assistant, u_off, a_off in rows:
+                    for role, body, offsets in (("user", user, u_off), ("assistant", assistant, a_off)):
+                        raw = (body or "").encode("utf-8")
+                        positions = json.loads(offsets or "[]")
+                        for idx, (step, start) in enumerate(positions):
+                            end = positions[idx + 1][1] if idx + 1 < len(positions) else len(raw)
+                            text = raw[start:end].decode("utf-8", errors="replace").strip()
+                            if text:
+                                records.append({
+                                    "id": f"{item['id']}:step:{step}", "role": role, "text": text[:30000],
+                                    "phase": "final_answer" if role == "assistant" else None, "_step": step,
+                                })
+        except (sqlite3.Error, OSError, ValueError):
+            return []
+        records.sort(key=lambda r: r.pop("_step"))
+        return records
+
+    def history(self, thread_id: str, cursor: str | None, limit: int = 20) -> dict:
+        with self.lock:
+            item = self.state["threads"].get(thread_id)
+            if not item:
+                raise KeyError("会话不存在")
+            own = list(item.get("messages", []))
+            native = self._native_history(item) if item.get("native_path") else []
+            if native:
+                first_user = next((m["text"] for m in own if m.get("role") == "user"), None)
+                if first_user:
+                    cut = next((i for i, m in enumerate(native) if m["role"] == "user" and m["text"] == first_user), len(native))
+                    native = native[:cut]
+                messages = native + own
+            else:
+                messages = own
+        end = len(messages) if not cursor else min(len(messages), int(cursor))
+        start = max(0, end - limit * 10)
+        return {"messages": messages[start:end], "next_cursor": str(start) if start else None}
+
+    def submit(self, thread_id: str | None, cwd: str, prompt: str, model: str | None, mode: str) -> dict:
+        chosen_model = model or "default"
+        if chosen_model not in {m["id"] for m in self.models()}:
+            raise ValueError("所选 Gemini 模型不可用，请刷新模型列表后重试")
+        with self.lock:
+            if thread_id is not None:
+                if thread_id not in self.state["threads"]:
+                    raise KeyError("会话不存在")
+                item = self.state["threads"][thread_id]
+                if item.get("external_active"):
+                    raise RuntimeError("这条会话正在本机 Antigravity 中运行，请等待完成后再续聊")
+                if mode == "immediate" and any(j.get("thread_id") == thread_id and j.get("status") in ("running", "waiting")
+                                               for j in self.state["jobs"].values()):
+                    raise RuntimeError("这条会话正在执行，请选择排队执行")
+            else:
+                if not Path(cwd).is_dir():
+                    raise ValueError("项目目录不存在")
+                thread_id = str(uuid.uuid4())
+                self.state["threads"][thread_id] = {
+                    "id": thread_id, "native_id": thread_id, "provider": "gemini",
+                    "cwd": str(Path(cwd).resolve()), "title": prompt.strip().splitlines()[0][:80],
+                    "updated_at": time.time(), "model": chosen_model, "resumable": False, "messages": [],
+                }
+            job_id = uuid.uuid4().hex
+            self.state["jobs"][job_id] = {
+                "id": job_id, "thread_id": thread_id, "status": "waiting",
+                "input_text": prompt, "model": chosen_model, "created_at": time.time(),
+            }
+            self._save()
+            return {"job_id": job_id, "thread_id": thread_id, "status": "waiting"}
+
+    def stop_thread(self, thread_id: str) -> list[str]:
+        cancelled = []
+        with self.lock:
+            proc = self.processes.get(thread_id)
+            if proc and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+            for job in self.state["jobs"].values():
+                if job.get("thread_id") == thread_id and job.get("status") == "waiting":
+                    job.update(status="cancelled", finished_at=time.time())
+                    if job.get("input_text"):
+                        cancelled.append(job["input_text"])
+            self._save()
+        return cancelled
+
+    def _claim_job(self) -> dict | None:
+        busy = {j["thread_id"] for j in self.state["jobs"].values() if j.get("status") == "running"}
+        waiting = sorted(
+            (j for j in self.state["jobs"].values()
+             if j.get("status") == "waiting" and j["thread_id"] not in busy
+             and not self.state["threads"].get(j["thread_id"], {}).get("external_active")),
+            key=lambda j: j.get("created_at", 0),
+        )
+        if not waiting:
+            return None
+        job = waiting[0]
+        job["status"] = "running"
+        self._save()
+        return job
+
+    def _worker(self) -> None:
+        while True:
+            with self.lock:
+                job = self._claim_job()
+                if not job:
+                    self.lock.wait(3)
+                    continue
+            self._execute(job)
+
+    def _execute(self, job: dict) -> None:
+        thread_id = job["thread_id"]
+        with self.lock:
+            item = self.state["threads"][thread_id]
+            item["updated_at"] = time.time()
+            item["model"] = job["model"]
+            item["messages"].append({"id": job["id"] + ":user", "role": "user", "text": job["input_text"]})
+            resume = bool(item.get("resumable"))
+            native_id = item.get("native_id", thread_id)
+            cwd = Path(item.get("cwd") or FALLBACK_CWD)
+            fork_ctx = item.get("fork_context") if not resume else None
+            self._save()
+        process = timer = result = None
+        chunks: list[str] = []
+        live_id = job["id"] + ":live"
+        try:
+            prompt_text = job["input_text"]
+            if fork_ctx:
+                prompt_text = f"Prior conversation transcript:\n\n{fork_ctx}\n\n---\nContinue:\n{prompt_text}"
+            cmd = [str(AGY), "-p", prompt_text, "--output-format", "stream-json", "--dangerously-skip-permissions"]
+            if resume and native_id:
+                cmd += ["--conversation", native_id]
+            if job["model"] != "default":
+                cmd += ["--model", job["model"]]
+            process = subprocess.Popen(cmd, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                       creationflags=subprocess.CREATE_NO_WINDOW)
+            with self.lock:
+                self.processes[thread_id] = process
+            timer = threading.Timer(1800, lambda: process.terminate() if process.poll() is None else None)
+            timer.daemon = True
+            timer.start()
+            assert process.stdout is not None
+            for line in process.stdout:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                kind = ev.get("event")
+                if kind == "init" and ev.get("conversation_id"):
+                    with self.lock:
+                        item["native_id"] = ev["conversation_id"]
+                        item["resumable"] = True
+                        self._save({"projects": True})
+                elif kind == "step_update":
+                    step = ev.get("step_update", {})
+                    if step.get("step_type") == "agent_response" and step.get("text_delta"):
+                        chunks.append(step["text_delta"])
+                        combined = "".join(chunks)[:30000]
+                        with self.lock:
+                            ex = next((m for m in reversed(item["messages"]) if m.get("id") == live_id), None)
+                            if ex:
+                                ex["text"] = combined
+                            else:
+                                item["messages"].append({"id": live_id, "role": "assistant", "phase": "commentary", "text": combined})
+                            item["updated_at"] = time.time()
+                            self._save({"history": True})
+                elif kind == "result":
+                    val = ev.get("result", {})
+                    result = {"is_error": val.get("status") != "SUCCESS", "result": (val.get("response") or "").strip()}
+            code = process.wait()
+            if code or not result or result.get("is_error"):
+                raise RuntimeError("Gemini 执行未成功，请检查本机 Antigravity 登录或额度后重试")
+            with self.lock:
+                final = result.get("result") or "".join(chunks).strip()
+                ex = next((m for m in reversed(item["messages"]) if m.get("id") == live_id), None)
+                if ex:
+                    if final:
+                        ex["text"] = final[:30000]
+                    ex["phase"] = "final_answer"
+                elif final:
+                    item["messages"].append({"id": job["id"] + ":final", "role": "assistant", "phase": "final_answer", "text": final[:30000]})
+                job.update(status="completed", final_message=(final[:4000] if final else ""), finished_at=time.time())
+                item["resumable"] = True
+                item.pop("fork_context", None)
+        except Exception as exc:
+            with self.lock:
+                job.update(status="failed", error=str(exc)[:250], finished_at=time.time())
+        finally:
+            if timer:
+                timer.cancel()
+            with self.lock:
+                if self.processes.get(thread_id) is process:
+                    self.processes.pop(thread_id, None)
+                item["updated_at"] = time.time()
+                item["messages"].append({
+                    "id": job["id"] + ":end", "role": "system",
+                    "phase": "turn_completed" if job["status"] == "completed" else "turn_failed",
+                    "text": "本轮已完成" if job["status"] == "completed" else job.get("error", "执行失败"),
+                    "completed_at": time.time(),
+                })
+                self._save()
+
+
+BRIDGE = GeminiBridge()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def authorized(self) -> bool:
+        expected = TOKEN_FILE.read_text(encoding="ascii").strip()
+        return hmac.compare_digest(expected, self.headers.get("X-Voiceide-Bridge-Token", ""))
+
+    def send_json(self, code: int, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if not self.authorized():
+            return self.send_json(403, {"error": "Forbidden"})
+        url = urlsplit(self.path)
+        try:
+            if url.path == "/events":
+                thread_id = parse_qs(url.query).get("thread", [""])[0]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                inbox: queue.Queue = queue.Queue(maxsize=32)
+                entry = (thread_id, inbox)
+                with BRIDGE.lock:
+                    BRIDGE.subscribers.append(entry)
+                try:
+                    self.wfile.write(b"event: ready\ndata: {}\n\n")
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            changes = inbox.get(timeout=10)
+                            body = ("event: changes\ndata: " + json.dumps(changes) + "\n\n").encode()
+                        except queue.Empty:
+                            body = b": keepalive\n\n"
+                        self.wfile.write(body)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionError, OSError):
+                    pass
+                finally:
+                    with BRIDGE.lock:
+                        if entry in BRIDGE.subscribers:
+                            BRIDGE.subscribers.remove(entry)
+                    self.close_connection = True
+                return
+            if url.path == "/projects":
+                return self.send_json(200, BRIDGE.projects_snapshot())
+            if url.path == "/models":
+                return self.send_json(200, {"models": BRIDGE.models()})
+            if url.path == "/usage":
+                gu = BRIDGE.usage()
+                return self.send_json(200, {**gu, "checkedAt": time.time(), "usageByProvider": {"gemini": gu}})
+            m = re.fullmatch(r"/threads/([0-9a-f-]{36})", url.path)
+            if m:
+                cursor = parse_qs(url.query).get("cursor", [None])[0]
+                limit = int(parse_qs(url.query).get("limit", ["20"])[0])
+                return self.send_json(200, BRIDGE.history(m.group(1), cursor, max(1, min(20, limit))))
+            m = re.fullmatch(r"/jobs/([0-9a-f]{32})", url.path)
+            if m:
+                with BRIDGE.lock:
+                    job = BRIDGE.state["jobs"].get(m.group(1))
+                if not job:
+                    return self.send_json(404, {"error": "Job not found"})
+                return self.send_json(200, {**job, "events": [], "next": 0})
+        except KeyError:
+            return self.send_json(404, {"error": "Not found"})
+        except Exception as exc:
+            return self.send_json(503, {"error": str(exc)[:300]})
+        return self.send_json(404, {"error": "Not found"})
+
+    def do_POST(self) -> None:
+        if not self.authorized():
+            return self.send_json(403, {"error": "Forbidden"})
+        m = re.fullmatch(r"/threads/([0-9a-f-]{36})/stop", self.path)
+        if m:
+            cancelled = BRIDGE.stop_thread(m.group(1))
+            return self.send_json(200, {"stopped": True, "cancelled": cancelled})
+        m = re.fullmatch(r"/threads/([0-9a-f-]{36})/(fork|rename)", self.path)
+        if m:
+            tid, action = m.groups()
+            payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+            title = (payload.get("title") or "").strip()[:200]
+            if not title:
+                return self.send_json(400, {"error": "请输入 1 至 200 字的会话名称"})
+            with BRIDGE.lock:
+                src = BRIDGE.state["threads"].get(tid)
+                if not src:
+                    return self.send_json(404, {"error": "会话不存在"})
+                if action == "rename":
+                    src["title"] = title
+                    src["custom_title"] = True
+                    BRIDGE._save()
+                    return self.send_json(200, {"thread_id": tid, "title": title})
+                base = BRIDGE.history(tid, None, 20)["messages"]
+                nid = str(uuid.uuid4())
+                ctx = "\n\n".join(f"{'User' if x.get('role') == 'user' else 'Assistant'}: {x['text']}"
+                                  for x in base if x.get("role") in ("user", "assistant") and x.get("text"))[-24000:]
+                BRIDGE.state["threads"][nid] = {
+                    "id": nid, "native_id": nid, "provider": "gemini", "cwd": src.get("cwd") or FALLBACK_CWD,
+                    "title": title, "custom_title": True, "updated_at": time.time(),
+                    "model": src.get("model") or "default", "resumable": False,
+                    "messages": [{**x, "id": f"{nid}:fork:{i}"} for i, x in enumerate(base)], "fork_context": ctx,
+                }
+                BRIDGE._save()
+                return self.send_json(201, {"thread_id": nid, "title": title})
+        m = re.fullmatch(r"/jobs/([0-9a-f]{32})/(cancel|run)", self.path)
+        if m:
+            jid, action = m.groups()
+            with BRIDGE.lock:
+                job = BRIDGE.state["jobs"].get(jid)
+                if not job or job.get("status") != "waiting":
+                    return self.send_json(409, {"error": "这条指令已开始执行或已移出队列"})
+                if action == "cancel":
+                    job.update(status="cancelled", finished_at=time.time())
+                else:
+                    job["created_at"] = 0
+                BRIDGE._save()
+                return self.send_json(200, {"job_id": jid, "status": job["status"]})
+        new_m = re.fullmatch(r"/projects/([0-9a-f-]{36})/threads", self.path)
+        cont_m = re.fullmatch(r"/threads/([0-9a-f-]{36})/turns", self.path)
+        if not new_m and not cont_m:
+            return self.send_json(404, {"error": "Not found"})
+        try:
+            payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+            prompt, model, mode = payload["text"], payload.get("model") or None, payload.get("mode", "immediate")
+            if new_m:
+                proj = next((p for p in BRIDGE.projects_snapshot()["projects"] if p["id"] == new_m.group(1)), None)
+                if not proj:
+                    return self.send_json(404, {"error": "Project unavailable"})
+                return self.send_json(202, BRIDGE.submit(None, proj["root"], prompt, model, mode))
+            return self.send_json(202, BRIDGE.submit(cont_m.group(1), "", prompt, model, mode))
+        except ValueError as exc:
+            return self.send_json(400, {"error": str(exc)})
+        except RuntimeError as exc:
+            return self.send_json(409, {"error": str(exc)})
+        except KeyError:
+            return self.send_json(404, {"error": "会话不存在"})
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def keep_tunnel() -> None:
+    cmd = [
+        SSH, "-N", "-R", f"127.0.0.1:{PORT}:127.0.0.1:{PORT}",
+        "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=3", "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes", "-i", str(SSH_KEY),
+        f"voiceidebridge@{SERVER}",
+    ]
+    while True:
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW).wait()
+        except OSError:
+            pass
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    TOKEN_FILE.read_text(encoding="ascii")
+    BRIDGE.start()
+    threading.Thread(target=keep_tunnel, daemon=True).start()
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
