@@ -7,6 +7,7 @@ from pathlib import Path
 import queue
 import re
 import signal
+import shlex
 import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -249,6 +250,57 @@ def model_catalog():
     return result + (native_sessions.models() if MULTI else []) + (gemini_models() if GEMINI else [])
 
 
+def gemini_cli_resume(item):
+    """Use the actual agy id, not the web thread id; quote the machine's paths for a shell."""
+    native_id = item.get('native_id')
+    binary = CONFIG.get('gemini')
+    if (item.get('provider') != 'gemini' or item.get('desktop_only') or not item.get('resumable')
+            or not binary or not isinstance(native_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', native_id)):
+        return None
+    if not (native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE / 'conversations' / (native_id + '.db')).is_file():
+        return None
+    cwd = item.get('cwd', str(ROOT))
+    return {'session_id': native_id,
+            'command': 'cd -- ' + shlex.quote(cwd) + ' && ' + shlex.quote(binary) + ' --conversation ' + shlex.quote(native_id)}
+
+
+def recover_gemini_continuations():
+    """Recover pre-continued_from links from our generated handoff, never from a title guess. Called under LOCK."""
+    sources = {str(native_sessions.antigravity_transcript_path(item)): item
+               for item in STATE['threads'].values()
+               if item.get('provider') == 'gemini' and item.get('desktop_only') and item.get('native_path')}
+    prompts = {}
+    for job in STATE['jobs'].values():
+        prompts.setdefault(job['thread_id'], []).append(job.get('input_text', ''))
+    changed = set()
+    for item in STATE['threads'].values():
+        if item.get('provider') != 'gemini' or item.get('desktop_only') or item.get('continued_from'):
+            continue
+        candidates = set()
+        texts = prompts.get(item['id'], []) + [m.get('text', '') for m in item.get('messages', []) if m.get('role') == 'user']
+        for text in texts:
+            if not text.startswith('【接续说明】这是从 Antigravity（VS Code）会话「') or native_sessions.HANDOFF_SEPARATOR not in text:
+                continue
+            header = text.split(native_sessions.HANDOFF_SEPARATOR, 1)[0]
+            match = re.search(r'^原会话的完整记录在本机文件 (.+?)（JSONL', header, re.M)
+            source = sources.get(match.group(1)) if match else None
+            if source and source.get('cwd') == item.get('cwd'):
+                candidates.add(source['id'])
+        if len(candidates) == 1:
+            item['continued_from'] = candidates.pop()
+            changed.add(item['id'])
+    return changed
+
+
+def latest_gemini_continuation(source):
+    pending = {job['thread_id'] for job in STATE['jobs'].values() if job['status'] in ('running', 'waiting')}
+    candidates = [item for item in STATE['threads'].values()
+                  if item.get('continued_from') == source['id'] and item.get('provider') == 'gemini'
+                  and not item.get('desktop_only') and item.get('cwd') == source.get('cwd') and not thread_gone(item)
+                  and (item.get('resumable') or item['id'] in pending)]
+    return max(candidates, key=lambda item: item.get('updated_at', 0), default=None)
+
+
 def snapshot():
     projects = catalog()
     jobs_by_thread = {}
@@ -271,6 +323,9 @@ def snapshot():
             thread['continued_from'] = item['continued_from']  # the desktop-app conversation this web session carries on
         if provider == 'gemini':
             thread['history_rev'] = native_sessions.GEMINI_HISTORY_REV
+            resume_info = gemini_cli_resume(item)
+            if resume_info:
+                thread['cli_resume'] = resume_info
         # Running in a terminal or editor on this machine: submit() turns away even a queued reply.
         if item.get('external_active'):
             thread['external_active'] = True
@@ -349,6 +404,7 @@ def refresh_native():
                 changed_threads.add(thread_id)
                 if item.get('native_path'):
                     dropped_paths.append(item['native_path'])
+        changed_threads.update(recover_gemini_continuations())
         if changed_threads:
             save({'projects': True, 'history': True}, thread_ids=changed_threads)
     # Outside LOCK: closing waits for any read of that session in progress.
@@ -535,6 +591,11 @@ def submit(thread_id, payload, project=None):
                 raise ValueError('要接续的会话不存在或不属于这个项目')
             if source.get('external_active'):
                 raise RuntimeError('桌面端正在运行，等它结束后再在网页继续')  # two agents in one folder at once
+            recover_gemini_continuations()
+            continuation = latest_gemini_continuation(source)
+            if continuation:
+                # Old pages and simultaneous requests also reuse the established native session.
+                return submit(continuation['id'], {**payload, 'mode': 'queue'})
             draft = text
             text = native_sessions.gemini_handoff_context(source) + native_sessions.HANDOFF_SEPARATOR + text
             title = ('接续：' + (source.get('title') or 'Gemini 会话'))[:80]
