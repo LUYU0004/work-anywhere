@@ -1,0 +1,168 @@
+import base64
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import urllib.error
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services' / 'api'))
+import push
+
+
+def unb64(text):
+    return base64.urlsafe_b64decode(text + '=' * (-len(text) % 4))
+
+
+SUB = {'endpoint': 'https://fcm.googleapis.com/fcm/send/abc', 'keys': {'p256dh': 'BPk', 'auth': 'xyz'}}
+
+
+class VapidTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / 'push' / 'vapid.json'
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_the_signature_verifies_with_a_standard_library(self):
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+        vapid = push.Vapid(self.path)
+        header = vapid.header('https://web.push.apple.com/QGuQ/abc', now=1_000_000)
+        self.assertTrue(header.startswith('vapid t=') and header.endswith(', k=' + vapid.public))
+        token = header[len('vapid t='):header.index(',')]
+        head, claims, signature = token.split('.')
+        self.assertEqual(json.loads(unb64(head)), {'typ': 'JWT', 'alg': 'ES256'})
+        self.assertEqual(json.loads(unb64(claims)), {'aud': 'https://web.push.apple.com', 'exp': 1_000_000 + 12 * 3600, 'sub': push.CONTACT})
+        raw = unb64(signature)
+        self.assertEqual(len(raw), 64)
+        key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), unb64(vapid.public))
+        der = encode_dss_signature(int.from_bytes(raw[:32], 'big'), int.from_bytes(raw[32:], 'big'))
+        key.verify(der, (head + '.' + claims).encode(), ec.ECDSA(hashes.SHA256()))  # raises if wrong
+        with self.assertRaises(InvalidSignature):
+            key.verify(der, (head + '.x' + claims).encode(), ec.ECDSA(hashes.SHA256()))
+        # The public key is the private key's: the same point a standard library derives.
+        private = ec.derive_private_key(vapid.private, ec.SECP256R1())
+        from cryptography.hazmat.primitives import serialization
+        self.assertEqual(private.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint),
+                         unb64(vapid.public))
+
+    def test_the_key_is_made_once_and_kept_private(self):
+        first = push.Vapid(self.path).public
+        self.assertEqual(push.Vapid(self.path).public, first)
+        self.assertEqual(oct(self.path.stat().st_mode & 0o777), '0o600')
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = push.PushStore(Path(self.dir.name) / 'push')
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_subscriptions_per_login(self):
+        self.assertEqual(self.store.logins(), [])
+        self.store.add('jonty', SUB)
+        self.store.add('jonty', SUB)  # the same device again replaces itself
+        self.store.add('jonty', {**SUB, 'endpoint': 'https://updates.push.services.mozilla.com/wpush/v2/x'})
+        self.assertEqual([s['endpoint'] for s in self.store.subscriptions('jonty')],
+                         [SUB['endpoint'], 'https://updates.push.services.mozilla.com/wpush/v2/x'])
+        self.assertEqual(self.store.logins(), ['jonty'])
+        self.assertEqual(self.store.subscriptions('admin'), [])
+        for n in range(push.MAX_SUBSCRIPTIONS + 3):
+            self.store.add('many', {**SUB, 'endpoint': f'https://fcm.googleapis.com/fcm/send/{n}'})
+        self.assertEqual(len(self.store.subscriptions('many')), push.MAX_SUBSCRIPTIONS)
+        self.store.remove('jonty', SUB['endpoint'])
+        self.assertEqual(len(self.store.subscriptions('jonty')), 1)
+
+    def test_notices_wait_for_their_device_and_are_taken_once(self):
+        self.store.queue('jonty', SUB['endpoint'], {'id': 1})
+        self.store.queue('jonty', SUB['endpoint'], {'id': 2})
+        self.assertEqual(self.store.take('jonty', 'https://other'), [])
+        self.assertEqual(self.store.take('admin', SUB['endpoint']), [], 'another login never sees them')
+        self.assertEqual(self.store.take('jonty', SUB['endpoint']), [{'id': 1}, {'id': 2}])
+        self.assertEqual(self.store.take('jonty', SUB['endpoint']), [])
+
+    def test_only_https_subscriptions_with_keys(self):
+        self.assertEqual(push.valid_subscription({**SUB, 'extra': 1}), SUB)
+        for bad in [None, {}, {**SUB, 'endpoint': 'http://x'}, {**SUB, 'keys': {}}, {**SUB, 'keys': {'p256dh': 1, 'auth': 'a'}}]:
+            self.assertIsNone(push.valid_subscription(bad))
+
+
+def thread(tid, phase='idle', approvals=0, title='修复登录', provider='claude'):
+    return {'id': tid, 'title': title, 'provider': provider, 'runtime_phase': phase, 'status': {'type': 'active' if phase != 'idle' else 'idle'},
+            **({'approvals_pending': approvals} if approvals else {})}
+
+
+class NotifierTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = push.PushStore(Path(self.dir.name) / 'push')
+        self.vapid = push.Vapid(Path(self.dir.name) / 'push' / 'vapid.json')
+        self.listings = {'217': {'projects': [{'provider': 'claude', 'threads': [thread('t1', 'running'), thread('t2')]}],
+                                 'relays': [{'id': '130', 'label': '130'}]},
+                         '217/130': {'projects': [{'provider': 'codex', 'threads': [thread('t3', 'running', provider='codex', title='训练')]}]}}
+        self.sent, self.status = [], 201
+        def fetch(machine, path):
+            listing = self.listings.get(machine['id'])
+            return (200, json.loads(json.dumps(listing))) if listing else (503, {})
+        def urlopen(request, timeout):
+            self.sent.append(request)
+            if self.status >= 400:
+                raise urllib.error.HTTPError(request.full_url, self.status, 'gone', {}, None)
+            class Response:
+                status = self.status
+                def __enter__(self): return self
+                def __exit__(self, *a): pass
+            return Response()
+        machines = lambda login: [{'id': '217', 'label': '217', 'base': 'http://127.0.0.1:18998', 'token_file': Path('/x')}] if login == 'jonty' else []
+        self.notifier = push.Notifier(self.store, self.vapid, machines, fetch, urlopen=urlopen)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_nothing_is_watched_without_a_subscription(self):
+        self.notifier.poll()
+        self.assertEqual(self.notifier.seen, {})
+
+    def test_waiting_for_approval_and_finishing_ping_every_device(self):
+        self.store.add('jonty', SUB)
+        self.store.add('jonty', {**SUB, 'endpoint': 'https://web.push.apple.com/abc'})
+        self.notifier.poll()
+        self.assertEqual(self.sent, [], 'the first look is the baseline')
+        self.listings['217']['projects'][0]['threads'][0] = thread('t1', 'running', approvals=1)
+        self.listings['217/130']['projects'][0]['threads'][0] = thread('t3', 'idle', provider='codex', title='训练')
+        self.notifier.poll()
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(all(r.get_method() == 'POST' and r.data == b'' and r.headers['Authorization'].startswith('vapid t=') for r in self.sent))
+        self.assertEqual(self.sent[0].headers['Ttl'], '3600')
+        notices = self.store.take('jonty', SUB['endpoint'])
+        self.assertEqual([(n['kind'], n['title'], n['body'], n['thread'], n['machine']) for n in notices],
+                         [('approval', '需要你批准', '217 · Claude · 修复登录', 't1', '217'), ('finished', '任务已结束', '130 · Codex · 训练', 't3', '217/130')])
+        self.assertEqual(len(self.store.take('jonty', 'https://web.push.apple.com/abc')), 2, 'each device gets its own copy')
+        self.notifier.poll()
+        self.assertEqual(len(self.sent), 2, 'nothing new, no ping')
+
+    def test_a_gone_device_is_dropped_and_an_unanswered_look_waits(self):
+        self.store.add('jonty', SUB)
+        self.notifier.poll()
+        self.listings['217']['projects'][0]['threads'][0] = thread('t1', 'idle')
+        self.status = 410
+        self.notifier.poll()
+        self.assertEqual(self.store.subscriptions('jonty'), [])
+        # A machine that does not answer keeps the old baseline instead of reporting everything as new later.
+        self.store.add('jonty', SUB)
+        self.status = 201
+        saved = self.listings.pop('217')
+        self.notifier.poll()
+        self.listings['217'] = saved
+        self.notifier.poll()
+        self.assertEqual(len(self.sent), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

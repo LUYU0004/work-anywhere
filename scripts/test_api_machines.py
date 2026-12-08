@@ -73,7 +73,7 @@ class MachineRoutingTests(unittest.TestCase):
         self.b217, self.b218 = FakeBridge('217', self.token217), FakeBridge('218', self.token218)
         self.workspaces = root / 'workspaces.json'
         self.use({'jontyhuang': {'machines': [self.machine('217'), self.machine('218')]}})
-        with patch.dict(os.environ, VOICEIDE_WORKSPACES=str(self.workspaces)):
+        with patch.dict(os.environ, VOICEIDE_WORKSPACES=str(self.workspaces), VOICEIDE_PREFERENCES=str(root / 'preferences')):
             spec = importlib.util.spec_from_file_location('api_machines_test', ROOT / 'services/api/app.py')
             self.app = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(self.app)
@@ -242,6 +242,32 @@ class MachineRoutingTests(unittest.TestCase):
         self.assertEqual(self.call_json(f'/api/codex/threads/{THREAD}/approvals/req-1?machine=218', {'decision': 'yes'}), (400, {'error': '无效的批准结果'}))
         self.assertEqual(self.call(f'/api/codex/threads/{THREAD}/approvals/a%2Fb?machine=218', {'decision': 'allow'})[0], 404)
         self.assertEqual(len(self.b218.seen), 1, 'nothing invalid reaches the bridge')
+
+    def test_phone_notifications_routes(self):
+        api = f'http://127.0.0.1:{self.api.server_address[1]}'
+        def get(path):
+            request = urllib.request.Request(api + path, headers={'X-WorkAnywhere-User': 'jontyhuang'})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, dict(response.headers), response.read().decode()
+        status, headers, body = get('/sw.js')
+        self.assertEqual((status, headers['Content-Type'], headers['Service-Worker-Allowed']), (200, 'application/javascript; charset=utf-8', '/'))
+        self.assertIn("addEventListener('push'", body)
+        status, headers, body = get('/manifest.webmanifest')
+        self.assertEqual((json.loads(body)['display'], json.loads(body)['start_url']), ('standalone', '/'))
+        key = self.call_json('/api/push/key')[1]['publicKey']
+        self.assertEqual(len(key), 87, 'an uncompressed P-256 point, base64url')
+        self.assertEqual(self.call_json('/api/push/key')[1]['publicKey'], key, 'the same key every time')
+        sub = {'endpoint': 'https://fcm.googleapis.com/fcm/send/abc', 'keys': {'p256dh': 'BPk', 'auth': 'xyz'}}
+        self.assertEqual(self.call_json('/api/push/subscribe', {'subscription': {'endpoint': 'http://x'}})[0], 400)
+        self.assertEqual(self.call_json('/api/push/subscribe', {'subscription': sub}), (200, {'ok': True}))
+        self.assertEqual(self.app.Handler.push_store.subscriptions('jontyhuang')[0]['endpoint'], sub['endpoint'])
+        self.app.Handler.push_store.queue('jontyhuang', sub['endpoint'], {'id': 'n1', 'title': '需要你批准'})
+        notices = '/api/push/notices?endpoint=' + urllib.parse.quote(sub['endpoint'], safe='')
+        self.assertEqual(self.call_json(notices, user='someone-else')[0], 401)
+        self.assertEqual(self.call_json(notices)[1], {'notices': [{'id': 'n1', 'title': '需要你批准'}]})
+        self.assertEqual(self.call_json(notices)[1], {'notices': []}, 'taken once')
+        self.assertEqual(self.call_json('/api/push/unsubscribe', {'endpoint': sub['endpoint']}), (200, {'ok': True}))
+        self.assertEqual(self.app.Handler.push_store.subscriptions('jontyhuang'), [])
 
     def test_unknown_or_malformed_machine_is_404_with_the_list(self):
         listing = [{'id': '217', 'label': '217'}, {'id': '218', 'label': '218'}]

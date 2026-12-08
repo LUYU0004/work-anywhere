@@ -15,6 +15,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from project_archive import ArchiveFull, ArchiveStore
+from push import Notifier, PushMixin, PushStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
 from meetings import MeetingMixin
@@ -105,10 +106,13 @@ def known_task(task_id: str) -> bool:
     )
 
 
-class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
+class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
     archive_store = ArchiveStore(PREFERENCES)
+    # Phone notifications: each login's devices, and the key the push services check (made on first use).
+    push_store = PushStore(PREFERENCES / "push")
+    push_key_path = PREFERENCES / "push" / "vapid.json"
 
     @staticmethod
     def lookup_workspace(user):
@@ -253,6 +257,8 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
         if self.auth_get(path):
             return
         if not self.allow_request(path):
+            return
+        if self.push_get(path):
             return
         if self.meeting_get(path, ROOT):
             return
@@ -437,6 +443,8 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
         if not self.allow_request(urlsplit(self.path).path):
             return
         path = urlsplit(self.path).path
+        if self.push_post(path):
+            return
         if path == "/api/draft/rewrite":
             return self.rewrite_draft()
         if self.meeting_post(path, self.dispatch_meeting):
@@ -609,5 +617,19 @@ class ApiHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def push_machines(login):
+    entry = Handler.lookup_workspace(login)
+    return workspace_machines(entry) if entry else []
+
+
+def push_fetch(machine, path):
+    return bridge_request(path, base=machine["base"], token_file=machine["token_file"])
+
+
 if __name__ == "__main__":
+    try:
+        notifier = Notifier(Handler.push_store, Handler.push_vapid(), push_machines, push_fetch)
+        threading.Thread(target=notifier.run, daemon=True).start()
+    except OSError as error:  # the API works on without phone notifications
+        print("push notifications off:", error, file=sys.stderr)
     ApiHTTPServer((HOST, PORT), Handler).serve_forever()

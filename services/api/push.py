@@ -1,0 +1,373 @@
+"""Phone notifications (Web Push) for sessions that need the user: a step to approve, or a task that finished.
+
+The cloud keeps each login's push subscriptions, looks at that login's machines every POLL_SECONDS, and pings the
+browser's push service when something new needs the user. The ping carries no payload (so nothing has to be
+encrypted and no text leaves this server); the service worker then reads the notices from /api/push/notices.
+The push service only learns a VAPID signature, made here with P-256 in plain Python (no third-party packages on
+the cloud).
+"""
+import base64
+import hashlib
+import json
+import os
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+POLL_SECONDS = 20
+MAX_SUBSCRIPTIONS = 10
+MAX_NOTICES = 10
+CONTACT = "mailto:admin@oridock.com"
+
+# NIST P-256
+P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+A = P - 3
+N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+G = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+     0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+
+
+def b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    (x1, y1), (x2, y2) = p1, p2
+    if x1 == x2:
+        if (y1 + y2) % P == 0:
+            return None
+        slope = (3 * x1 * x1 + A) * pow(2 * y1, -1, P) % P
+    else:
+        slope = (y2 - y1) * pow(x2 - x1, -1, P) % P
+    x3 = (slope * slope - x1 - x2) % P
+    return x3, (slope * (x1 - x3) - y1) % P
+
+
+def _mul(k, point=G):
+    result = None
+    while k:
+        if k & 1:
+            result = _add(result, point)
+        point = _add(point, point)
+        k >>= 1
+    return result
+
+
+def public_bytes(private):
+    x, y = _mul(private)
+    return b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big")
+
+
+def sign(private, message):
+    """ECDSA P-256 / SHA-256, as JWS ES256 wants it: r || s, 32 bytes each."""
+    digest = int.from_bytes(hashlib.sha256(message).digest(), "big")
+    while True:
+        k = secrets.randbelow(N - 1) + 1
+        r = _mul(k)[0] % N
+        if not r:
+            continue
+        s = pow(k, -1, N) * (digest + r * private) % N
+        if s:
+            return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+class Vapid:
+    """This server's VAPID key pair, made once and kept with the subscriptions."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        try:
+            self.private = int(json.loads(self.path.read_text())["private"], 16)
+        except (OSError, ValueError, KeyError, TypeError):
+            self.private = secrets.randbelow(N - 1) + 1
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as stream:
+                json.dump({"private": format(self.private, "x")}, stream)
+        self.public = b64url(public_bytes(self.private))
+
+    def header(self, endpoint, now=None):
+        parts = urllib.parse.urlsplit(endpoint)
+        claims = {"aud": f"{parts.scheme}://{parts.netloc}", "exp": int((now or time.time()) + 12 * 3600), "sub": CONTACT}
+        signing_input = (b64url(json.dumps({"typ": "JWT", "alg": "ES256"}).encode()) + "." +
+                         b64url(json.dumps(claims).encode())).encode("ascii")
+        token = signing_input.decode("ascii") + "." + b64url(sign(self.private, signing_input))
+        return f"vapid t={token}, k={self.public}"
+
+
+def endpoint_key(endpoint):
+    return hashlib.sha256(endpoint.encode("utf-8")).hexdigest()[:24]
+
+
+def valid_subscription(value):
+    if not isinstance(value, dict):
+        return None
+    endpoint, keys = value.get("endpoint"), value.get("keys")
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://") or len(endpoint) > 1000:
+        return None
+    if not isinstance(keys, dict) or not all(isinstance(keys.get(k), str) and 0 < len(keys[k]) < 200 for k in ("p256dh", "auth")):
+        return None
+    return {"endpoint": endpoint, "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]}}
+
+
+class PushStore:
+    """Subscriptions per login (a JSON file each, like the archive), and the notices waiting for each device."""
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.lock = threading.Lock()
+        self.notices = {}  # (login, endpoint key) -> [notice, ...]
+
+    def path(self, login):
+        return self.directory / (hashlib.sha256(login.encode("utf-8")).hexdigest()[:32] + ".json")
+
+    def read(self, login):
+        try:
+            data = json.loads(self.path(login).read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) and isinstance(data.get("subscriptions"), list) else {"login": login, "subscriptions": []}
+        except (OSError, ValueError):
+            return {"login": login, "subscriptions": []}
+
+    def write(self, login, data):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        temporary = self.path(login).with_suffix(".tmp")
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            json.dump(data, stream)
+        temporary.replace(self.path(login))
+
+    def subscriptions(self, login):
+        with self.lock:
+            return list(self.read(login)["subscriptions"])
+
+    def logins(self):
+        with self.lock:
+            found = []
+            for path in self.directory.glob("*.json"):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(data, dict) and isinstance(data.get("login"), str) and data.get("subscriptions"):
+                    found.append(data["login"])
+            return found
+
+    def add(self, login, subscription):
+        with self.lock:
+            data = self.read(login)
+            kept = [s for s in data["subscriptions"] if s.get("endpoint") != subscription["endpoint"]]
+            data["subscriptions"] = (kept + [{**subscription, "added_at": time.time()}])[-MAX_SUBSCRIPTIONS:]
+            data["login"] = login
+            self.write(login, data)
+
+    def remove(self, login, endpoint):
+        with self.lock:
+            data = self.read(login)
+            kept = [s for s in data["subscriptions"] if s.get("endpoint") != endpoint]
+            if len(kept) != len(data["subscriptions"]):
+                data["subscriptions"] = kept
+                self.write(login, data)
+            self.notices.pop((login, endpoint_key(endpoint)), None)
+
+    def queue(self, login, endpoint, notice):
+        with self.lock:
+            waiting = self.notices.setdefault((login, endpoint_key(endpoint)), [])
+            waiting.append(notice)
+            del waiting[:-MAX_NOTICES]
+
+    def take(self, login, endpoint):
+        with self.lock:
+            return self.notices.pop((login, endpoint_key(endpoint)), [])
+
+
+def send(vapid, subscription, urlopen=urllib.request.urlopen):
+    """Ping one device. Returns the push service's status; 404/410 mean the subscription is gone."""
+    request = urllib.request.Request(subscription["endpoint"], data=b"", method="POST", headers={
+        "TTL": "3600", "Urgency": "high", "Content-Length": "0", "Authorization": vapid.header(subscription["endpoint"])})
+    try:
+        with urlopen(request, timeout=15) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+    except (OSError, ValueError):
+        return 0
+
+
+TOOL_NAMES = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
+
+
+def changes(before, after):
+    """Notices for what changed between two looks at one login's sessions ({key: thread info}).
+
+    A turn that starts waiting for approval (or waits for more) asks for the user; a running turn that stopped
+    running has finished. The first look only sets the baseline."""
+    found = []
+    for key, now in after.items():
+        then = before.get(key)
+        if then is None:
+            continue
+        name = " · ".join(part for part in (now["machine_label"], TOOL_NAMES.get(now["provider"], ""), now["title"]) if part)
+        if now["approvals"] > then["approvals"]:
+            found.append({"kind": "approval", "title": "需要你批准", "body": name})
+        elif then["phase"] in ("running", "waiting") and now["phase"] == "idle" and not now["approvals"]:
+            found.append({"kind": "finished", "title": "任务已结束", "body": name})
+        else:
+            continue
+        found[-1].update(id=secrets.token_hex(6), thread=now["thread"], machine=now["machine"], at=time.time())
+    return found
+
+
+def sessions(listing, machine_id, machine_label):
+    """What a machine's /projects says about each session, keyed by machine and session."""
+    found = {}
+    for project in listing.get("projects") or []:
+        for thread in project.get("threads") or [] if isinstance(project, dict) else []:
+            if not isinstance(thread, dict) or not isinstance(thread.get("id"), str):
+                continue
+            found[machine_id + "|" + thread["id"]] = {
+                "thread": thread["id"], "machine": machine_id, "machine_label": machine_label,
+                "title": str(thread.get("title") or "")[:80], "provider": thread.get("provider") or project.get("provider") or "",
+                "phase": thread.get("runtime_phase") or ("running" if (thread.get("status") or {}).get("type") == "active" else "idle"),
+                "approvals": int(thread.get("approvals_pending") or 0)}
+    return found
+
+
+class Notifier:
+    """Every POLL_SECONDS, for each login with a subscription: read its machines (and the devices they relay), turn
+    changes into notices, queue them for each device and ping it."""
+
+    def __init__(self, store, vapid, machines_for, fetch, urlopen=urllib.request.urlopen, sleep=time.sleep):
+        self.store, self.vapid, self.machines_for, self.fetch = store, vapid, machines_for, fetch
+        self.urlopen, self.sleep = urlopen, sleep
+        self.seen = {}  # login -> {session key: info}
+
+    def look(self, login):
+        found = {}
+        for machine in self.machines_for(login):
+            code, listing = self.fetch(machine, "/projects")
+            if code != 200 or not isinstance(listing, dict):
+                return None  # a machine that did not answer: compare again once all have
+            found.update(sessions(listing, machine["id"], machine["label"]))
+            for relay in listing.get("relays") or []:
+                if isinstance(relay, dict) and isinstance(relay.get("id"), str):
+                    relayed = {**machine, "id": machine["id"] + "/" + relay["id"], "label": str(relay.get("label") or relay["id"]),
+                               "base": machine["base"] + "/relay/" + relay["id"]}
+                    code, inner = self.fetch(relayed, "/projects")
+                    if code == 200 and isinstance(inner, dict):
+                        found.update(sessions(inner, relayed["id"], relayed["label"]))
+        return found
+
+    def poll(self):
+        for login in self.store.logins():
+            now = self.look(login)
+            if now is None:
+                continue
+            notices = changes(self.seen.get(login, {}), now) if login in self.seen else []
+            self.seen[login] = now
+            for subscription in self.store.subscriptions(login) if notices else []:
+                for notice in notices:
+                    self.store.queue(login, subscription["endpoint"], notice)
+                if send(self.vapid, subscription, self.urlopen) in (404, 410):
+                    self.store.remove(login, subscription["endpoint"])
+
+    def run(self):
+        while True:
+            try:
+                self.poll()
+            except Exception:  # a bad answer from one machine must not stop the notifications
+                pass
+            self.sleep(POLL_SECONDS)
+
+
+SERVICE_WORKER = r"""// Work Anywhere: shows the notices the cloud has for this device when it is pinged, and opens the session on a tap.
+self.addEventListener('install',()=>self.skipWaiting());
+self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+self.addEventListener('push',event=>event.waitUntil((async()=>{
+  const subscription=await self.registration.pushManager.getSubscription();
+  let notices=[];
+  try{const response=await fetch('/api/push/notices?endpoint='+encodeURIComponent(subscription?subscription.endpoint:''),{credentials:'include',cache:'no-store'});if(response.ok)notices=(await response.json()).notices||[]}catch(error){}
+  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  if(windows.some(client=>client.visibilityState==='visible'))return;  // the page on screen shows it already
+  if(!notices.length)notices=[{id:'update',title:'Work Anywhere',body:'会话有新动态'}];
+  for(const notice of notices.slice(-3))await self.registration.showNotification(notice.title,{body:notice.body,tag:notice.id,renotify:true,data:{thread:notice.thread||'',machine:notice.machine||''}});
+})()));
+self.addEventListener('notificationclick',event=>{
+  event.notification.close();
+  const data=event.notification.data||{},query=data.thread?'?'+new URLSearchParams({thread:data.thread,machine:data.machine||''}):'';
+  event.waitUntil((async()=>{
+    const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    for(const client of windows){if('focus' in client){await client.focus();client.postMessage({type:'open-thread',thread:data.thread||'',machine:data.machine||''});return}}
+    await self.clients.openWindow('/'+query);
+  })());
+});
+"""
+
+MANIFEST = {"name": "Work Anywhere", "short_name": "Work Anywhere", "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#f0f4f9", "theme_color": "#f0f4f9", "lang": "zh-CN"}
+
+
+class PushMixin:
+    """The routes: the service worker and manifest, the server key, (un)subscribing a device, and its notices."""
+    push_store = None  # set by the app: a PushStore
+    push_key_path = None  # where the VAPID key lives
+    _push_vapid = None
+
+    @classmethod
+    def push_vapid(cls):
+        if cls._push_vapid is None:
+            cls._push_vapid = Vapid(cls.push_key_path)
+        return cls._push_vapid
+
+    def push_get(self, path):
+        if path == "/sw.js":
+            self._write_body(200, "application/javascript; charset=utf-8", SERVICE_WORKER.encode("utf-8"), "no-cache",
+                             [("Service-Worker-Allowed", "/")])
+        elif path == "/manifest.webmanifest":
+            self._write_body(200, "application/manifest+json; charset=utf-8", json.dumps(MANIFEST, ensure_ascii=False).encode("utf-8"), "no-cache")
+        elif path == "/api/push/key":
+            self.send_json(200, {"publicKey": self.push_vapid().public})
+        elif path == "/api/push/notices":
+            endpoint = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("endpoint", [""])[0]
+            self.send_json(200, {"notices": self.push_store.take(self.workspace()[0], endpoint) if endpoint else []})
+        else:
+            return False
+        return True
+
+    def push_post(self, path):
+        if path not in ("/api/push/subscribe", "/api/push/unsubscribe"):
+            return False
+        if self.headers.get("Origin") not in (None, self.allowed_origin):
+            self.send_json(403, {"error": "Invalid origin"})
+            return True
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            self.send_json(415, {"error": "JSON required"})
+            return True
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 4000:
+                raise ValueError("Invalid length")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("Invalid body")
+        except (ValueError, TypeError):
+            self.send_json(400, {"error": "Invalid request"})
+            return True
+        login = self.workspace()[0]
+        if path == "/api/push/subscribe":
+            subscription = valid_subscription(body.get("subscription"))
+            if subscription is None:
+                self.send_json(400, {"error": "无效的通知订阅"})
+                return True
+            self.push_store.add(login, subscription)
+        elif isinstance(body.get("endpoint"), str):
+            self.push_store.remove(login, body["endpoint"])
+        self.send_json(200, {"ok": True})
+        return True
