@@ -110,6 +110,7 @@ const SHOTS='/tmp/wa-newtitle-shots';
   assert.deepEqual(await page.evaluate(()=>Object.keys(trackedJobs)),[],'no job');
   assert.equal(await page.locator('#providerSwitch [aria-pressed="true"]').getAttribute('data-provider'),'codex','the page follows the session\'s tool');
   assert.equal(await page.inputValue('#modelSelect'),'gpt-test','the composer has the chosen model');
+  await settled();await page.screenshot({path:`${SHOTS}/session-${width}.png`});
   if(width<500)await page.click('#back');
   await page.waitForSelector(`#projects .thread[data-thread-id="${first}"]`);
   assert((await page.locator(`#projects .thread[data-thread-id="${first}"]`).innerText()).includes('整理交易日志'),'listed like any session');
