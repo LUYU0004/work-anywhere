@@ -3002,6 +3002,38 @@ class BridgeTests(unittest.TestCase):
                          [(40, {'decision': 'accept'}), (41, {'decision': 'acceptForSession'})])
         self.assertEqual(job['status'], 'completed')
 
+    def test_a_codex_subagent_file_change_request_shows_its_changes(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'edit', 'confirmed': True, 'permission': 'ask'}, {'provider': 'codex', 'root': str(b.ROOT)})
+        def replies(msg):
+            method = msg.get('method')
+            if method == 'initialize':
+                return [{'id': 1, 'result': {}}]
+            if method == 'thread/start':
+                return [{'id': 2, 'result': {'thread': {'id': 'main'}}}]
+            if method == 'turn/start':
+                # A subagent's events come under its own thread id.
+                return [{'id': 3, 'result': {'turn': {'id': 't1'}}},
+                        {'method': 'item/started', 'params': {'threadId': 'sub-1', 'item': {'id': 'f9', 'type': 'fileChange', 'changes': [{'path': 'b.py', 'diff': '-old\n+new'}]}}},
+                        {'id': 50, 'method': 'item/fileChange/requestApproval', 'params': {'threadId': 'sub-1', 'turnId': 'st', 'itemId': 'f9'}}]
+            if msg.get('id') == 50:
+                return [{'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
+            runner.start()
+            job = b.STATE['jobs'][new['job_id']]
+            self._until(lambda: job.get('approvals'))
+            card = b.public_approval(job['approvals'][0])
+            b.answer_approval(new['thread_id'], card['id'], 'deny')
+            runner.join(5)
+        self.assertEqual((card['kind'], card['path'], card['detail']), ('file', 'b.py', '-old\n+new'))
+        self.assertEqual(job['status'], 'completed')
+
     def test_codex_auto_review_and_full_access(self):
         b = self.bridge
         b.MULTI = True

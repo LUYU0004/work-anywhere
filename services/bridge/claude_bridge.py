@@ -1201,6 +1201,8 @@ def execute(job):
                     continue
                 method = event.get('method')
                 params = event.get('params') or {}
+                if method == 'item/started' and (params.get('item') or {}).get('type') == 'fileChange':
+                    codex_files[params['item'].get('id') or 'file'] = params['item']  # subagents ask about theirs too
                 if params.get('threadId') not in (None, codex_thread_id):
                     continue  # a subagent's events come on the same connection under its own thread id
                 if method in ('item/started', 'item/completed') and (params.get('item') or {}).get('type') == 'userMessage':
@@ -1219,7 +1221,6 @@ def execute(job):
                             emit_stream_delta(thread_id, msg_id, '$ ' + str(cmd).strip()[:1000] + '\n', phase='command', role='command')
                     elif stype == 'fileChange':
                         item_id = sitem.get('id') or 'file'
-                        codex_files[item_id] = sitem
                         msg_id = 'cmd:' + item_id  # the id its history row has
                         emit_stream_delta(thread_id, msg_id, native_sessions.format_tool_summary('fileChange', sitem), phase='command', role='command')
                 elif method == 'item/commandExecution/outputDelta':
