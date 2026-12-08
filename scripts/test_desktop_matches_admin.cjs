@@ -109,7 +109,7 @@ const ADMIN_LIVE='1c726df';
  await page.keyboard.press('Escape');await frames();
 
  // No 整理 in the composer, with or without text, idle or running; the row is the admin's (no fitting).
- const composer=()=>page.evaluate(()=>{const row=document.querySelector('.compose-actions'),tool=document.querySelector('#rewriteDraft');
+ const composer=()=>page.evaluate(()=>{const row=document.querySelector('#composerWrap .compose-actions'),tool=document.querySelector('#rewriteDraft');
   return {tool:!tool.classList.contains('hidden')||tool.getClientRects().length>0,fit:row.hasAttribute('data-fit'),send:document.querySelector('#send').textContent,stop:!document.querySelector('#stop').classList.contains('hidden')}});
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
  await page.fill('#reply','嗯那个首页再整理下');await frames();

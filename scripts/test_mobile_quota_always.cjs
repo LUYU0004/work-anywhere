@@ -69,7 +69,7 @@ const fresh=()=>({
   const said=(s,w,wDay='12月9日 12:00')=>'5 小时额度已用 '+s+'%，09:05 重置；周额度已用 '+w+'%，'+wDay+' 重置';
   const codexSaid=w=>'5 小时额度无此限制；周额度已用 '+w+'%，12月9日 12:00 重置';
   const shot=async name=>{if(!shots)return;await frames();await page.screenshot({path:path.join(shots,name+'-'+width+'.png')});
-   const box=await page.locator('.composer').boundingBox();if(box)await page.screenshot({path:path.join(shots,name+'-'+width+'-composer.png'),clip:{x:Math.max(0,box.x-4),y:Math.max(0,box.y-4),width:Math.min(width,box.width+8),height:box.height+8}})};
+   const box=await page.locator('#composerWrap .composer').boundingBox();if(box)await page.screenshot({path:path.join(shots,name+'-'+width+'-composer.png'),clip:{x:Math.max(0,box.x-4),y:Math.max(0,box.y-4),width:Math.min(width,box.width+8),height:box.height+8}})};
   const where=` at ${width}px`;
 
   // (b) Before the machine's first answer: 读取中, not an empty space.
@@ -155,7 +155,7 @@ const fresh=()=>({
    await switchTo('217');
    const narrow=async(w,n,text)=>{await page.setViewportSize({width:w,height:780});await open(n);await page.fill('#reply',text);await frames();await frames();
     return page.evaluate(()=>{const q=document.querySelector('#quota'),label=document.querySelector('#modelButtonLabel');
-     return {fit:document.querySelector('.compose-actions').dataset.fit,rings:[...q.querySelectorAll('.quota-ring')].filter(r=>r.getBoundingClientRect().width>0).length,
+     return {fit:document.querySelector('#composerWrap .compose-actions').dataset.fit,rings:[...q.querySelectorAll('.quota-ring')].filter(r=>r.getBoundingClientRect().width>0).length,
       text:q.innerText.trim(),cut:label.scrollWidth>label.clientWidth,page:document.documentElement.scrollWidth}})};
    for(const w of [390,375,360,340,320]){
     const seen=await narrow(w,2,'再加一个测试');

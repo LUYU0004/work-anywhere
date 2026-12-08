@@ -122,7 +122,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  // model name stays whole. A name too long to be whole even without the rings is cut either way: the rings stay.
  // Idle with an empty box, and running with text typed (整理, the stop button and 排队发送 all showing).
  const layout=(p=page)=>p.evaluate(()=>{
-  const row=document.querySelector('.compose-actions'),r=row.getBoundingClientRect(),label=document.querySelector('#modelButtonLabel');
+  const row=document.querySelector('#composerWrap .compose-actions'),r=row.getBoundingClientRect(),label=document.querySelector('#modelButtonLabel');
   const items=[...row.children].filter(e=>!e.classList.contains('compose-spacer')).map(e=>e.classList.contains('model-picker')?e.querySelector('#modelButton'):e)
    .filter(e=>e.getClientRects().length&&e.getBoundingClientRect().width>0).map(e=>({id:e.id,box:e.getBoundingClientRect()}));
   const overlaps=[];for(const [i,a] of items.entries())for(const b of items.slice(i+1))if(a.box.right>b.box.left+0.5&&b.box.right>a.box.left+0.5)overlaps.push(a.id+'/'+b.id);

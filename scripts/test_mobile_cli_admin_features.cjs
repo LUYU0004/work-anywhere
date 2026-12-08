@@ -94,7 +94,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 
  // Our composer stays: the two rings, the warning dot on the model button, 整理 with text, no 清空; its own spacing.
  await page.evaluate(()=>loadUsage(true));await page.waitForSelector('#quota .quota-item');await frames();
- assert.deepEqual(await page.evaluate(()=>{const button=document.querySelector('#modelButton'),row=document.querySelector('.compose-actions');
+ assert.deepEqual(await page.evaluate(()=>{const button=document.querySelector('#modelButton'),row=document.querySelector('#composerWrap .compose-actions');
   return [document.querySelectorAll('#quota .quota-item').length,button.classList.contains('quota-warning'),getComputedStyle(button,'::after').content,getComputedStyle(row).columnGap,getComputedStyle(row).justifyContent]}),
   [2,true,'""','4px','flex-end'],'two rings, the dot, the CLI row\'s spacing');
  assert.equal(await shown('#clear'),false,'no 清空 in the CLI composer');

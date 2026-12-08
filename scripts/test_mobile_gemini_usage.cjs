@@ -27,7 +27,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  });
  const setUsage=async payload=>{usage={usageByProvider:payload};await page.waitForFunction(()=>!usageBusy);await page.evaluate(()=>loadUsage(true));await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))};
  const view=()=>page.evaluate(()=>{
-  const box=document.querySelector('.usage-box'),note=box.querySelector('.usage-note');
+  const box=document.querySelector('#usageDetail'),note=box.querySelector('.usage-note');
   return {hidden:getComputedStyle(box).display==='none',title:box.title,rows:[...box.querySelectorAll('.usage-row')].map(row=>row.textContent.replace(/\s+/g,' ').trim()),
    note:note&&getComputedStyle(note).display!=="none"?note.textContent:null};
  });
@@ -71,7 +71,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
   await page.setViewportSize({width,height:844});
   await page.click('#modelButton');await page.locator('#modelMenu').evaluate(e=>Promise.all(e.getAnimations().map(a=>a.finished)));
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  const layout=await page.evaluate(()=>{const box=document.querySelector('.usage-box'),note=box.querySelector('.usage-note').getBoundingClientRect(),inner=box.getBoundingClientRect();
+  const layout=await page.evaluate(()=>{const box=document.querySelector('#usageDetail'),note=box.querySelector('.usage-note').getBoundingClientRect(),inner=box.getBoundingClientRect();
    const lines=[...box.querySelectorAll('.usage-row')].map(row=>{const spans=[...row.children].filter(e=>e.tagName==='SPAN').map(e=>e.getBoundingClientRect());return spans.length===3&&spans.every(r=>Math.abs(r.top-spans[0].top)<1&&r.height<24&&r.right<=inner.right)});
    return {lines,inside:note.left>=inner.left&&note.right<=inner.right,box:box.scrollWidth<=box.clientWidth,page:document.documentElement.scrollWidth}});
   assert.deepEqual(layout,{lines:[true,true,true,true],inside:true,box:true,page:width},`four rows on one line each and a long note wrapping inside the box at ${width}px`);

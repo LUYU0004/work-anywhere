@@ -55,7 +55,7 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
    page=await open({viewport:{width,height:768}});await openRunning(page);
    const sidebar=(await box(page,'.sidebar')).width,chat=(await box(page,'.chat')).width;
    assert.ok(sidebar>=300&&chat>=400,`at ${width}px the conversation keeps at least 400px (list ${sidebar}, chat ${chat})`);
-   const row=await page.evaluate(()=>{const actions=document.querySelector('.compose-actions'),send=document.getElementById('send').getBoundingClientRect(),c=actions.getBoundingClientRect();return {fits:actions.scrollWidth<=actions.clientWidth,send:send.right<=c.right+0.5&&send.width>0}});
+   const row=await page.evaluate(()=>{const actions=document.querySelector('#composerWrap .compose-actions'),send=document.getElementById('send').getBoundingClientRect(),c=actions.getBoundingClientRect();return {fits:actions.scrollWidth<=actions.clientWidth,send:send.right<=c.right+0.5&&send.width>0}});
    assert.deepEqual(row,{fits:true,send:true},`at ${width}px the composer row fits`);
    await page.context().close();
   }
