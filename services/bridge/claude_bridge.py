@@ -682,8 +682,16 @@ def submit(thread_id, payload, project=None):
         raise ValueError('任务内容为空或过长')
     provider = STATE['threads'].get(thread_id, {}).get('provider', 'claude') if thread_id else (project or {}).get('provider', 'claude')
     mode = payload.get('mode', 'immediate')
-    if model not in {m['id'] for m in model_catalog() if m['provider'] == provider} or mode not in ('immediate', 'queue', 'steer'):
+    available = {m['id']: m for m in model_catalog() if m['provider'] == provider}
+    if model not in available or mode not in ('immediate', 'queue', 'steer'):
         raise ValueError('无效模型或执行模式')
+    speed = payload.get('speed')
+    if speed is not None:
+        if provider != 'codex' or speed not in ('standard', 'fast'):
+            raise ValueError('无效的 Codex 速度')
+        candidates = available.values() if model == 'default' else [available[model]]
+        if speed == 'fast' and not any(m.get('fast_tier') for m in candidates):
+            raise ValueError('当前模型未提供 Fast，请选择其他模型或标准速度')
     if thread_id is not None and thread_id not in STATE['threads']:
         raise KeyError('会话不存在')
     permission = payload.get('permission') or (STATE['threads'][thread_id].get('permission', 'full') if thread_id else 'full')
@@ -703,7 +711,7 @@ def submit(thread_id, payload, project=None):
     if busy and mode == 'immediate':
         raise RuntimeError('这条会话正在执行，请选择排队执行')
     if busy and mode == 'steer':
-        steered = steer_running_job(thread_id, text, model)
+        steered = steer_running_job(thread_id, text, model, speed)
         if steered:
             return steered
     draft = None
@@ -737,13 +745,14 @@ def submit(thread_id, payload, project=None):
     sent_at = STATE['threads'][thread_id]['last_message_at'] = time.time()
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
                              'input_text': text, 'model': model, 'created_at': sent_at, 'permission': permission,
+                             **({'speed': speed} if speed else {}),
                              **({'draft_text': draft} if draft is not None else {})}
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     # A message meant for the running turn that could not go into it waits for the next turn instead, and says so.
     return {'job_id': job_id, 'thread_id': thread_id, 'status': 'waiting', **({'steer': 'queued'} if busy and mode == 'steer' else {})}
 
 
-def steer_running_job(thread_id, text, model):
+def steer_running_job(thread_id, text, model, speed=None):
     """Put a message into the thread's running turn, like typing while the CLI works; None when that turn cannot take it.
     Called under LOCK, and only records the message: `_deliver` writes it to the CLI afterwards, outside LOCK (see
     post_turn). Claude reads it from the stdin it keeps open; Codex gets turn/steer. agy runs every message it reads as
@@ -751,14 +760,16 @@ def steer_running_job(thread_id, text, model):
     took it (Claude replays it, Codex adds its userMessage item)."""
     running = next((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id and j['status'] == 'running'), None)
     handle = RUNNING.get(running['id']) if running and not running.get('cancel_requested') else None
-    if not handle or not handle.get('steer'):
+    # A steer cannot change an active turn’s service tier. Queue an explicit speed change.
+    if not handle or not handle.get('steer') or speed != running.get('speed'):
         return None
     # Claude records the message under the id it was sent with, so history finds this copy in the session file.
     message_id, steer = str(uuid.uuid4()), handle['steer']
     STATE['threads'][thread_id]['messages'].append({'id': message_id, 'role': 'user', 'text': text})
     item = STATE['threads'][thread_id]
     item['updated_at'] = item['last_message_at'] = time.time()
-    running.setdefault('steers', []).append({'id': message_id, 'text': text, 'model': model, 'at': time.time(), 'writing': True})
+    running.setdefault('steers', []).append({'id': message_id, 'text': text, 'model': model, 'at': time.time(), 'writing': True,
+                                             **({'speed': speed} if speed else {})})
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     return {'job_id': running['id'], 'thread_id': thread_id, 'status': 'steered', 'message_id': message_id,
             '_deliver': lambda: steer(text, message_id)}
@@ -824,7 +835,8 @@ def requeue_steer(job, message_id):
             break
     queued_id = uuid.uuid4().hex
     STATE['jobs'][queued_id] = {'id': queued_id, 'thread_id': job['thread_id'], 'status': 'waiting', 'input_text': record['text'],
-                                'model': record.get('model') or job['model'], 'created_at': record['at']}
+                                'model': record.get('model') or job['model'], 'created_at': record['at'],
+                                **({'speed': record['speed']} if record.get('speed') else {})}
     record['queued_as'] = queued_id
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={job['thread_id']})
 
@@ -986,6 +998,8 @@ def execute(job):
         if job.get('cancel_requested'):
             raise RuntimeError('已停止')
         if provider == 'codex':
+            if job.get('speed') and not native_sessions.codex_turn_speed_available():
+                raise RuntimeError('本机 Codex 版本不支持选择速度，请升级后重试')
             command = [native_sessions.codex_binary(), 'app-server', '--stdio']
         elif provider == 'gemini':
             # The prompt goes on stdin: command lines are readable by every user on a shared host.
@@ -1176,6 +1190,16 @@ def execute(job):
                     }
                     if job['model'] != 'default':
                         turn_params['model'] = job['model']
+                    if job.get('speed') == 'standard':
+                        turn_params['serviceTierForTurn'] = 'default'
+                    elif job.get('speed') == 'fast':
+                        # The native default and a resumed thread can resolve to different models.
+                        selected = event['result'].get('model') or job['model']
+                        tier = next((m.get('fast_tier') for m in native_sessions.models() if m['id'] == selected), None)
+                        if not tier:
+                            result = {'is_error': True, 'error': '当前模型未提供 Fast，请选择其他模型或标准速度'}
+                            break
+                        turn_params['serviceTierForTurn'] = tier
                     send_rpc({'id': 3, 'method': 'turn/start', 'params': turn_params})
                     continue
                 if event.get('id') == 3:
