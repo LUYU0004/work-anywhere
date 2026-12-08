@@ -117,6 +117,7 @@ class ThreadAndQueueActionTests(unittest.TestCase):
     def test_guards_like_the_other_actions(self):
         for path, payload in ((f"/api/codex/threads/{THREAD}/rename", {"title": "t"}),
                               (f"/api/codex/threads/{THREAD}/fork", {"title": "t"}),
+                              (f"/api/codex/threads/{THREAD}/delete", {}),
                               (f"/api/codex/jobs/{JOB}/cancel", {}), (f"/api/codex/jobs/{JOB}/run", {})):
             self.assertEqual(self.post(path, payload, Origin="https://evil.example")[0], 403, path)
             self.assertEqual(self.post(path, payload, **{"Content-Type": "text/plain"})[0], 415, path)
@@ -124,8 +125,8 @@ class ThreadAndQueueActionTests(unittest.TestCase):
             self.assertEqual(self.post(path, payload, user="mallory")[0], 401, path)
         self.assertEqual(FakeBridge.seen, [])
         # Malformed ids match no route.
-        for path in ("/api/codex/threads/not-a-thread/rename", f"/api/codex/threads/{THREAD}/delete",
-                     "/api/codex/jobs/" + "B" * 32 + "/cancel", "/api/codex/jobs/" + "b" * 31 + "/run",
+        for path in ("/api/codex/threads/not-a-thread/rename", "/api/codex/threads/not-a-thread/delete",
+                     f"/api/codex/threads/{THREAD}/archive", "/api/codex/jobs/" + "B" * 32 + "/cancel", "/api/codex/jobs/" + "b" * 31 + "/run",
                      f"/api/codex/jobs/{JOB}/delete"):
             self.assertEqual(self.post(path, {"title": "t"})[0], 404, path)
         self.assertEqual(FakeBridge.seen, [])

@@ -1,5 +1,6 @@
 """Single-project Claude Code bridge. Private loopback API, per-device token."""
 from collections import deque
+from contextlib import contextmanager
 import hmac
 import json
 import os
@@ -234,12 +235,94 @@ def project_id(provider, cwd):
     return PROJECT_ID if provider == 'claude' and cwd == str(ROOT) else str(uuid.uuid5(uuid.NAMESPACE_URL, provider + ':' + cwd))
 
 
+def project_component(name):
+    return (isinstance(name, str) and name and not name.startswith('.') and '/' not in name
+            and name.isprintable() and len(os.fsencode(name)) <= 255)
+
+
+@contextmanager
+def project_directory(path, ensure_workspace=False):
+    parts = path.split('/') if isinstance(path, str) and path else []
+    if not isinstance(path, str) or len(path) > 4096 or not all(map(project_component, parts)):
+        raise ValueError('请选择主目录下的有效文件夹')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(native_sessions.HOME, flags)
+    try:
+        if ensure_workspace:
+            try:
+                os.mkdir('workspace', mode=0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+        for name in parts:
+            child = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def project_children(path):
+    with project_directory(path) as fd, os.scandir(fd) as entries:
+        names = [entry.name for entry in entries
+                 if project_component(entry.name) and entry.is_dir(follow_symlinks=False)]
+    return sorted(names, key=lambda name: (name.casefold(), name))
+
+
+def managed_project_paths():
+    try:
+        paths = {'workspace/' + name for name in project_children('workspace')}
+    except OSError:
+        paths = set()
+    for path in STATE.get('project_paths', []):
+        try:
+            with project_directory(path):
+                paths.add(path)
+        except (OSError, ValueError):
+            continue
+    return paths
+
+
+def manage_project(payload):
+    action = payload.get('action')
+    with LOCK:
+        if action == 'create':
+            name = payload.get('name')
+            if not project_component(name) or name != name.strip():
+                raise ValueError('请输入有效的文件夹名称，首尾不能有空格')
+            with project_directory('workspace', ensure_workspace=True) as parent:
+                os.mkdir(name, mode=0o700, dir_fd=parent)
+            path = 'workspace/' + name
+            publish_changes({'projects': True})
+        elif action == 'add':
+            path = payload.get('path')
+            if not path:
+                raise ValueError('请选择要添加的文件夹')
+            with project_directory(path):
+                registered = STATE.get('project_paths', [])
+                if path not in registered and not (path.startswith('workspace/') and path.count('/') == 1):
+                    STATE['project_paths'] = [*registered, path]
+                    try:
+                        save({'projects': True})
+                    except OSError:
+                        STATE['project_paths'] = registered
+                        raise
+        else:
+            raise ValueError('未知的项目操作')
+        root = str(native_sessions.HOME / path)
+        return {'root': root, 'projects': [p for p in catalog().values() if p['root'] == root]}
+
+
 def catalog():
     roots = {('claude', str(ROOT))}
     if MULTI:
         roots.add(('codex', str(ROOT)))
     if GEMINI:
         roots.add(('gemini', str(ROOT)))
+    if MULTI:
+        providers = [provider for provider, _ in roots]
+        for path in managed_project_paths():
+            roots.update((provider, str(native_sessions.HOME / path)) for provider in providers)
     for entry in CONFIG.get('projects', []):
         root = native_sessions.allowed_root(entry.get('root'))
         if root and Path(root).is_dir():
@@ -370,7 +453,7 @@ def snapshot():
     signed_out = bool(GEMINI and GEMINI_ACCOUNT is not None and GEMINI_ACCOUNT.usage.get('signedOut'))
     gemini = {'id': 'gemini', 'name': 'Gemini · 待登录', 'ready': False, 'status': 'signed_out'} if signed_out else \
         {'id': 'gemini', 'name': 'Gemini', 'ready': GEMINI}
-    return {'provider': 'multi' if MULTI else 'claude', 'device': CONFIG['device_name'], 'online': True,
+    return {'provider': 'multi' if MULTI else 'claude', 'device': CONFIG['device_name'], 'online': True, 'can_manage_projects': MULTI,
             'providers': [{'id': 'claude', 'name': 'Claude Code', 'ready': True}, {'id': 'codex', 'name': 'Codex', 'ready': MULTI},
                           gemini], 'projects': list(projects.values()),
             **({'relays': RELAYS.listing()} if RELAYS.items else {})}
@@ -488,8 +571,15 @@ def active_thread_monitor():
 
 
 def native_monitor():
+    known_paths = None
     while True:
         try:
+            if MULTI:
+                with LOCK:
+                    paths = managed_project_paths()
+                if known_paths is not None and paths != known_paths:
+                    publish_changes({'projects': True})
+                known_paths = paths
             refresh_native()
         except Exception as exc:
             print('Native history refresh failed:', type(exc).__name__, flush=True)
@@ -1747,6 +1837,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/relay/'):
             return RELAYS.proxy(self, 'GET')
         url = urlsplit(self.path)
+        if MULTI and url.path == '/project-directories':
+            path = parse_qs(url.query).get('path', [''])[0]
+            try:
+                return self.send_json(200, {'path': path, 'directories': project_children(path)})
+            except ValueError as error:
+                return self.send_json(400, {'error': str(error)})
+            except OSError:
+                return self.send_json(404, {'error': '目录不存在或无法打开'})
         if url.path == '/relays':
             return self.send_json(200, {'relays': RELAYS.listing(detail=True)})
         if url.path == '/events':
@@ -1877,16 +1975,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.relay_settings()
         rename = re.fullmatch(r'/threads/([0-9a-f-]{36})/rename', self.path)
         cancel = re.fullmatch(r'/jobs/([0-9a-f]{32})/cancel', self.path)
-        if rename or cancel:
+        project_request = MULTI and self.path == '/projects'
+        if rename or cancel or project_request:
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 return self.send_json(415, {'error': 'JSON required'})
             try:
                 length = int(self.headers.get('Content-Length', '0'))
-                if not 1 <= length <= 4096:
+                if not 1 <= length <= (16384 if project_request else 4096):
                     raise ValueError('请求内容过长或为空')
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValueError('无效的请求内容')
+                if project_request:
+                    try:
+                        return self.send_json(200, manage_project(payload))
+                    except FileExistsError:
+                        return self.send_json(409, {'error': '这个名称已被占用。已有文件夹可以通过「添加已有项目」接入。'})
+                    except (FileNotFoundError, NotADirectoryError):
+                        return self.send_json(404, {'error': '目录不存在或无法打开'})
+                    except PermissionError:
+                        return self.send_json(403, {'error': '当前账号没有这个目录的访问权限'})
+                    except OSError:
+                        return self.send_json(500, {'error': '无法保存项目，请检查目录权限和磁盘空间'})
                 result = rename_thread(rename[1], payload.get('title')) if rename else cancel_waiting_job(cancel[1])
             except KeyError:
                 return self.send_json(404, {'error': '会话或排队指令不存在'})
