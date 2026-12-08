@@ -215,7 +215,8 @@ def changes(before, after):
         if then is None:
             continue
         name = " · ".join(part for part in (now["machine_label"], TOOL_NAMES.get(now["provider"], ""), now["title"]) if part)
-        if now["approvals"] > then["approvals"]:
+        newer = now["approval_at"] is not None and then["approval_at"] is not None and now["approval_at"] > then["approval_at"]
+        if now["approvals"] > then["approvals"] or (now["approvals"] and newer):  # newer: one answered, the next asked
             found.append({"kind": "approval", "title": "需要你批准", "body": name})
         elif then["phase"] in ("running", "waiting") and now["phase"] == "idle" and not now["approvals"]:
             found.append({"kind": "finished", "title": "任务已结束", "body": name})
@@ -236,8 +237,14 @@ def sessions(listing, machine_id, machine_label):
                 "thread": thread["id"], "machine": machine_id, "machine_label": machine_label,
                 "title": str(thread.get("title") or "")[:80], "provider": thread.get("provider") or project.get("provider") or "",
                 "phase": thread.get("runtime_phase") or ("running" if (thread.get("status") or {}).get("type") == "active" else "idle"),
-                "approvals": int(thread.get("approvals_pending") or 0)}
+                "approvals": int(thread.get("approvals_pending") or 0), "approval_at": approval_at(thread)}
     return found
+
+
+def approval_at(thread):
+    """When the newest pending approval was asked (bridges since 2026-12-09 list it), or None."""
+    value = thread.get("approval_at")
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 class Notifier:

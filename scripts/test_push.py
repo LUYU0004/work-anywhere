@@ -228,5 +228,24 @@ class NotifierTest(unittest.TestCase):
         self.assertNotIn('jonty', self.notifier.seen)
 
 
+    def test_a_new_approval_is_told_when_the_pending_count_stays_the_same(self):
+        self.store.add('jonty', SUB)
+        first = self.listings['217']['projects'][0]['threads']
+        first[0] = {**thread('t1', 'running', approvals=1), 'approval_at': 1000.25}
+        self.notifier.poll()
+        first[0] = {**thread('t1', 'running', approvals=1), 'approval_at': 1030.5}  # A allowed, then B asked, within one look
+        self.notifier.poll()
+        self.assertEqual([(n['kind'], n['thread']) for n in self.store.take('jonty', SUB['endpoint'])], [('approval', 't1')])
+        self.notifier.poll()
+        self.assertEqual(len(self.sent), 1, 'the same pending approval is told once')
+        first[0] = {**thread('t1', 'running'), 'approval_at': None}  # B allowed: nothing to tell
+        self.notifier.poll()
+        self.assertEqual(len(self.sent), 1)
+        # A bridge without the field (or with a bad one) is still told by the count.
+        first[0] = {**thread('t1', 'running', approvals=1), 'approval_at': 'soon'}
+        self.notifier.poll()
+        self.assertEqual(len(self.sent), 2)
+
+
 if __name__ == '__main__':
     unittest.main()
