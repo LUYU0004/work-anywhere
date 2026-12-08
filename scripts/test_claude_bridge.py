@@ -1108,6 +1108,33 @@ class BridgeTests(unittest.TestCase):
         finally:
             b.unsubscribe_events(subscriber)
 
+    def test_a_worker_survives_an_error_outside_the_task_and_fails_that_task(self):
+        b = self.bridge
+        first, second = self.submit(text='one'), self.submit(text='two')
+        real_save, saves = b.save, []
+        def save(*args, **kwargs):
+            saves.append(1)
+            if len(saves) in (1, 3):  # claiming the first task, then the save that starts it: the disk is full
+                raise OSError(28, 'No space left on device')
+            return real_save(*args, **kwargs)
+        class Stop(BaseException):
+            pass
+        started = []
+        def popen(command, **kwargs):
+            started.append(command)
+            raise Stop()  # ends the worker once it has gone on to the second task
+        with patch.object(b, 'save', side_effect=save), patch.object(b.subprocess, 'Popen', side_effect=popen), \
+             patch.object(threading, 'excepthook', lambda args: None):
+            worker = threading.Thread(target=b.worker, daemon=True)
+            worker.start()
+            worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(b.STATE['jobs'][first['job_id']]['status'], 'failed')
+        self.assertTrue(b.STATE['jobs'][first['job_id']]['error'])
+        self.assertNotIn(first['job_id'], b.RUNNING)
+        self.assertEqual(len(started), 1, 'the worker went on to the next task')
+        self.assertIn('started_at', b.STATE['jobs'][second['job_id']])
+
     def test_claim_job_serializes_same_thread_and_runs_distinct_threads_concurrently(self):
         b = self.bridge
         first = self.submit()

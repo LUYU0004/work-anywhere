@@ -1766,7 +1766,11 @@ def claim_job():
         return None
     job = waiting[0]
     job['status'] = 'running'
-    save({'projects': True, 'jobs': True}, thread_ids={job['thread_id']})
+    try:
+        save({'projects': True, 'jobs': True}, thread_ids={job['thread_id']})
+    except Exception:
+        job['status'] = 'waiting'  # not started: a later claim takes it again
+        raise
     return job
 
 
@@ -1785,12 +1789,30 @@ def fail_interrupted_jobs():
 
 def worker():
     while True:
-        with LOCK:
-            job = claim_job()
-            if not job:
-                LOCK.wait(5)
+        job = None
+        try:
+            with LOCK:
+                job = claim_job()
+                if not job:
+                    LOCK.wait(5)
+                    continue
+            execute(job)
+        except Exception as exc:
+            # An error outside the task's own handling (saving the state on a full disk, say) must not end this
+            # worker for good, nor leave its task running forever.
+            print('Worker error:', type(exc).__name__, flush=True)
+            if job is None:
+                time.sleep(1)
                 continue
-        execute(job)
+            with LOCK:
+                RUNNING.pop(job['id'], None)
+                if job['status'] == 'running':
+                    job.update(status='failed', error='桥接内部出错，任务未完成，请重试')
+                try:
+                    settle_steers(job)
+                    save({'projects': True, 'jobs': True, 'history': True}, thread_ids={job['thread_id']})
+                except Exception:
+                    pass
 
 
 class BridgeHTTPServer(ThreadingHTTPServer):
