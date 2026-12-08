@@ -487,13 +487,15 @@ html[data-theme="classic"] #completedTasks .activity-heading{color:#505e49}
 
 #runningTasks,#completedTasks{border-radius:14px}
 
-/* CLI workspace: the 5-hour and weekly rings next to the model button (#quota); short of room the labels go, then the numbers, then the rings (fitComposerRow). The desktop workspace keeps the admin's weekly ring (#usage) above. */
+/* CLI workspace: the 5-hour and weekly rings next to the model button (#quota), or with no number a hollow ring and why (读取中, 未登录…); short of room the labels go, then the numbers, then the reason, then the rings draw closer and stack, and only last go (fitComposerRow). The desktop workspace keeps the admin's weekly ring (#usage) above. */
 .compose-actions .quota-inline{display:flex;align-items:center;gap:8px;flex:none;min-height:36px;margin:0;padding:4px 8px;border:0;border-radius:999px;background:transparent;color:var(--ink-2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
 :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .quota-inline:hover,.quota-inline[aria-expanded="true"]{background:var(--surface-hover)}.quota-inline:empty{display:none}
 .quota-item{display:inline-flex;align-items:center;gap:4px;color:var(--accent)}.quota-item.warning{color:var(--warn)}.quota-item.refilled,.quota-item.unlimited{color:var(--muted)}
 .quota-ring{width:16px;height:16px;flex:none;border-radius:50%;background:conic-gradient(currentColor var(--used,0%),var(--surface-strong) 0)}.quota-item.unlimited .quota-ring{box-sizing:border-box;background:none;border:1.5px dashed currentColor}
-.quota-label{color:var(--muted)}.quota-value{color:var(--ink-2)}.quota-failed{color:var(--warn)}.quota-item.warning .quota-value{color:var(--warn)}
+.quota-label{color:var(--muted)}.quota-value{color:var(--ink-2)}.quota-item.warning .quota-value{color:var(--warn)}
+.quota-note{display:inline-flex;align-items:center;gap:4px;color:var(--muted)}.quota-note .quota-ring{box-sizing:border-box;background:none;border:1.5px solid currentColor}
 .cli-mode:not(.desktop-multi) .compose-actions[data-fit~="labels"] .quota-label,.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-value{display:none}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="values"] .quota-inline{padding-left:4px;padding-right:4px}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="quota"] .quota-inline{display:none}
+.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="tight"] .quota-reason{display:none}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="snug"] .quota-inline{gap:2px;padding-left:0;padding-right:0}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="snug"] .quota-ring{width:14px;height:14px}.cli-mode:not(.desktop-multi) .compose-actions[data-fit~="stack"] .quota-inline{flex-direction:column;justify-content:center;padding-top:0;padding-bottom:0}
 
 .history,#messages,#live{gap:10px}
 .bubble .role{margin-bottom:3px;line-height:20px}
@@ -1033,7 +1035,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     configureProvider({provider:selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)});
   }
   function configureProvider(data){
-    agentName=providerNames[data.provider]||'Codex';if(usageData)renderUsage(usageData,data.provider);if(usageFailure!==null&&cliBridge())showUsageFailure();
+    agentName=providerNames[data.provider]||'Codex';showUsage(data.provider);
     document.title=cliMode()&&!selectedThread?'Work Anywhere':'Work Anywhere · '+agentName;if(cliMode()&&!$('shell').classList.contains('chat-open'))$('threadProject').textContent='从左侧打开一条会话';
     $('projects').setAttribute('aria-label',cliMode()?'项目和会话':agentName+' 项目和会话');
     $('newDialog').querySelector('h2').textContent=(cliMode()?'新建任务':'新建 '+agentName+' 任务')+(multiMachine()?' · '+machineLabel():'');$('newReview').textContent=cliMode()?'开始执行':'核对任务';$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode());
@@ -1548,7 +1550,8 @@ dialog:focus,dialog:focus-visible{outline:none}
     $('modelMenu').classList.remove('hidden');$('modelBackdrop').classList.remove('hidden');$('modelButton').setAttribute('aria-expanded','true');$('quota').setAttribute('aria-expanded','true');
     focusCheckedModel();
     void loadModels().then(()=>{if(modelMenuOpen()&&!$('modelOptions').contains(document.activeElement))focusCheckedModel()});
-    void loadUsage(cliBridge()&&usageFailure!==null);
+    // In the CLI workspace a failed read, or a quota with no number yet, is read again at once.
+    void loadUsage(cliBridge()&&(usageFailure!==null||!$('quota').querySelector('.quota-item')));
   }
   function closeModelMenu(focusButton){
     if(!modelMenuOpen())return;
@@ -1645,14 +1648,17 @@ dialog:focus,dialog:focus-visible{outline:none}
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   // In the CLI workspace, short of room in the composer's row, things give way in turn until the model name is whole: text first (the rings'
-  // 5h/周, then 整理 keeps only its icon), then the rings' numbers and the model button's caret; then the row tightens its
-  // gaps and paddings, and last the rings go. The full reading stays in the rings' accessible name and tooltip.
-  const composerFits=['','labels','labels tool','labels tool values','labels tool values caret','labels tool values caret tight','labels tool values caret tight quota'];
+  // 5h/周 or the reason why there are none, then 整理 keeps only its icon), then the rings' numbers and the model button's caret; then
+  // the row tightens its gaps and paddings, the bare rings draw closer and smaller (snug), then stand one above the other (stack), and
+  // last they go. A name too long to be whole even then is cut either way, so the rings stay. The full reading stays in the rings'
+  // accessible name and tooltip.
+  const composerFits=['','labels','labels tool','labels tool values','labels tool values caret','labels tool values caret tight','labels tool values caret tight snug','labels tool values caret tight snug stack','labels tool values caret tight snug stack quota'];
   function fitComposerRow(){
     const row=document.querySelector('.compose-actions'),label=$('modelButtonLabel');
     // The desktop workspace's row is the admin's, left as he laid it out.
     if(!cliBridge()){delete row.dataset.fit;return}
-    for(const fit of composerFits){row.dataset.fit=fit;if($('composeSpacer').getBoundingClientRect().width>=1||label.scrollWidth<=label.clientWidth)break}
+    for(const fit of composerFits){row.dataset.fit=fit;if($('composeSpacer').getBoundingClientRect().width>=1||label.scrollWidth<=label.clientWidth)return}
+    row.dataset.fit=composerFits[composerFits.length-2];
   }
   // The room left changes with the row's width (also when the composer first shows) and with what sits in it: the model name,
   // the rings, 整理/撤销, the stop button, 发送/排队发送. Refit on the next frame, outside the observers; fitting itself only touches data-fit.
@@ -1966,7 +1972,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     }
     $('usage').replaceChildren();$('usage').title='';
     // Next to the model: the tool's own 5-hour and weekly windows as small rings with what the menu rows say (已用 n%,
-    // 待更新, 无此限制). An extra group never stands in for them; with no number at all there are no rings.
+    // 待更新, 无此限制). An extra group never stands in for them; with no number at all their place says why.
     const main=numbered(limits.filter(limit=>!limit.extra)),rings=[],said=[];
     if(main.length)for(const [minutes,short,name] of [[300,'5h','5 小时额度'],[10080,'周','周额度']]){
       const win=main.find(window=>window.windowDurationMins===minutes),{refilled,used}=win?reading(win):{refilled:false,used:0};
@@ -1975,13 +1981,35 @@ dialog:focus,dialog:focus-visible{outline:none}
       item.querySelector('.quota-ring').style.setProperty('--used',Math.max(0,Math.min(100,used))+'%');
       rings.push(item);said.push(name+(!win?'无此限制':refilled?'待更新':'已用 '+used+'%'+(win.resetsAt?'，'+resetText(win.resetsAt):'')));
     }
-    usageSaid=said.join('；');$('quota').replaceChildren(...rings);if(rings.length)$('quota').setAttribute('aria-label',usageSaid);
-    usageNote(data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||''));
+    const note=data.reason||(data.stale?'额度为上次读取结果，刷新暂未成功':data.error||'');
+    if(rings.length){usageSaid=said.join('；');$('quota').replaceChildren(...rings);$('quota').setAttribute('aria-label',usageSaid);usageNote(note)}
+    else{
+      // No number for this tool: signed out, still being read on the computer (an error without the stale mark), a failed
+      // read, or nothing given at all (a tool missing from the answer). The short reason, the whole of it as the name.
+      const tool=providerNames[provider]||provider||'';
+      const [text,full]=data.signedOut?[tool+' 未登录',data.error||tool+' 未登录']:data.error&&!data.stale?['读取中',data.error]:data.error?['额度读取失败','额度读取失败：'+data.error]:['暂无额度数据',tool+' 暂无额度数据'];
+      usageSaid=full;quotaPlaceholder(text,full);usageNote(note,data.reason||'');
+    }
     // The model button's dot points at a window running low in the menu, the 5-hour one included.
     $('modelButton').classList.toggle('quota-warning',rows.some(row=>row.classList.contains('warning')));
   }
   // Why a read is old or missing: the menu box's tooltip, and a line after the reading in the rings' tooltip.
-  function usageNote(note){$('usageDetail').title=note;$('quota').title=[usageSaid,note].filter(Boolean).join('\n')}
+  function usageNote(note,quotaNote=note){$('usageDetail').title=note;$('quota').title=[usageSaid,quotaNote].filter((text,i,all)=>text&&all.indexOf(text)===i).join('\n')}
+  // CLI workspace: with no number to show, #quota keeps its place with a hollow ring and a short muted reason (读取中, Gemini 未登录,
+  // 额度读取失败, 暂无额度数据); it still opens the model menu, and its accessible name says the whole reason. Being all there is
+  // to read, the reason gives way later than numbers do: with the row's spare padding (fitComposerRow).
+  function quotaPlaceholder(text,name){
+    const item=document.createElement('span');item.className='quota-note';item.innerHTML='<span class="quota-ring"></span><span class="quota-reason"></span>';
+    item.lastChild.textContent=text;$('quota').replaceChildren(item);$('quota').setAttribute('aria-label',name);
+  }
+  // What the composer and the menu say for the tool on screen, from the machine's last answer; in the CLI workspace 读取中 before
+  // its first one. Opening a session, picking a tool and switching machines all come through here (configureProvider, useMachine).
+  function showUsage(provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)){
+    if(usageData)renderUsage(usageData,provider);
+    else if(cliBridge()){usageSaid='额度读取中';quotaPlaceholder('读取中',usageSaid);usageNote('');$('modelButton').classList.remove('quota-warning')}
+    else{$('quota').replaceChildren();$('quota').title=''}
+    if(usageFailure!==null&&cliBridge())showUsageFailure();
+  }
   // The desktop workspace: the admin's page as it is (ac922ec), the first account-wide weekly window as what is left,
   // next to the model; no rows in the model menu.
   function renderWeeklyUsage(payload,provider){
@@ -2010,21 +2038,27 @@ dialog:focus,dialog:focus-visible{outline:none}
   }
 
   let usageCheckedAt=0,usageBusy=false,usageSaid='',usageFailure=null;// the last read's error, null once a read works
+  // Each machine's last answer and failure, so coming back to a machine shows its quota at once while it is read again (useMachine).
+  // Keyed as machineKey does: the first machine's answer may come before the list names it.
+  const usageByMachine=new Map(),usageSlot=id=>!id||id===machines[0]?.id?'':id;let usageRetry=0,usageRetries=0;
   async function loadUsage(force=false){
     if(usageBusy||(!force&&Date.now()-usageCheckedAt<60000))return;
-    usageBusy=true;usageCheckedAt=Date.now();
+    usageBusy=true;usageCheckedAt=Date.now();clearTimeout(usageRetry);usageRetry=0;
+    // An answer that arrives at all belongs to this machine: a switch drops the old machine's read (error.stale).
+    const machine=usageSlot(currentMachine);
     try{
-      usageData=await api('/api/codex/usage');usageFailure=null;renderUsage(usageData);
-    }catch(error){if(!error.stale){usageFailure=error.message||'';if(cliBridge())showUsageFailure();else $('usage').title='额度暂时无法读取，点击刷新重试'}}finally{usageBusy=false}
+      usageData=await api('/api/codex/usage');usageFailure=null;usageByMachine.set(machine,{data:usageData,failure:null});renderUsage(usageData);
+      // A computer that was just started is still reading a tool's quota (an error without the stale mark, no limits yet): the
+      // CLI workspace asks again soon, a few times, instead of saying 读取中 until the next list change or menu.
+      const reading=Object.values(usageData.usageByProvider||{}).some(data=>data?.error&&!data.stale&&!data.rateLimits&&!Object.keys(data.rateLimitsByLimitId||{}).length);
+      usageRetries=reading?usageRetries+1:0;if(reading&&cliBridge()&&usageRetries<=8)usageRetry=setTimeout(()=>void loadUsage(true),15000);
+    }catch(error){if(!error.stale){usageFailure=error.message||'';usageByMachine.set(machine,{data:usageData,failure:usageFailure});if(cliBridge())showUsageFailure();else $('usage').title='额度暂时无法读取，点击刷新重试'}}finally{usageBusy=false}
   }
   // CLI workspace: a failed read shows where the quota does. With no reading yet the rings' place says 额度读取失败; old rings stay.
   // The model menu says it with the reason in a line (the tooltips too), and opening the menu reads again at once (openModelMenu).
   // The first read starts before the list says which workspace this is: configureProvider shows a failure that came first.
   function showUsageFailure(){
-    if(!$('quota').querySelector('.quota-item')){
-      const failed=document.createElement('span');failed.className='quota-failed';failed.textContent='额度读取失败';
-      usageSaid='';$('quota').replaceChildren(failed);$('quota').setAttribute('aria-label','额度读取失败，打开模型菜单重新读取');
-    }
+    if(!$('quota').querySelector('.quota-item')){usageSaid='';quotaPlaceholder('额度读取失败','额度读取失败，打开模型菜单重新读取')}
     const box=$('usageDetail'),line=document.createElement('div'),said='额度暂时无法读取'+(usageFailure?'：'+usageFailure:'');line.className='usage-note';
     line.textContent=(box.querySelector('.usage-row')?'（未能刷新）':'')+said;
     for(const note of box.querySelectorAll('.usage-note'))note.remove();box.append(line);
@@ -2076,7 +2110,9 @@ dialog:focus,dialog:focus-visible{outline:none}
     projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
     // The old machine's prefetch round and reopened session end here; stored sessions of every machine come back into memory, keyed by their UUIDs.
     prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;threadDbLoaded=loadStoredThreads();
-    usageData=null;usageCheckedAt=0;usageSaid='';$('usage').textContent='';$('usage').title='';$('quota').textContent='';$('quota').title='';$('usageDetail').textContent='';$('usageDetail').title='';
+    usageCheckedAt=0;clearTimeout(usageRetry);usageRetry=0;usageRetries=0;usageSaid='';$('usage').textContent='';$('usage').title='';$('quota').textContent='';$('quota').title='';$('usageDetail').textContent='';$('usageDetail').title='';
+    // The CLI workspace shows this machine's last reading (or failure) at once, else 读取中, until its own answer comes.
+    const kept=cliBridge()&&usageByMachine.get(usageSlot(id));usageData=kept?kept.data:null;usageFailure=kept?kept.failure:null;if(cliBridge())showUsage();
   }
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.

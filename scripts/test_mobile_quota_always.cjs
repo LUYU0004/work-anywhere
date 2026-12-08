@@ -62,7 +62,7 @@ const fresh=()=>({
   // What the composer shows: whether #quota is visible, its words (a narrow row may hide them: test_mobile_quota_chip.cjs), its
   // accessible name, how many rings, the model button's dot.
   const quota=()=>page.evaluate(()=>{const q=document.querySelector('#quota'),r=q.getBoundingClientRect();
-   return {shown:getComputedStyle(q).display!=='none'&&r.width>0&&r.height>0,text:[...q.querySelectorAll('.quota-label,.quota-value')].map(e=>e.textContent).join(' '),name:q.getAttribute('aria-label'),
+   return {shown:getComputedStyle(q).display!=='none'&&r.width>0&&r.height>0,text:[...q.querySelectorAll('.quota-label,.quota-value,.quota-reason')].map(e=>e.textContent).join(' '),name:q.getAttribute('aria-label'),
     rings:q.querySelectorAll('.quota-item').length,dot:document.querySelector('#modelButton').classList.contains('quota-warning')}});
   const reading=(text,name,dot=false)=>({shown:true,text,name,rings:2,dot});
   const none=(text,name)=>({shown:true,text,name,rings:0,dot:false});

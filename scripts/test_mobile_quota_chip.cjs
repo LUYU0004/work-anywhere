@@ -5,9 +5,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
 // short label and what the menu rows say: "5h 15%", "周 50%"; a window past its reset reads 待更新, one the tool doesn't
 // have 无此限制. Only the tool's own windows count: an extra group (agy's Claude/GPT models) never stands in for them.
 // 80% or more turns that ring orange, and the model button's dot warns when any window in the menu runs low. The full
-// reading is the accessible name and tooltip; tapping the rings opens the model menu with the details. Short of room the
-// text goes first (the rings' 5h/周, then 整理's label), then the numbers, the model button's caret, the row's spare
-// padding, and last the rings, so the model name is never cut.
+// reading is the accessible name and tooltip; tapping the rings opens the model menu with the details. With no number the
+// rings' place says why (暂无额度数据 here; every reason, machine switches and tools in test_mobile_quota_always.cjs). Short of
+// room the text goes first (the rings' 5h/周, then 整理's label), then the numbers, the model button's caret, the row's spare
+// padding; then the bare rings draw closer and smaller, then stack, and only last go, so the model name is never cut.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
@@ -79,9 +80,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.equal(await page.locator('#quota').getAttribute('aria-label'),'5 小时额度无此限制；周额度已用 10%，12月9日 12:00 重置');
  await setUsage(both(win(300,15,today)));
  assert.deepEqual((await rings()).items.map(i=>i.text),['5h 15%','周 无此限制']);
- // No numbers at all: no rings.
+ // No numbers at all: no rings, and their place says so.
+ const none=async()=>({...await rings(),text:await page.locator('#quota').innerText(),name:await page.locator('#quota').getAttribute('aria-label')});
  await setUsage(both(win(300,undefined),win(10080,undefined)));
- assert.equal((await rings()).shown,false,'no numbers, no rings');
+ assert.deepEqual(await none(),{shown:true,items:[],dot:false,text:'暂无额度数据',name:'Claude Code 暂无额度数据'},'no numbers: no rings, a muted reason');
 
  // Past its reset the window was refilled: 待更新 until the next read, as in the menu, empty and not warning.
  await setUsage(both(win(300,15,today),win(10080,95,past)));
@@ -97,7 +99,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await setUsage({rateLimitsByLimitId:{0:extra,1:{limitName:'Gemini',primary:win(300,10,today)}}});
  assert.deepEqual((await rings()).items.map(i=>i.text),['5h 10%','周 无此限制'],'no weekly window of its own: the extra group\'s does not stand in');
  await setUsage({rateLimitsByLimitId:{0:extra}});
- assert.equal((await rings()).shown,false,'only the extra group: no rings');
+ assert.deepEqual(await none(),{shown:true,items:[],dot:true,text:'暂无额度数据',name:'Claude Code 暂无额度数据'},'only the extra group: no rings of the tool\'s own (its 90% still warns on the model button)');
 
  // Why a read is old or missing follows the reading in the tooltip, and is the menu box's tooltip.
  await setUsage({...both(win(300,15,today),win(10080,50,later)),stale:true});
@@ -115,8 +117,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.keyboard.press('Escape');await page.locator('#modelMenu').waitFor({state:'hidden'});
  assert.equal(await page.locator('#quota').getAttribute('aria-expanded'),'false');
 
- // Short of room the labels go first (5h/周, then 整理's text), then the numbers, the caret, the spare padding, then the
- // rings; nothing overlaps and the model name stays whole.
+ // Short of room the labels go first (5h/周, then 整理's text), then the numbers, the caret, the spare padding, then the bare
+ // rings draw closer and smaller (snug) and stand one above the other (stack), and only then go; nothing overlaps and the
+ // model name stays whole. A name too long to be whole even without the rings is cut either way: the rings stay.
  // Idle with an empty box, and running with text typed (整理, the stop button and 排队发送 all showing).
  const layout=(p=page)=>p.evaluate(()=>{
   const row=document.querySelector('.compose-actions'),r=row.getBoundingClientRect(),label=document.querySelector('#modelButtonLabel');
@@ -139,7 +142,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await state(390,true),fits('labels tool values',390,bare),'390 running with text: the rings alone, 整理 an icon');
  assert.deepEqual(await state(360,false),fits('labels',360,values),'360: numbers only');
  assert.deepEqual(await state(320,false),fits('labels tool values',320,bare),'320: the rings alone');
- assert.deepEqual(await state(320,true),fits('labels tool values caret tight quota',320,[]),'320 running with text: 整理 an icon, no caret, a tighter row, and no rings');
+ assert.deepEqual(await state(320,true),fits('labels tool values caret tight snug',320,bare),'320 running with text: 整理 an icon, no caret, a tighter row, the bare rings closer together');
  assert.deepEqual(await state(390,false),fits('',390,full),'room again: labels and numbers come back');
  // With the labels gone the full reading is still the accessible name and tooltip.
  await state(360,false);
@@ -147,7 +150,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  // A longer model name in a tight row: the rings give way, the name stays whole.
  const named=async name=>{await page.evaluate(name=>{document.querySelector('#modelButtonLabel').textContent=name},name);await frames();await frames();const {fit,labelCut}=await layout();return {fit,labelCut,rings:(await rings()).items.map(i=>i.text||'○')}};
  assert.deepEqual(await named('Opus 5.5 · 1M context'),{fit:'labels tool values',labelCut:false,rings:bare},'a longer model name takes the room back: the rings alone');
- assert.deepEqual(await named('Opus 5.5 · 1M context · extended'),{fit:'labels tool values caret tight quota',labelCut:false,rings:[]},'longer still: the rings go too');
+ assert.deepEqual(await named('Opus 5.5 · 1M context · extended'),{fit:'labels tool values caret tight snug stack',labelCut:false,rings:bare},'longer still: the bare rings stand one above the other');
+ const stacked=await page.evaluate(()=>[...document.querySelectorAll('#quota .quota-ring')].map(ring=>{const r=ring.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width)]}));
+ assert.ok(stacked.length===2&&stacked[0][0]===stacked[1][0]&&stacked[1][1]>=stacked[0][1]+14&&stacked[0][2]===14,'one 14px ring above the other: '+JSON.stringify(stacked));
+ assert.deepEqual(await named('Opus 5.5 · 1M context · extended1'),{fit:'labels tool values caret tight snug stack quota',labelCut:false,rings:[]},'a little longer: only then the rings go');
+ assert.deepEqual(await named('Opus 5.5 · 1M context · extended thinking'),{fit:'labels tool values caret tight snug stack',labelCut:true,rings:bare},'too long to be whole even without them: cut either way, so the rings stay');
  assert.deepEqual(await named('Opus 5.5'),{fit:'labels',labelCut:false,rings:values},'and returns it');
 
  // Opened straight at 320: the composer appears after the quota is read, and the row still fits itself.
