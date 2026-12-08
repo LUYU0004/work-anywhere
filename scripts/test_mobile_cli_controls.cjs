@@ -68,7 +68,9 @@ const model={codex:['gpt-5.5','GPT-5.5'],claude:['claude-opus-4-6','Claude Opus 
  for(const provider of providers)for(const desktop of [false,true]){
   const {page,ctx}=await start({provider,desktop});
   for(const width of [320,390]){
-   await page.setViewportSize({width,height:844});await page.fill('#reply','这是我还没有发送的草稿');await page.waitForTimeout(120);
+   await page.setViewportSize({width,height:844});await page.fill('#reply','这是我还没有发送的草稿');
+   await page.waitForFunction(()=>document.querySelector('#reply').nextElementSibling.hasAttribute('data-compact'));
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
    const r=await layout(page);assert.equal(r.compact,true,JSON.stringify({provider,desktop,width,r}));assert.equal(r.cut,false,provider+' model at '+width);assert.deepEqual(r.overlaps,[]);assert.equal(r.inside,true,JSON.stringify({provider,desktop,width,r}));assert.equal(r.overflow,false);
    assert(r.hits.every(h=>h.w>=43.5&&h.h>=43.5),JSON.stringify(r.hits));
    assert.equal(await page.locator('#clear').isVisible(),false);

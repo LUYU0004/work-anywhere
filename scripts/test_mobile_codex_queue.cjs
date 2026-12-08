@@ -56,8 +56,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await page.waitForFunction(()=>document.querySelector('#threadActivity').textContent.includes('排队 2'));
   for(const width of [320,390,1280]){
    await page.setViewportSize({width,height:844});
-   const r=await strip.boundingBox(),input=await page.locator('#composerWrap .composer').boundingBox();
-   assert(r&&r.width<=width&&r.x>=0&&Math.abs(r.y+r.height-input.y)<2,'queue joins the composer at '+width);
+   // Read both boxes in one frame; ResizeObserver may refit the composer after a viewport change.
+   await page.waitForFunction(width=>{const r=document.querySelector('#queuedInstructions').getBoundingClientRect(),input=document.querySelector('#composerWrap .composer').getBoundingClientRect();return r.width>0&&r.width<=width&&r.x>=0&&Math.abs(r.bottom-input.top)<2},width);
    if(width===390)await page.screenshot({path:'artifacts/codex-queue-mobile.png'});
   }
   await open(other);await strip.waitFor({state:'hidden'});
