@@ -2572,7 +2572,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
       const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id],t.approvals_pending,t.approval_at])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=connectionLabel(data.device);setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
-      const prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0;
+      const prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0,prevApprovals=selectedThread?.approvals_pending||0;
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){
         selectedProject=found.project;selectedThread=found.thread;
@@ -2581,12 +2581,12 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         // ALWAYS sync its messages so a finished turn can never sit unrefreshed on screen.
         if($('shell').classList.contains('chat-open')){
           const nowUpdated=activityTime(found.thread),nowStatus=found.thread.status?.type;
-          if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)){
+          if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)||(found.thread.approvals_pending||0)!==prevApprovals){
             queueSync({history:true});
           }
         }
       }
-      renderActivity();refreshModelPicker();
+      renderActivity();refreshModelPicker();syncApprovalCards();
       if(changed||!background)renderSidebar();
       else if($('activityDialog').open)renderActivityPopup(true);
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();const early=bootHistory;bootHistory=null;await (early||loadHistory(false,true))}else await showThread(false)}
@@ -2708,6 +2708,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
           if(index===undefined){cachedById.set(item.id,cached.messages.length);cached.messages.push(item)}
           else cached.messages[index]=item;
         }
+        // A request the latest page no longer lists was answered (here or elsewhere) or its turn stopped or ended: it leaves
+        // the cache, so reopening the session cannot show it again; on screen only an answer given here stays.
+        const latest=new Set(data.messages.map(item=>item.id)),gone=cached.messages.filter(item=>item.role==='approval'&&!latest.has(item.id));
+        if(gone.length){cached.messages=cached.messages.filter(item=>!gone.includes(item));for(const item of gone){const node=existing.get(item.id);if(node&&!node.querySelector('.approval-card.answered'))node.remove()}changed=true}
         cached.updatedAt=listed;cacheThread(id,cached);storeThread(id);renderQuestions();markViewed(id);
         if(changed&&data.messages.some(item=>item.phase==='turn_completed'||item.phase==='turn_failed'||item.phase==='final_answer'))queueSync({projects:true});
         if(changed&&stickToBottom&&nearBottom)scrollToBottom(false);
@@ -3547,18 +3551,30 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       }
       card.append(actions,feedback);node.append(card);
     }
+    syncApprovalCards();
+  }
+  // Answers are offered only while the list says the session waits: answered elsewhere, stopped or ended, a card has no
+  // buttons until the next history read removes it.
+  function syncApprovalCards(){
+    const waiting=selectedThread?.approvals_pending>0;
+    for(const card of $('messages').querySelectorAll('.approval-card:not(.answered):not([data-busy])'))for(const button of card.querySelectorAll('button'))button.disabled=!waiting;
   }
   async function answerApproval(approvalId,decision,card){
     const thread=selectedThread?.id,machine=currentMachine,buttons=[...card.querySelectorAll('button')],feedback=card.querySelector('.approval-feedback');
     if(!thread)return;
     for(const button of buttons)button.disabled=true;
-    feedback.textContent='正在提交…';
+    card.dataset.busy='1';feedback.textContent='正在提交…';
     try{
       await api('/api/codex/threads/'+thread+'/approvals/'+encodeURIComponent(approvalId),{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision})});
       card.classList.add('answered');feedback.textContent=decision==='deny'?'已拒绝':decision==='allow_session'?'已允许（这一轮里同类操作不再问）':'已允许';
     }catch(error){
-      if(error.status===409){card.classList.add('answered');feedback.textContent=error.message}
-      else{for(const button of buttons)button.disabled=false;feedback.textContent='提交失败：'+error.message;return}
+      // Answered elsewhere or the turn is over: the request leaves the cache and its card becomes a short note.
+      if(error.status===409){
+        const node=card.closest('[data-message-id]'),cached=threadCache.get(thread);card.remove();
+        if(node)updateBubble(node,'system','这个请求已经处理过，或者这一轮已经结束');
+        if(cached&&node){cacheThread(thread,{...cached,messages:cached.messages.filter(item=>item.id!==node.dataset.messageId)});storeThread(thread)}
+      }
+      else{for(const button of buttons)button.disabled=false;delete card.dataset.busy;feedback.textContent='提交失败：'+error.message;return}
     }
     queueSync({history:true,projects:true});
   }
