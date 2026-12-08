@@ -29,6 +29,11 @@ const lists={
    requests.push({path,machine,method:route.request().method()});
    const name=machine||machines[0].id;
    if(!machines.some(m=>m.id===name))return route.fulfill({status:404,json:{error:'没有这台机器',machines}});
+   if(path==='/api/codex/machine-name'){
+    const {label}=route.request().postDataJSON();
+    machines=machines.map(m=>m.id!==name?m:label?{id:m.id,label,default_label:m.default_label||m.label}:{id:m.id,label:m.default_label||m.label});
+    return route.fulfill({json:{machines}});
+   }
    if(path==='/api/codex/projects'){
     if(held.has(name))await held.get(name);
     if(offline.has(name))return route.fulfill({status:503,json:{error:'本机 Codex 未连接',online:false,machines,machine:name}}).catch(()=>{});
@@ -96,6 +101,21 @@ const lists={
  const keys=await page.evaluate(()=>Object.keys(localStorage));
  assert.ok(keys.includes('workanywhere-swr-projects')&&keys.includes('workanywhere-swr-projects:218'),keys.join());
 
+ // Change a display name, then open the same machine's task dialog and reload with the stable ID.
+ await page.locator('#settingsButton').click();
+ assert.equal(await page.inputValue('#machineNameTarget'),'218');
+ await page.fill('#machineNameInput','训练服务器');
+ await page.click('#machineNameSave');
+ await page.waitForFunction(()=>document.getElementById('machineNameStatus').textContent==='名称已保存。');
+ await page.click('#settingsClose');
+ assert.equal(await switchText(page,'218'),'训练服务器');
+ assert.equal(await pressed(page),'218');
+ await page.click('#newButton');assert.equal(await page.innerText('#newDialog h2'),'新建任务 · 训练服务器');await page.click('#newCancel');
+ await page.reload();await page.waitForSelector('.project summary');
+ assert.equal(await switchText(page,'218'),'训练服务器');
+ await page.click('#settingsButton');await page.click('#machineNameReset');
+ await page.waitForFunction(()=>document.getElementById('machineNameStatus').textContent==='已恢复默认名称。');
+ await page.click('#settingsClose');assert.equal(await switchText(page,'218'),'218');
  // The choice survives a reload.
  requests=[];await page.reload();await page.waitForSelector('.project summary');
  assert.equal(await pressed(page),'218');

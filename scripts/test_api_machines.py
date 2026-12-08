@@ -140,6 +140,51 @@ class MachineRoutingTests(unittest.TestCase):
                           f'/threads/{THREAD}?limit=3&cursor=8&queue=separate', f'/jobs/{JOB}?after=0'])
         self.assertTrue(all(seen[2] == 'secret-218' for seen in self.b218.seen), 'each bridge gets its own token')
 
+    def test_machine_names_persist_per_login_without_changing_routes(self):
+        self.b217.relays = [{'id': '130', 'label': '130'}]
+        self.call_json('/api/codex/projects')
+        machines = [self.machine('217'), self.machine('218')]
+        self.use({'jontyhuang': {'machines': machines}, 'other': {'machines': machines}})
+        before = list(self.b217.seen)
+        for machine, label in [('218', '训练服务器'), ('217/130', '实验室工作站')]:
+            code, listing = self.call_json('/api/codex/machine-name?machine=' + machine, {'label': label})
+            self.assertEqual(code, 200)
+            row = next(m for m in listing['machines'] if m['id'] == machine)
+            self.assertEqual(row['label'], label)
+            self.assertEqual(row['default_label'], machine.split('/')[-1])
+        self.assertEqual(self.b217.seen, before)
+        self.assertEqual(self.b218.seen, [])
+        self.assertEqual(self.call_json('/api/codex/projects?machine=217%2F130')[1]['machine'], '217/130')
+        self.assertEqual(self.b217.seen[-1][1], '/relay/130/projects')
+        self.assertEqual(self.call_json('/api/codex/projects', user='other')[1]['machines'][1]['label'], '218')
+        self.assertEqual(self.call_json('/api/codex/projects?machine=218')[1]['machines'][1]['label'], '训练服务器')
+        self.assertEqual(self.call_json('/api/codex/machine-name?machine=217%2F130', {'label': ''})[1]['machines'][-1],
+                         {'id': '217/130', 'label': '130'})
+        from machine_names import MachineNames
+        self.assertEqual(MachineNames(self.app.PREFERENCES).get('jontyhuang'), {'218': '训练服务器'})
+
+    def test_machine_names_only_accept_a_known_device_and_single_line_label(self):
+        for machine in ('missing', '217/unlisted'):
+            self.assertEqual(self.call_json('/api/codex/machine-name?machine=' + machine, {'label': 'x'})[0], 404)
+        for label in (None, 42, 'A\nB', '字' * 33):
+            self.assertEqual(self.call_json('/api/codex/machine-name?machine=218', {'label': label})[0], 400)
+        self.assertEqual(self.call_json('/api/codex/machine-name?machine=218', {'label': 'x'}, user='unbound')[0], 401)
+        self.use({'solo': {'bridge_port': self.b217.port, 'bridge_token_file': str(self.token217)}})
+        status, data = self.call_json('/api/codex/machine-name?machine=default', {'label': '工作站'}, user='solo')
+        self.assertEqual(status, 200)
+        self.assertEqual(data['machines'], [{'id': 'default', 'label': '工作站', 'default_label': 'default'}])
+
+    def test_project_browser_and_creation_follow_selected_machine(self):
+        code, _ = self.call_json('/api/codex/project-directories?machine=218&path=workspace%2Fnew+folder')
+        self.assertEqual(code, 200)
+        self.assertEqual(self.b218.seen[-1][:2], ('GET', '/project-directories?path=workspace%2Fnew+folder'))
+        for body in ({'action': 'create', 'name': 'new folder'}, {'action': 'add', 'path': 'research/folder'}):
+            status, data = self.call_json('/api/codex/projects?machine=218', body)
+            self.assertEqual((status, data['bridge']), (200, '218'))
+            self.assertEqual(self.b218.bodies[-1], body)
+        self.assertEqual(self.b217.seen, [])
+        self.assertEqual(self.call_json('/api/codex/projects?machine=218', {'action': 'other'})[0], 400)
+
     def test_machine_parameter_routes_both_submissions(self):
         task = {'confirmed': True, 'text': 'hello'}
         for path in (f'/api/codex/projects/{THREAD}/threads?machine=218', f'/api/codex/threads/{THREAD}/turns?machine=218'):

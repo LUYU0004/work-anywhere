@@ -30,6 +30,61 @@ class BridgeTests(unittest.TestCase):
     def submit(self, tid=None, **kwargs):
         return self.bridge.post_turn(tid, {'text': 'hello', 'confirmed': True, **kwargs})
 
+    def test_web_projects_create_discover_attach_and_start_first_turn(self):
+        b = self.bridge
+        home = Path(self.tmp.name)
+        request = self._bridge_server()
+        with patch.object(b, 'MULTI', True), patch.object(b, 'GEMINI', True), patch.object(b.native_sessions, 'HOME', home):
+            created = request('/projects', {'action': 'create', 'name': '材料 研究'})[1]
+            root = home / 'workspace' / '材料 研究'
+            self.assertEqual(created['root'], str(root))
+            self.assertTrue(root.is_dir())
+            self.assertEqual({p['provider'] for p in created['projects']}, {'claude', 'codex', 'gemini'})
+            self.assertEqual(request('/project-directories?path=workspace')[1]['directories'], ['材料 研究'])
+            (root / 'original.txt').write_text('preserve')
+            with self.assertRaises(urllib.error.HTTPError) as conflict:
+                request('/projects', {'action': 'create', 'name': '材料 研究'})
+            self.assertEqual(conflict.exception.code, 409)
+            self.assertEqual((root / 'original.txt').read_text(), 'preserve')
+
+            external = root.parent / 'copied-in'
+            external.mkdir()
+            visible = request('/projects')[1]
+            self.assertTrue(visible['can_manage_projects'])
+            self.assertEqual(sum(p['root'] == str(external) for p in visible['projects']), 3)
+
+            nested = home / 'research' / 'existing'
+            nested.mkdir(parents=True)
+            for _ in range(2):
+                added = request('/projects', {'action': 'add', 'path': 'research/existing'})[1]
+            self.assertEqual(json.loads(b.STATE_FILE.read_text())['project_paths'], ['research/existing'])
+            project = next(p for p in added['projects'] if p['provider'] == 'claude')
+            status, job = request('/projects/' + project['id'] + '/threads', {'text': 'first task', 'confirmed': True})
+            self.assertEqual(status, 202)
+            self.assertEqual(b.STATE['threads'][job['thread_id']]['cwd'], str(nested))
+            nested.rmdir()
+            external.rmdir()
+            self.assertNotIn('research/existing', b.managed_project_paths())
+            self.assertFalse(any(p['root'] == str(external) for p in request('/projects')[1]['projects']))
+
+    def test_project_browser_limits_choices_to_visible_real_directories(self):
+        b = self.bridge
+        home = Path(self.tmp.name)
+        (home / 'visible').mkdir()
+        (home / '.config').mkdir()
+        (home / 'link').symlink_to(home / 'visible', target_is_directory=True)
+        request = self._bridge_server()
+        with patch.object(b, 'MULTI', True), patch.object(b.native_sessions, 'HOME', home):
+            self.assertEqual(request('/project-directories')[1]['directories'], ['visible'])
+            for path in ('.config', 'link', 'gone'):
+                with self.assertRaises(urllib.error.HTTPError):
+                    request('/projects', {'action': 'add', 'path': path})
+            for name in ('nested/name', '..', '  '):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    request('/projects', {'action': 'create', 'name': name})
+                self.assertEqual(error.exception.code, 400)
+            self.assertFalse((home / 'workspace').exists())
+
     def test_cancel_one_waiting_job_preserves_running_and_other_queues(self):
         b = self.bridge
         first = self.submit()
