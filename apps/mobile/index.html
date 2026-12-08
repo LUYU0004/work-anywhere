@@ -2783,7 +2783,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     for(let i=0;i<50&&!findThread(threadId);i++)await new Promise(resolve=>setTimeout(resolve,100));
     const found=findThread(threadId);if(found)await openThread(found.project,found.thread);
   }
-  if(typeof navigator!=='undefined'&&'serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',event=>{if(event.data?.type==='open-thread')void openFromNotification(event.data.thread,event.data.machine)});
+  if(typeof navigator!=='undefined'&&'serviceWorker' in navigator){
+    navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
+    navigator.serviceWorker.addEventListener('message',event=>{if(event.data?.type==='open-thread')void openFromNotification(event.data.thread,event.data.machine)});
+  }
   // 内网设备: machines only one of the user's computers reaches. That computer's bridge keeps an SSH forward and the
   // device's token; the cloud then lists the device in the machine switch as "<computer>/<device>".
   const relayHosts=()=>(machines.length?machines:[{id:'',label:machineLabel()||'这台电脑'}]).filter(m=>!m.id.includes('/'));

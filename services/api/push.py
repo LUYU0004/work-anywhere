@@ -287,9 +287,58 @@ class Notifier:
             self.sleep(POLL_SECONDS)
 
 
-SERVICE_WORKER = r"""// Work Anywhere: shows the notices the cloud has for this device when it is pinged, and opens the session on a tap.
-self.addEventListener('install',()=>self.skipWaiting());
-self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+SERVICE_WORKER = r"""// Work Anywhere: caches the app shell on device for instant mobile launch (Stale-While-Revalidate),
+// shows cloud push notices when pinged, and opens the target session on tap.
+const SHELL_CACHE='wa-shell-v1';
+const SHELL_ASSETS=['/','/assets/markdown-it.min.js?v=1'];
+self.addEventListener('install',event=>{
+  event.waitUntil((async()=>{
+    try{
+      const cache=await caches.open(SHELL_CACHE);
+      await Promise.all(SHELL_ASSETS.map(async url=>{
+        try{
+          const res=await fetch(url,{credentials:'include',cache:'no-cache'});
+          if(res&&res.ok&&res.type==='basic'&&!res.redirected)await cache.put(url,res.clone());
+        }catch(_){}
+      }));
+    }catch(_){}
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener('activate',event=>{
+  event.waitUntil((async()=>{
+    try{
+      const keys=await caches.keys();
+      await Promise.all(keys.filter(k=>k!==SHELL_CACHE).map(k=>caches.delete(k)));
+    }catch(_){}
+    await self.clients.claim();
+  })());
+});
+self.addEventListener('fetch',event=>{
+  const req=event.request;
+  if(req.method!=='GET')return;
+  const url=new URL(req.url);
+  if(url.origin!==self.location.origin)return;
+  const isShellDoc=url.pathname==='/'||url.pathname==='/index.html';
+  const isAsset=url.pathname.startsWith('/assets/');
+  if(!isShellDoc&&!isAsset)return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(SHELL_CACHE);
+    const cacheKey=isShellDoc?'/':req;
+    const cached=await cache.match(cacheKey);
+    if(isAsset&&cached)return cached;
+    const netFetch=fetch(req,{cache:'no-cache'}).then(async res=>{
+      if(res&&res.ok&&res.type==='basic'&&!res.redirected){
+        await cache.put(cacheKey,res.clone());
+      }else if(isShellDoc&&res&&(res.redirected||res.status===401||res.status===403)){
+        await cache.delete('/');
+      }
+      return res;
+    }).catch(()=>null);
+    if(cached){event.waitUntil(netFetch);return cached;}
+    return (await netFetch)||new Response('离线，请检查网络连接',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}});
+  })());
+});
 self.addEventListener('push',event=>event.waitUntil((async()=>{
   const subscription=await self.registration.pushManager.getSubscription();
   let notices=[];
