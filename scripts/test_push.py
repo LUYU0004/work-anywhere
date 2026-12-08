@@ -54,6 +54,14 @@ class VapidTest(unittest.TestCase):
         first = push.Vapid(self.path).public
         self.assertEqual(push.Vapid(self.path).public, first)
         self.assertEqual(oct(self.path.stat().st_mode & 0o777), '0o600')
+        self.assertEqual([p.name for p in self.path.parent.iterdir()], ['vapid.json'], 'no temporary file is left')
+
+    def test_a_token_is_reused_per_push_service_for_under_an_hour(self):
+        vapid = push.Vapid(self.path)
+        first = vapid.header('https://web.push.apple.com/a', now=1_000_000)
+        self.assertEqual(vapid.header('https://web.push.apple.com/b', now=1_000_000 + 600), first, 'same service, same token')
+        self.assertNotEqual(vapid.header('https://fcm.googleapis.com/fcm/send/x', now=1_000_000 + 600), first)
+        self.assertNotEqual(vapid.header('https://web.push.apple.com/a', now=1_000_000 + push.TOKEN_SECONDS), first)
 
 
 class StoreTest(unittest.TestCase):
@@ -96,6 +104,32 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(push.valid_subscription({**SUB, 'extra': 1}), SUB)
         for bad in [None, {}, {**SUB, 'endpoint': 'http://x'}, {**SUB, 'keys': {}}, {**SUB, 'keys': {'p256dh': 1, 'auth': 'a'}}]:
             self.assertIsNone(push.valid_subscription(bad))
+
+    def test_only_known_push_services(self):
+        for good in ('https://fcm.googleapis.com/fcm/send/a', 'https://web.push.apple.com/QGu', 'https://api.push.apple.com/x',
+                     'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://wns2-sg2p.notify.windows.com/w/?token=x'):
+            self.assertTrue(push.valid_subscription({**SUB, 'endpoint': good}), good)
+        for bad in ('https://127.0.0.1:18998/projects', 'https://localhost/x', 'https://evil.example/fcm.googleapis.com',
+                    'https://fcm.googleapis.com.evil.example/x', 'https://fcm.googleapis.com:8443/x', 'https://u@fcm.googleapis.com/x',
+                    'https://notify.windows.com.evil/x', 'https://[::1/x'):
+            self.assertIsNone(push.valid_subscription({**SUB, 'endpoint': bad}), bad)
+
+    def test_a_send_is_never_made_to_an_unknown_host_and_has_a_deadline(self):
+        vapid, calls = push.Vapid(Path(tempfile.mkdtemp()) / 'vapid.json'), []
+        def urlopen(request, timeout):
+            calls.append(request.full_url)
+            raise AssertionError('must not post')
+        self.assertEqual(push.send(vapid, {**SUB, 'endpoint': 'https://10.0.0.1/x'}, urlopen), 410, 'treated as gone')
+        self.assertEqual(calls, [])
+        import threading
+        release = threading.Event()
+        def stalls(request, timeout):
+            release.wait(5)
+            raise OSError('late')
+        started = __import__('time').monotonic()
+        self.assertEqual(push.send(vapid, SUB, stalls, deadline=0.2), 0)
+        self.assertLess(__import__('time').monotonic() - started, 2)
+        release.set()
 
 
 def thread(tid, phase='idle', approvals=0, title='修复登录', provider='claude'):
@@ -159,6 +193,20 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual(len(self.store.take('jonty', 'https://web.push.apple.com/abc')), 2, 'each device gets its own copy')
         self.notifier.poll()
         self.assertEqual(len(self.sent), 2, 'nothing new, no ping')
+
+    def test_one_login_failing_does_not_hold_up_the_others(self):
+        self.store.add('admin', SUB)
+        self.store.add('jonty', SUB)
+        machines_for = self.notifier.machines_for
+        def broken(login):
+            if login == 'admin':
+                raise RuntimeError('bad listing')
+            return machines_for(login)
+        self.notifier.machines_for = broken
+        self.notifier.poll()
+        self.listings['217']['projects'][0]['threads'][0] = thread('t1', 'running', approvals=1)
+        self.notifier.poll()
+        self.assertEqual([n['thread'] for n in self.store.take('jonty', SUB['endpoint'])], ['t1'])
 
     def test_a_gone_device_is_dropped_and_an_unanswered_look_waits(self):
         self.store.add('jonty', SUB)

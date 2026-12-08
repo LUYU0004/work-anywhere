@@ -22,6 +22,12 @@ POLL_SECONDS = 20
 MAX_SUBSCRIPTIONS = 10
 MAX_NOTICES = 10
 CONTACT = "mailto:admin@oridock.com"
+TOKEN_SECONDS = 50 * 60  # reuse a signed token this long (Apple asks not to renew it more than once an hour)
+SEND_SECONDS = 20  # one slow push service must not hold up everyone else's notices
+# The push services browsers subscribe with: FCM (Chrome, Android, Opera, Samsung), Mozilla (Firefox), Apple (Safari)
+# and WNS (Edge). A subscription may only point at one of them, so the cloud never posts to an address a page made up.
+PUSH_HOSTS = ("fcm.googleapis.com", "android.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com")
+PUSH_DOMAINS = (".push.apple.com", ".notify.windows.com", ".push.services.mozilla.com")
 
 # NIST P-256
 P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
@@ -89,29 +95,50 @@ class Vapid:
         except (OSError, ValueError, KeyError, TypeError):
             self.private = secrets.randbelow(N - 1) + 1
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            # Written whole or not at all: a torn file would mean a new key, and every phone's subscription is tied to
+            # the old one.
+            temporary = self.path.with_suffix(".tmp")
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as stream:
                 json.dump({"private": format(self.private, "x")}, stream)
+            os.replace(temporary, self.path)
         self.public = b64url(public_bytes(self.private))
+        self.tokens = {}  # audience -> (made at, header)
 
     def header(self, endpoint, now=None):
         parts = urllib.parse.urlsplit(endpoint)
-        claims = {"aud": f"{parts.scheme}://{parts.netloc}", "exp": int((now or time.time()) + 12 * 3600), "sub": CONTACT}
+        audience, now = f"{parts.scheme}://{parts.netloc}", now or time.time()
+        made, header = self.tokens.get(audience, (None, None))
+        if made is not None and 0 <= now - made < TOKEN_SECONDS:
+            return header
+        claims = {"aud": audience, "exp": int(now + 12 * 3600), "sub": CONTACT}
         signing_input = (b64url(json.dumps({"typ": "JWT", "alg": "ES256"}).encode()) + "." +
                          b64url(json.dumps(claims).encode())).encode("ascii")
         token = signing_input.decode("ascii") + "." + b64url(sign(self.private, signing_input))
-        return f"vapid t={token}, k={self.public}"
+        self.tokens[audience] = (now, f"vapid t={token}, k={self.public}")
+        return self.tokens[audience][1]
 
 
 def endpoint_key(endpoint):
     return hashlib.sha256(endpoint.encode("utf-8")).hexdigest()[:24]
 
 
+def push_service(endpoint):
+    """Whether an endpoint is on a known push service, over plain https."""
+    try:
+        parts = urllib.parse.urlsplit(endpoint)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except (ValueError, AttributeError):
+        return False
+    return (parts.scheme == "https" and port in (None, 443) and not parts.username and not parts.password
+            and (host in PUSH_HOSTS or host.endswith(PUSH_DOMAINS)))
+
+
 def valid_subscription(value):
     if not isinstance(value, dict):
         return None
     endpoint, keys = value.get("endpoint"), value.get("keys")
-    if not isinstance(endpoint, str) or not endpoint.startswith("https://") or len(endpoint) > 1000:
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://") or len(endpoint) > 1000 or not push_service(endpoint):
         return None
     if not isinstance(keys, dict) or not all(isinstance(keys.get(k), str) and 0 < len(keys[k]) < 200 for k in ("p256dh", "auth")):
         return None
@@ -197,17 +224,28 @@ class PushStore:
             return [self.delivered[key]] if key in self.delivered else []
 
 
-def send(vapid, subscription, urlopen=urllib.request.urlopen):
-    """Ping one device. Returns the push service's status; 404/410 mean the subscription is gone."""
+def send(vapid, subscription, urlopen=urllib.request.urlopen, deadline=SEND_SECONDS):
+    """Ping one device. Returns the push service's status; 404/410 mean the subscription is gone (an endpoint that is
+    not a known push service is never posted to and counts as gone). 0 when it failed or took longer than deadline."""
+    if not push_service(subscription.get("endpoint")):
+        return 410
     request = urllib.request.Request(subscription["endpoint"], data=b"", method="POST", headers={
         "TTL": "3600", "Urgency": "high", "Content-Length": "0", "Authorization": vapid.header(subscription["endpoint"])})
-    try:
-        with urlopen(request, timeout=15) as response:
-            return response.status
-    except urllib.error.HTTPError as error:
-        return error.code
-    except (OSError, ValueError):
-        return 0
+    status = [0]
+
+    def attempt():
+        try:
+            with urlopen(request, timeout=10) as response:
+                status[0] = response.status
+        except urllib.error.HTTPError as error:
+            status[0] = error.code
+        except (OSError, ValueError):
+            pass
+
+    worker = threading.Thread(target=attempt, daemon=True)  # the socket timeout is per read; this bounds the whole send
+    worker.start()
+    worker.join(deadline)
+    return status[0]
 
 
 TOOL_NAMES = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
@@ -290,32 +328,38 @@ class Notifier:
         for login in set(self.seen) - set(logins):
             del self.seen[login]  # nobody to tell: a device subscribing later starts from a fresh baseline
         for login in logins:
-            looked = self.look(login)
-            before = self.seen.get(login)
-            after, notices = {}, []
-            # Each machine and device is compared with its own last answer: one that is off or misses a look keeps its
-            # baseline (and so do the devices of a machine that did not answer) without holding up the others.
-            for source, now in looked.items():
-                then = (before or {}).get(source)
-                if now is None:
-                    if then is not None:
-                        after[source] = then
-                    continue
+            try:
+                self.poll_login(login)
+            except Exception:  # one login's bad answer must not hold up the others
+                continue
+
+    def poll_login(self, login):
+        looked = self.look(login)
+        before = self.seen.get(login)
+        after, notices = {}, []
+        # Each machine and device is compared with its own last answer: one that is off or misses a look keeps its
+        # baseline (and so do the devices of a machine that did not answer) without holding up the others.
+        for source, now in looked.items():
+            then = (before or {}).get(source)
+            if now is None:
                 if then is not None:
-                    notices += changes(then, now)
-                after[source] = now
-            for source, then in (before or {}).items():
-                host = source.partition("/")[0]
-                if source not in looked and host != source and host in looked and looked[host] is None:
                     after[source] = then
-            self.seen[login] = after
-            for subscription in self.store.subscriptions(login) if notices else []:
-                for notice in notices:
-                    self.store.queue(login, subscription["endpoint"], notice)
-                if send(self.vapid, subscription, self.urlopen) in (404, 410):
-                    self.store.remove(login, subscription["endpoint"])
-            if notices and not self.store.subscriptions(login):
-                self.seen.pop(login, None)  # its last device is gone
+                continue
+            if then is not None:
+                notices += changes(then, now)
+            after[source] = now
+        for source, then in (before or {}).items():
+            host = source.partition("/")[0]
+            if source not in looked and host != source and host in looked and looked[host] is None:
+                after[source] = then
+        self.seen[login] = after
+        for subscription in self.store.subscriptions(login) if notices else []:
+            for notice in notices:
+                self.store.queue(login, subscription["endpoint"], notice)
+            if send(self.vapid, subscription, self.urlopen) in (404, 410):
+                self.store.remove(login, subscription["endpoint"])
+        if notices and not self.store.subscriptions(login):
+            self.seen.pop(login, None)  # its last device is gone
 
     def run(self):
         while True:
