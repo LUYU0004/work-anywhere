@@ -21,7 +21,9 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from change_monitor import ChangeMonitor, codex_last_message_ms
+from change_monitor import ChangeMonitor
+from gemini_provider import GeminiProvider, is_ready as gemini_ready
+from text_preview import read_preview
 
 HOME = Path.home()
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
@@ -88,6 +90,7 @@ def get_projects_snapshot() -> dict:
 MODEL_CACHE = None
 MODEL_CACHE_AT = 0.0
 MODEL_LOCK = threading.Lock()
+GEMINI = GeminiProvider()
 
 
 def watched_thread_ids():
@@ -97,10 +100,35 @@ def watched_thread_ids():
 
 def job_revisions():
     with JOBS_LOCK:
-        return {key: (job['status'], len(job['events'])) for key, job in JOBS.items()}
+        rev = {key: (job['status'], len(job['events'])) for key, job in JOBS.items()}
+    rev['__gemini__'] = GEMINI.revision_signature()
+    return rev
 
 
 MONITOR = ChangeMonitor(CODEX_HOME, watched_thread_ids, job_revisions)
+
+
+def claim_queued_job(job_id, action):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job or job['status'] != 'waiting':
+            return False
+        path = QUEUE_DIR / (job_id + '.json')
+        if action == 'cancel':
+            path.unlink(missing_ok=True)
+            job.update(status='cancelled', finished_at=time.time())
+        else:
+            path.replace(QUEUE_DIR / (job_id + '.sending.json'))
+            job['status'] = 'queued'
+        return True
+
+
+def send_claimed_job(job_id):
+    job = JOBS[job_id]
+    try:
+        run_turn(job_id, job['thread_id'], job['cwd'], job['input_text'])
+    finally:
+        (QUEUE_DIR / (job_id + '.sending.json')).unlink(missing_ok=True)
 
 
 def queue_worker(thread_id):
@@ -132,11 +160,8 @@ def queue_worker(thread_id):
                     if state in (None, 'notLoaded') and signature:
                         state = recorded_runtime(signature[1], signature[2])
                     if state in ('idle', 'notLoaded'):
-                        pending_file = QUEUE_DIR / (job['id'] + '.json')
-                        sending_file = QUEUE_DIR / (job['id'] + '.sending.json')
-                        pending_file.replace(sending_file)
-                        run_turn(job['id'], thread_id, job['cwd'], job['input_text'])
-                        sending_file.unlink(missing_ok=True)
+                        if claim_queued_job(job['id'], 'run'):
+                            send_claimed_job(job['id'])
                         previous_signature = None
                 time.sleep(1)
             except (OSError, ValueError, sqlite3.Error, subprocess.TimeoutExpired):
@@ -211,18 +236,114 @@ def rpc(method: str, params: dict) -> dict:
 def model_catalog() -> dict:
     global MODEL_CACHE, MODEL_CACHE_AT
     with MODEL_LOCK:
-        if MODEL_CACHE is not None and time.monotonic() - MODEL_CACHE_AT < 600:
-            return MODEL_CACHE
-        models, cursor = [], None
-        while True:
-            result = rpc('model/list', {'cursor': cursor} if cursor else {})
-            models.extend({'id': m['model'], 'name': m.get('displayName') or m['model']}
-                          for m in result.get('data', []) if not m.get('hidden'))
-            cursor = result.get('nextCursor')
-            if not cursor:
-                break
-        MODEL_CACHE, MODEL_CACHE_AT = {'models': models}, time.monotonic()
-        return MODEL_CACHE
+        if MODEL_CACHE is None or time.monotonic() - MODEL_CACHE_AT >= 600:
+            models, cursor = [], None
+            while True:
+                result = rpc('model/list', {'cursor': cursor} if cursor else {})
+                models.extend({'id': m['model'], 'name': m.get('displayName') or m['model'], 'provider': 'codex'}
+                              for m in result.get('data', []) if not m.get('hidden'))
+                cursor = result.get('nextCursor')
+                if not cursor:
+                    break
+            MODEL_CACHE, MODEL_CACHE_AT = models, time.monotonic()
+        codex_models = list(MODEL_CACHE)
+    return {'models': codex_models + GEMINI.models()}
+
+
+CUSTOM_PROJECTS_FILE = Path.home() / ".workanywhere-projects.json"
+
+
+def _load_custom_projects() -> list[dict]:
+    try:
+        raw = json.loads(CUSTOM_PROJECTS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return []
+        result = []
+        for entry in raw:
+            if not isinstance(entry, dict) or not isinstance(entry.get("root"), str):
+                continue
+            p = Path(entry["root"])
+            if p.is_dir():
+                resolved = str(p.resolve())
+                result.append({
+                    "id": entry.get("id") or str(uuid.uuid5(uuid.NAMESPACE_URL, "workanywhere-project:" + resolved.lower())),
+                    "name": entry.get("name") or p.name,
+                    "root": resolved,
+                })
+        return result
+    except (OSError, ValueError):
+        return []
+
+
+def _save_custom_projects(entries: list[dict]) -> None:
+    tmp = CUSTOM_PROJECTS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(CUSTOM_PROJECTS_FILE)
+
+
+def list_project_directories(rel_path: str) -> dict:
+    home = Path.home().resolve()
+    rel = (rel_path or "").strip().replace("\\", "/").strip("/")
+    target = (home / rel).resolve() if rel else home
+    if target != home and home not in target.parents:
+        raise ValueError("只能浏览主目录下的文件夹")
+    if not target.is_dir():
+        raise ValueError("目录不存在")
+    dirs = []
+    try:
+        for child in sorted(target.iterdir(), key=lambda x: x.name.lower()):
+            if child.name.startswith(".") or child.name.startswith("$"):
+                continue
+            try:
+                if child.is_dir():
+                    dirs.append(child.name)
+            except OSError:
+                continue
+    except OSError as exc:
+        raise ValueError(f"无法读取目录：{exc}")
+    norm = "" if target == home else target.relative_to(home).as_posix()
+    return {"path": norm, "directories": dirs[:200]}
+
+
+def manage_project(action: str, value: str) -> tuple[int, dict]:
+    global PROJECTS_SNAP_AT
+    home = Path.home().resolve()
+    if action == "create":
+        name = (value or "").strip()
+        if not name or len(name) > 80 or name in (".", "..") or any(ch in name for ch in '<>:"/\\|?*'):
+            return 400, {"error": "项目名称不能包含特殊字符，且长度需在 1-80 字以内"}
+        target = (home / name).resolve()
+        if target.parent != home:
+            return 400, {"error": "项目名称不合法"}
+        if target.exists():
+            return 409, {"error": "同名目录已存在，请换一个名称或使用「添加已有项目」"}
+        try:
+            target.mkdir(parents=False, exist_ok=False)
+        except OSError as exc:
+            return 500, {"error": f"创建目录失败：{exc}"}
+        status_code = 201
+    elif action == "add":
+        rel = (value or "").strip().replace("\\", "/").strip("/")
+        if not rel:
+            return 400, {"error": "请选择主目录下的子目录"}
+        target = (home / rel).resolve()
+        if target == home or home not in target.parents or not target.is_dir():
+            return 400, {"error": "目录不存在或不在主目录下"}
+        status_code = 200
+    else:
+        return 400, {"error": "不支持的操作"}
+    resolved = str(target)
+    pid = str(uuid.uuid5(uuid.NAMESPACE_URL, "workanywhere-project:" + resolved.lower()))
+    custom = _load_custom_projects()
+    if not any(p["root"].lower() == resolved.lower() for p in custom):
+        custom.append({"id": pid, "name": target.name, "root": resolved})
+        _save_custom_projects(custom)
+    PROJECTS_SNAP_AT = 0.0
+    rows = [{"id": pid, "name": target.name, "root": resolved, "provider": "codex", "threads": []}]
+    if gemini_ready():
+        gpid = str(uuid.uuid5(uuid.NAMESPACE_URL, "gemini-project:" + resolved.lower()))
+        rows.append({"id": gpid, "name": target.name, "root": resolved, "provider": "gemini", "threads": []})
+    return status_code, {"root": resolved, "projects": rows}
 
 
 def project_roots() -> list[dict]:
@@ -233,9 +354,14 @@ def project_roots() -> list[dict]:
                                   "JOIN project_roots r ON r.project_id=p.id ORDER BY p.position,r.position")
         items = [{"id": row[0], "name": row[1], "root": str(Path(row[2]).resolve())}
                  for row in rows]
+        seen = {p["root"].lower() for p in items}
+        for custom in _load_custom_projects():
+            if custom["root"].lower() not in seen:
+                items.append(custom)
+                seen.add(custom["root"].lower())
         if CHAT_ROOT.is_dir():
             chat_root = str(CHAT_ROOT.resolve())
-            if not any(p["root"].lower() == chat_root.lower() for p in items):
+            if chat_root.lower() not in seen:
                 items.append({
                     "id": str(uuid.uuid5(uuid.NAMESPACE_URL, "workanywhere-chat:" + chat_root.lower())),
                     "name": "普通对话",
@@ -250,6 +376,7 @@ def project_roots() -> list[dict]:
 def match_project(cwd: str, projects: list[dict]) -> dict | None:
     if not cwd:
         return None
+    cwd = cwd.removeprefix("\\\\?\\")
     path = Path(cwd)
     direct = [(len(project["root"]), project) for project in projects
               if path == Path(project["root"]) or Path(project["root"]) in path.parents]
@@ -286,13 +413,8 @@ def recorded_runtime(status: str, completed_at: int | None) -> str | None:
 def apply_recorded_runtime(projects: list[dict], private_threads: dict) -> None:
     """Use explicit turn records for CLI chats absent from desktop runtime state."""
     with closing(sqlite3.connect(f"file:{CODEX_HOME / 'thread_history_1.sqlite'}?mode=ro", uri=True, timeout=2)) as db:
-        has_message_times = 'created_at_ms' in {r[1] for r in db.execute('PRAGMA table_info(thread_items)')}
         for project in projects:
             for entry in project['threads']:
-                if has_message_times:
-                    stamp = codex_last_message_ms(db, entry['id'])
-                    if stamp:
-                        entry['last_message_at'] = private_threads[entry['id']]['last_message_at'] = stamp / 1000
                 # The owning desktop's loaded state is authoritative.
                 if entry.get('status', {}).get('type') not in (None, 'notLoaded'):
                     continue
@@ -314,13 +436,15 @@ def apply_recorded_runtime(projects: list[dict], private_threads: dict) -> None:
 def threads_snapshot(include_cwd: bool = False) -> dict:
     global THREAD_CACHE, THREAD_CACHE_AT
     projects = project_roots()
-    public = [{"id": p["id"], "name": p["name"], "threads": []} for p in projects]
+    public = [{"id": p["id"], "name": p["name"], "root": p["root"], "provider": "codex", "threads": []} for p in projects]
     by_id = {p["id"]: p for p in public}
     private_threads = {}
     cwd_cache: dict[str, dict | None] = {}
     cursor = None
     for _ in range(10):
-        params = {"limit": 100, "archived": False, "currentAccountOnly": True,
+        # The owner authorized exposing this Windows profile's existing chats,
+        # including chats created before switching ChatGPT accounts.
+        params = {"limit": 100, "archived": False, "currentAccountOnly": False,
                   "sourceKinds": ["cli", "vscode", "exec", "appServer"],
                   "sortKey": "updated_at", "sortDirection": "desc"}
         if cursor:
@@ -340,7 +464,7 @@ def threads_snapshot(include_cwd: bool = False) -> dict:
                 "id": thread["id"], "title": title.strip()[:140],
                 "updated_at": thread.get("updatedAt"), "status": thread.get("status"),
                 "can_accept_input": thread.get("canAcceptDirectInput", True),
-                "model": thread.get("model"),
+                "model": thread.get("model"), "provider": "codex",
             }
             if include_cwd:
                 entry["cwd"] = thread.get("cwd")
@@ -349,6 +473,27 @@ def threads_snapshot(include_cwd: bool = False) -> dict:
         cursor = result.get("nextCursor")
         if not cursor:
             break
+    # Newly created desktop chats can be absent from thread/list until indexed.
+    # Supplement only explicit user-facing, unarchived local records in known roots.
+    with closing(sqlite3.connect(f"file:{CODEX_HOME / 'state_5.sqlite'}?mode=ro", uri=True, timeout=5)) as db:
+        rows = db.execute("SELECT id,name,title,cwd,updated_at,model FROM threads "
+                          "WHERE archived=0 AND source IN ('cli','vscode','exec','appServer') "
+                          "ORDER BY updated_at DESC").fetchall()
+    for tid, name, title, cwd, updated, model in rows:
+        if tid in private_threads:
+            continue
+        if cwd not in cwd_cache:
+            cwd_cache[cwd] = match_project(cwd or '', projects)
+        project = cwd_cache[cwd]
+        if not project:
+            continue
+        entry = {'id': tid, 'title': (name or title or '未命名任务').strip()[:140],
+                 'updated_at': updated, 'status': {'type': 'notLoaded'},
+                 'can_accept_input': True, 'model': model, 'provider': 'codex'}
+        if include_cwd:
+            entry['cwd'] = cwd
+        by_id[project['id']]['threads'].append(entry)
+        private_threads[tid] = {**entry, 'cwd': cwd}
     # A separate app-server sees every desktop thread as notLoaded. Ask the owning
     # desktop for runtime state so active work is not mistaken for completion.
     if private_threads:
@@ -378,8 +523,25 @@ def threads_snapshot(include_cwd: bool = False) -> dict:
     with JOBS_LOCK:
         for project in public:
             for entry in project['threads']:
+                if project.get('plain_chat'):
+                    entry['plain_chat'] = True
                 entry['queued_count'] = sum(j['thread_id'] == entry['id'] and j['status'] == 'waiting' for j in JOBS.values())
-    return {"projects": public, "online": True}
+    gemini_on = gemini_ready()
+    if gemini_on:
+        public.extend(GEMINI.projects(projects))
+    return {
+        "provider": "multi" if gemini_on else "codex",
+        "desktop_ui": True,
+        "can_manage_projects": True,
+        "device": os.environ.get("COMPUTERNAME") or "Windows",
+        "providers": [
+            {"id": "codex", "name": "Codex", "ready": True},
+            {"id": "gemini", "name": "Gemini", "ready": gemini_on},
+            {"id": "claude", "name": "Claude Code", "ready": False},
+        ],
+        "projects": public,
+        "online": True,
+    }
 
 
 def visible_thread(thread_id: str) -> dict | None:
@@ -495,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == '/events':
                 thread_id = parse_qs(url.query).get('thread', [''])[0]
-                if thread_id and (not UUID.fullmatch(thread_id) or not visible_thread(thread_id)):
+                if thread_id and (not UUID.fullmatch(thread_id) or (not visible_thread(thread_id) and not GEMINI.has_thread(thread_id))):
                     return self.send_json(404, {'error': 'Thread unavailable'})
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
@@ -522,24 +684,64 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if url.path == "/usage":
                 usage = rpc("account/rateLimits/read", {})
-                return self.send_json(200, {"rateLimits": usage.get("rateLimits"),
-                    "rateLimitsByLimitId": usage.get("rateLimitsByLimitId"), "checkedAt": time.time()})
+                codex_usage = {"rateLimits": usage.get("rateLimits"),
+                               "rateLimitsByLimitId": usage.get("rateLimitsByLimitId")}
+                payload = {**codex_usage, "checkedAt": time.time()}
+                if gemini_ready():
+                    payload["usageByProvider"] = {"codex": codex_usage, "gemini": GEMINI.usage()}
+                return self.send_json(200, payload)
             if url.path == "/models":
                 return self.send_json(200, model_catalog())
+            file_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/file", url.path)
+            if file_match:
+                if GEMINI.has_thread(file_match.group(1)):
+                    gthread = GEMINI.get_thread(file_match.group(1))
+                    cwd = (gthread or {}).get('cwd') or ''
+                    if not cwd or not Path(cwd).is_dir():
+                        return self.send_json(403, {'error': '会话目录不可用'})
+                    try:
+                        data = read_preview(parse_qs(url.query).get('path', [''])[0], cwd, [cwd])
+                        return self.send_json(200, data)
+                    except (ValueError, OSError) as error:
+                        return self.send_json(400, {'error': str(error) if isinstance(error, ValueError) else '文件不存在或无法读取'})
+                thread = visible_thread(file_match.group(1))
+                if not thread:
+                    return self.send_json(404, {'error': '会话不存在'})
+                cwd = thread.get('cwd') or ''
+                project = match_project(cwd, project_roots())
+                if not project:
+                    return self.send_json(403, {'error': '会话目录不可用'})
+                try:
+                    data = read_preview(parse_qs(url.query).get('path', [''])[0], cwd, [project['root'], cwd])
+                    return self.send_json(200, data)
+                except (ValueError, OSError) as error:
+                    return self.send_json(400, {'error': str(error) if isinstance(error, ValueError) else '文件不存在或无法读取'})
+            if url.path == "/project-directories":
+                rel = parse_qs(url.query).get("path", [""])[0]
+                try:
+                    return self.send_json(200, list_project_directories(rel))
+                except ValueError as exc:
+                    return self.send_json(400, {"error": str(exc)})
             if url.path == "/projects":
                 return self.send_json(200, get_projects_snapshot())
             match = re.fullmatch(r"/threads/([0-9a-f-]{36})", url.path)
-            if match and visible_thread(match.group(1)):
+            if match:
                 cursor = parse_qs(url.query).get("cursor", [None])[0]
                 requested = parse_qs(url.query).get("limit", ["20"])[0]
                 if not requested.isdecimal() or not 1 <= int(requested) <= 20:
                     return self.send_json(400, {"error": "Invalid limit"})
-                return self.send_json(200, history(match.group(1), cursor, int(requested)))
+                if GEMINI.has_thread(match.group(1)):
+                    return self.send_json(200, GEMINI.history(match.group(1), cursor, int(requested)))
+                if visible_thread(match.group(1)):
+                    return self.send_json(200, history(match.group(1), cursor, int(requested)))
             match = re.fullmatch(r"/jobs/([0-9a-f]{32})", url.path)
             if match:
                 after = parse_qs(url.query).get("after", ["0"])[0]
                 if not after.isdecimal() or len(after) > 8:
                     return self.send_json(400, {"error": "Invalid cursor"})
+                gjob = GEMINI.get_job(match.group(1))
+                if gjob is not None:
+                    return self.send_json(200, gjob)
                 with JOBS_LOCK:
                     job = JOBS.get(match.group(1))
                     if not job:
@@ -558,6 +760,118 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self.authorized():
             return self.send_json(403, {"error": "Forbidden"})
+        if self.path == "/projects":
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 16384:
+                    raise ValueError()
+                payload = json.loads(self.rfile.read(length))
+                action = payload["action"]
+                key = {"create": "name", "add": "path"}[action]
+                value = payload[key]
+                if not isinstance(value, str):
+                    raise ValueError()
+            except (KeyError, ValueError, TypeError):
+                return self.send_json(400, {"error": "请输入项目名称或选择目录"})
+            code, data = manage_project(action, value)
+            return self.send_json(code, data)
+        delete_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/delete", self.path)
+        if delete_match:
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            thread_id = delete_match.group(1)
+            global THREAD_CACHE_AT, PROJECTS_SNAP_AT
+            if GEMINI.has_thread(thread_id):
+                res = GEMINI.delete_thread(thread_id)
+                PROJECTS_SNAP_AT = 0.0
+                return self.send_json(200, res)
+            if visible_thread(thread_id):
+                with JOBS_LOCK:
+                    waiting_ids = [jid for jid, job in JOBS.items() if job.get("thread_id") == thread_id and job.get("status") == "waiting"]
+                for jid in waiting_ids:
+                    claim_queued_job(jid, "cancel")
+                try:
+                    rpc("thread/archive", {"threadId": thread_id})
+                except Exception as exc:
+                    return self.send_json(502, {"error": f"删除会话失败：{str(exc)[:200]}"})
+                THREAD_CACHE_AT = 0.0
+                PROJECTS_SNAP_AT = 0.0
+                return self.send_json(200, {"deleted": True, "thread_id": thread_id})
+            return self.send_json(404, {"error": "会话不存在或已删除"})
+        stop_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/stop", self.path)
+        if stop_match:
+            thread_id = stop_match.group(1)
+            if GEMINI.has_thread(thread_id):
+                GEMINI.stop_thread(thread_id)
+                return self.send_json(200, {"stopped": True})
+            if visible_thread(thread_id):
+                cancelled = []
+                with JOBS_LOCK:
+                    waiting_ids = [jid for jid, job in JOBS.items() if job.get("thread_id") == thread_id and job.get("status") == "waiting"]
+                for jid in waiting_ids:
+                    if claim_queued_job(jid, "cancel"):
+                        text = JOBS.get(jid, {}).get("input_text")
+                        if text:
+                            cancelled.append(text)
+                if cancelled:
+                    return self.send_json(200, {"stopped": True, "cancelled": cancelled})
+                return self.send_json(501, {"error": "Codex 桌面端暂不支持从网页远程停止运行中的任务，请在电脑 Codex 桌面窗口内点击停止"})
+            return self.send_json(404, {"error": "会话不存在"})
+        fork_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/(fork|rename)", self.path)
+        if fork_match:
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.send_json(415, {'error': 'JSON required'})
+            thread_id = fork_match.group(1)
+            action = fork_match.group(2)
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 4096:
+                    raise ValueError()
+                payload = json.loads(self.rfile.read(length))
+                title = payload.get('title', '')
+                if not isinstance(title, str) or not title.strip() or len(title) > 200:
+                    raise ValueError()
+                title = title.strip()
+            except (ValueError, TypeError):
+                return self.send_json(400, {'error': '请输入 1 至 200 字的会话名称'})
+            if GEMINI.has_thread(thread_id):
+                if action == 'fork':
+                    return self.send_json(201, GEMINI.fork_thread(thread_id, title))
+                return self.send_json(200, GEMINI.rename_thread(thread_id, title))
+            if not visible_thread(thread_id):
+                return self.send_json(404, {'error': '会话不存在或不可访问'})
+            try:
+                result = subprocess.run([sys.executable, str(Path(__file__).with_name('desktop_send.py'))],
+                    input=json.dumps({'action': action, 'thread_id': thread_id, 'title': title}).encode(),
+                    capture_output=True, timeout=22, creationflags=subprocess.CREATE_NO_WINDOW)
+                data = json.loads(result.stdout.decode('utf-8'))
+                if data.get('error') or not UUID.fullmatch(data.get('thread_id', '')):
+                    return self.send_json(502, {'error': data.get('error') or '分叉结果未确认，请查看会话列表，勿重复点击'})
+                return self.send_json(201 if action == 'fork' else 200, data)
+            except subprocess.TimeoutExpired:
+                return self.send_json(504, {'error': '分叉结果暂未确认，请查看会话列表，勿重复点击'})
+            except (OSError, ValueError):
+                return self.send_json(503, {'error': '无法读取分叉结果，请查看会话列表'})
+        queue_action = re.fullmatch(r"/jobs/([0-9a-f]{32})/(cancel|run)", self.path)
+        if queue_action:
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            job_id, action = queue_action.groups()
+            if GEMINI.has_job(job_id):
+                res = GEMINI.queue_action(job_id, action)
+                if not res:
+                    return self.send_json(409, {"error": "这条指令已开始执行或已移出队列，请刷新状态"})
+                return self.send_json(200, res)
+            try:
+                if not claim_queued_job(job_id, action):
+                    return self.send_json(409, {"error": "这条指令已开始执行或已移出队列，请刷新状态"})
+            except OSError:
+                return self.send_json(503, {"error": "无法更新队列，请重试"})
+            if action == 'run':
+                threading.Thread(target=send_claimed_job, args=(job_id,), daemon=True).start()
+            return self.send_json(200, {"job_id": job_id, "status": JOBS[job_id]['status']})
         quick_chat = self.path == "/quick-chat"
         new_match = re.fullmatch(r"/projects/([0-9a-f-]{36})/threads", self.path)
         continue_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/turns", self.path)
@@ -583,15 +897,43 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid text")
             if quick_chat:
                 CHAT_ROOT.mkdir(parents=True, exist_ok=True)
-                cwd = str(CHAT_ROOT.resolve())
+                chat_root = str(CHAT_ROOT.resolve())
+                req_provider = payload.get("provider") or ("gemini" if gemini_ready() else "codex")
+                if req_provider == "gemini":
+                    if not gemini_ready():
+                        return self.send_json(503, {"error": "Gemini 未就绪，请检查本机 agy 登录状态"})
+                    try:
+                        return self.send_json(202, GEMINI.submit(None, chat_root, prompt, model, "immediate"))
+                    except ValueError as exc:
+                        return self.send_json(400, {"error": str(exc)})
+                    except RuntimeError as exc:
+                        return self.send_json(409, {"error": str(exc)})
+                cwd = chat_root
                 thread_id = None
             elif new_match:
+                gproj = GEMINI.find_project(new_match.group(1), project_roots())
+                if gproj:
+                    try:
+                        return self.send_json(202, GEMINI.submit(None, gproj["root"], prompt, model, mode))
+                    except ValueError as exc:
+                        return self.send_json(400, {"error": str(exc)})
+                    except RuntimeError as exc:
+                        return self.send_json(409, {"error": str(exc)})
                 project = next((p for p in project_roots() if p["id"] == new_match.group(1)), None)
                 if not project or not Path(project["root"]).is_dir():
                     return self.send_json(404, {"error": "Project unavailable"})
                 cwd = project["root"]
                 thread_id = None
             else:
+                if GEMINI.has_thread(continue_match.group(1)):
+                    try:
+                        return self.send_json(202, GEMINI.submit(continue_match.group(1), "", prompt, model, mode))
+                    except ValueError as exc:
+                        return self.send_json(400, {"error": str(exc)})
+                    except KeyError:
+                        return self.send_json(404, {"error": "会话不存在"})
+                    except RuntimeError as exc:
+                        return self.send_json(409, {"error": str(exc)})
                 thread = visible_thread(continue_match.group(1))
                 if not thread or not Path(thread["cwd"]).exists():
                     return self.send_json(404, {"error": "Thread or workspace unavailable"})
@@ -649,14 +991,10 @@ def keep_tunnel() -> None:
         time.sleep(5)
 
 
-class DesktopBridgeHTTPServer(ThreadingHTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
-
-
 if __name__ == "__main__":
     TOKEN_FILE.read_text(encoding="ascii")
     restore_queue()
+    GEMINI.start()
     refresh_projects_async()
     threading.Thread(target=keep_tunnel, daemon=True).start()
-    DesktopBridgeHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

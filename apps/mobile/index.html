@@ -776,7 +776,14 @@ html[data-theme="orange"]{--user-bubble:#433832;--on-user-bubble:#fff5e8;--user-
 :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .fork-thread:hover{background:var(--surface-hover);color:var(--accent)}
 .fork-thread svg{width:18px;height:18px}
 
-#forkConfirmDialog{max-width:420px}
+#forkConfirmDialog,#deleteConfirmDialog{max-width:420px}
+#deleteConfirmDescription{font-size:15px;line-height:1.55;color:var(--ink-2);overflow-wrap:anywhere}
+#deleteConfirmDialog .dialog-actions{display:flex;justify-content:flex-end;align-items:center;gap:20px}
+#deleteConfirmDialog .dialog-actions button{width:auto;margin:0;font-size:13px}
+#deleteConfirmDialog .dialog-actions .secondary{padding-left:0;padding-right:0;border:0;background:transparent}
+#deleteConfirm{background:#c5221f;color:#fff;border-color:transparent}
+#deleteConfirm:hover{background:#a50e0e}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .chat-title-line .delete-thread:hover{color:#c5221f}
 #forkConfirmDescription{font-size:15px;line-height:1.55;color:var(--ink-2);overflow-wrap:anywhere}
 #forkConfirmDialog .dialog-actions{display:flex;justify-content:flex-end;align-items:center;gap:20px}
 #forkConfirmDialog .dialog-actions button{width:auto;margin:0;font-size:13px}
@@ -997,7 +1004,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     </div>
   </aside>
   <main class="chat">
-    <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><button id="cliResumeButton" type="button" hidden title="在终端继续当前会话" aria-label="在终端继续当前会话" aria-haspopup="dialog" aria-controls="cliResumeDialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg></button><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button></div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="最近会话"><svg class="recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="runningLabel">最近</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
+    <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><button id="cliResumeButton" type="button" hidden title="在终端继续当前会话" aria-label="在终端继续当前会话" aria-haspopup="dialog" aria-controls="cliResumeDialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg></button><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button><button id="deleteThread" type="button" class="fork-thread delete-thread" title="删除会话" aria-label="删除会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button></div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="最近会话"><svg class="recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="runningLabel">最近</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
     <div id="history" class="history"><div id="empty" class="empty"><strong>继续你的 Codex 工作</strong>打开一条会话，继续你的下一步。</div><button id="older" class="secondary older hidden" type="button">加载更早的消息</button><div id="messages"></div><div id="live"></div></div>
     <button id="jumpBottom" class="jump-bottom hidden" type="button" aria-label="回到底部查看最新消息">↓ 回到最新</button>
     <div id="composerWrap" class="composer-wrap hidden">
@@ -1039,6 +1046,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
 <dialog id="draftActionsDialog" aria-labelledby="draftActionsTitle"><div class="settings-head"><h2 id="draftActionsTitle">输入框操作</h2><button id="draftActionsClose" type="button" aria-label="关闭输入框操作"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="draft-action-list"><button id="draftActionsRewrite" type="button">整理表达</button><button id="draftActionsClear" type="button">清空输入</button></div></dialog>
 <dialog id="renameDialog" tabindex="-1" aria-labelledby="renameTitle"><h2 id="renameTitle">重命名会话</h2><label class="field" for="renameInput">会话名称</label><input id="renameInput" type="text" maxlength="200" required autocomplete="off"><p id="renameError" role="alert"></p><div class="dialog-actions"><button id="renameCancel" class="secondary" type="button">取消</button><button id="renameSave" class="primary" type="button">保存名称</button></div></dialog>
 <dialog id="forkConfirmDialog" tabindex="-1" aria-labelledby="forkConfirmTitle" aria-describedby="forkConfirmDescription"><h2 id="forkConfirmTitle">分叉会话？</h2><p id="forkConfirmDescription"></p><label class="field" for="forkTitleInput">新会话名称</label><input id="forkTitleInput" type="text" maxlength="200" required autocomplete="off"><div class="dialog-actions"><button id="forkCancel" class="secondary" type="button">取消</button><button id="forkConfirm" class="primary" type="button">确认分叉</button></div></dialog>
+<dialog id="deleteConfirmDialog" tabindex="-1" aria-labelledby="deleteConfirmTitle" aria-describedby="deleteConfirmDescription"><h2 id="deleteConfirmTitle">删除会话？</h2><p id="deleteConfirmDescription"></p><div class="dialog-actions"><button id="deleteCancel" class="secondary" type="button">取消</button><button id="deleteConfirm" class="primary" type="button">确认删除</button></div></dialog>
 <dialog id="filePreviewDialog" aria-labelledby="filePreviewTitle" style="width:min(92vw,850px);max-height:85dvh;padding:20px;box-sizing:border-box"><header style="display:flex;align-items:center;gap:12px"><strong id="filePreviewTitle" style="flex:1;overflow-wrap:anywhere">文件预览</strong><button type="button" id="filePreviewClose" aria-label="关闭文件预览">✕</button></header><div id="filePreviewBody" class="markdown" style="overflow:auto;max-height:65dvh;margin-top:16px;overflow-wrap:anywhere"></div></dialog>
 <dialog id="forwardDialog" tabindex="-1" aria-labelledby="forwardTitle"><div class="settings-head"><h2 id="forwardTitle">转发给其他用户</h2><button id="forwardClose" type="button" aria-label="关闭转发"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><label class="field" for="forwardTo">接收用户</label><select id="forwardTo"></select><label class="field" for="forwardNote">附言（可选）</label><input id="forwardNote" type="text" maxlength="500" placeholder="可以补充一句说明…" autocomplete="off"><label class="field" for="forwardPreview">转发内容</label><textarea id="forwardPreview" rows="5"></textarea><div id="forwardError" class="compose-error" role="alert"></div><div class="dialog-actions"><button id="forwardCancel" class="secondary" type="button">取消</button><button id="forwardSend" class="primary" type="button">确认转发</button></div></dialog>
 <dialog id="inboxDialog" tabindex="-1" aria-labelledby="inboxTitle"><div class="settings-head"><h2 id="inboxTitle">收到的消息</h2><button id="inboxClose" type="button" aria-label="关闭消息"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="inboxListView"><div id="inboxList" class="inbox-list"></div></div><div id="inboxDetailView" class="hidden"><div class="inbox-detail-meta"><strong id="inboxDetailFrom"></strong><span id="inboxDetailTime"></span></div><div id="inboxDetailNote" class="inbox-detail-note hidden"></div><div id="inboxDetailBody" class="inbox-detail-body markdown"></div><div class="inbox-dispatch"><label class="field" for="inboxTargetThread">转发到会话执行</label><select id="inboxTargetThread"></select><div id="inboxError" class="compose-error" role="alert"></div><div class="inbox-dispatch-actions"><button id="inboxBack" class="secondary" type="button">‹ 返回列表</button><button id="inboxCopy" class="secondary" type="button">复制</button><button id="inboxDelete" class="secondary" type="button">删除</button><button id="inboxDispatch" class="primary" type="button">发送到会话执行</button></div></div></div></dialog>
@@ -1092,7 +1100,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     try{
       localStorage.setItem('workanywhere-workspace-provider',data.provider||'codex');
       localStorage.setItem('workanywhere-desktop-ui',data.desktop_ui?'1':'');
-      const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
+      const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,can_manage_projects:data.can_manage_projects,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
       if(payload.length<=131072)localStorage.setItem(machineKey('workanywhere-swr-projects'),payload);
     }catch{}
   }
@@ -1307,7 +1315,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function configureWorkspace(data){
     document.documentElement.classList.toggle('desktop-multi',Boolean(data.desktop_ui));setWorkspaceMode(data.provider||'codex');
     projectDeviceLabel=data.device||'';
-    $('manageProjects').classList.toggle('hidden', !cliBridge() || !data.can_manage_projects);
+    $('manageProjects').classList.toggle('hidden', !data.can_manage_projects);
     const bar=$('providerSwitch');bar.classList.remove('hidden');
     const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
     // In the CLI workspace a tool that is out (e.g. Gemini signed out) hands over to another for now and comes back once ready, unless the
@@ -1925,6 +1933,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function renderActivity(){
     // Renaming follows the bridge's capability; older desktop bridges retain their existing controls.
     $('forkThread').hidden=cliBridge()||!selectedThread||!['codex','gemini',undefined,null].includes(selectedThread.provider);
+    $('deleteThread').hidden=cliBridge()||!selectedThread||!['codex','gemini',undefined,null].includes(selectedThread.provider);
     $('cliResumeButton').hidden=!cliBridge()||!selectedThread?.cli_resume?.command;
     $('renameThread').hidden=!selectedThread||!(selectedThread.can_rename??(!cliBridge()&&['codex','gemini',undefined,null].includes(selectedThread.provider)));
     renderQueuedInstructions();
@@ -2780,6 +2789,40 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }catch(error){composeError('分叉会话：'+error.message)}
     finally{forkBusy=false;button.disabled=false;button.removeAttribute('aria-busy')}
   };
+  let deleteBusy=false,deleteSource=null;
+  $('deleteThread').onclick=()=>{
+    if(deleteBusy||!selectedThread)return;
+    deleteSource={id:selectedThread.id,machine:currentMachine,title:selectedThread.title||'当前会话'};
+    $('deleteConfirmDescription').textContent='确定要删除「'+deleteSource.title+'」吗？删除后会从会话列表中移除。';
+    $('deleteConfirmDialog').showModal();$('deleteConfirmDialog').focus({preventScroll:true});
+  };
+  $('deleteCancel').onclick=()=>{$('deleteConfirmDialog').close();deleteSource=null};
+  $('deleteConfirm').onclick=async()=>{
+    const target=deleteSource;
+    if(!target||target.id!==selectedThread?.id||target.machine!==currentMachine){$('deleteConfirmDialog').close();deleteSource=null;return}
+    $('deleteConfirmDialog').close();deleteSource=null;
+    if(deleteBusy||!selectedThread)return;
+    const source=target.id,machine=target.machine,epoch=machineEpoch,button=$('deleteThread');
+    deleteBusy=true;button.disabled=true;button.setAttribute('aria-busy','true');composeError('');
+    try{
+      await api('/api/codex/threads/'+source+'/delete',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      if(epoch!==machineEpoch)return;
+      for(const project of projects)project.threads=project.threads.filter(t=>t.id!==source);
+      threadCache.delete(source);
+      void threadDb().then(db=>{if(!db)return;try{db.transaction('threads','readwrite').objectStore('threads').delete(source)}catch{}});
+      if(selectedThread?.id===source){
+        selectedThread=null;selectedProject=null;
+        $('shell').classList.remove('chat-open');
+        $('threadTitle').textContent='选择一条会话';
+        $('threadProject').textContent='从左侧打开任务';
+        $('messages').replaceChildren();$('live').replaceChildren();
+        $('empty').classList.remove('hidden');$('composerWrap').classList.add('hidden');
+        leaveThread();renderActivity();updateJumpButton();
+      }
+      renderSidebar();queueSync({projects:true});
+    }catch(error){composeError('删除会话：'+error.message)}
+    finally{deleteBusy=false;button.disabled=false;button.removeAttribute('aria-busy')}
+  };
   $('activityClose').onclick=()=>$('activityDialog').close();
   const themeSettings=['gemini-light','gemini-dark','classic','orange'],themeColors={'gemini-light':'#eaf1fb','gemini-dark':'#0b0d14',classic:'#eaece3',orange:'#eeeae3'};
   function applyTheme(setting,save=true){
@@ -3025,7 +3068,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       if(epoch!==machineEpoch)return;
       for(const row of result.projects)if(!projects.some(p=>p.id===row.id))projects.push(row);
       projectEditRevision++;newRoot=result.root;
-      fillNewDialog();renderSidebar();newError('');queueSync({projects:true});
+      if(cliMode())fillNewDialog();else{refreshNewProjects();const added=result.projects.find(p=>p.provider==='codex')||result.projects[0];if(added)$('newProject').value=added.id}
+      renderSidebar();newError('');queueSync({projects:true});
       $('projectDialog').close();$('newTask').focus();
     }catch(error){if(epoch===machineEpoch)projectError(error.message)}
     finally{
