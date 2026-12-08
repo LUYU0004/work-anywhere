@@ -191,6 +191,8 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
    return {lines:Math.round(title.clientHeight/line),cut:title.scrollHeight>title.clientHeight+1||title.scrollWidth>title.clientWidth+1,fits:subtitle.bottom<=head.bottom&&head.bottom<=history.top+0.5}});
   for(const [options,lines] of [[phone,2],[{viewport:{width:1280,height:900}},1]]){
    page=await open(options);await openRunning(page);
+   // A title that needs two lines on a phone beside 返回 and 最近, and one line on a computer.
+   await page.evaluate(()=>{document.getElementById('threadTitle').textContent='修复 iPhone 上加载更早消息时画面跳动'});await frames(page);
    assert.deepEqual(await header(page),{lines,cut:false,fits:true},`at ${options.viewport.width}px the title shows in full on ${lines} line(s)`);
    await page.evaluate(()=>{document.getElementById('threadTitle').textContent='一个非常长的会话标题'.repeat(12)});await frames(page);
    assert.deepEqual(await header(page),{lines:2,cut:true,fits:true},`at ${options.viewport.width}px a longer title stops at two lines`);
