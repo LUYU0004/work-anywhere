@@ -2947,6 +2947,71 @@ class BridgeTests(unittest.TestCase):
                          [(40, {'decision': 'accept'}), (41, {'decision': 'acceptForSession'})])
         self.assertEqual(job['status'], 'completed')
 
+    def test_codex_speed_reaches_turn_start_and_uses_resolved_model(self):
+        b = self.bridge
+        b.MULTI = True
+        root = Path(self.tmp.name)
+        cache = root / '.codex' / 'models_cache.json'
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text(json.dumps({'models': [
+            {'slug': 'model-a', 'service_tiers': [{'id': 'priority', 'name': 'Fast'}]},
+            {'slug': 'model-b', 'additional_speed_tiers': ['fast']},
+            {'slug': 'plain', 'service_tiers': []},
+        ]}))
+        project = {'provider': 'codex', 'root': str(root)}
+        with patch.object(b.native_sessions, 'HOME', root), patch.object(b.native_sessions, 'codex_turn_speed_available', return_value=True):
+            for speed, model, resolved, expected in [
+                (None, 'default', 'model-a', None), ('standard', 'default', 'model-a', 'default'),
+                ('fast', 'default', 'model-a', 'priority'), ('fast', 'model-b', 'model-b', 'fast'),
+                ('fast', 'default', 'plain', 'unsupported'),
+            ]:
+                with self.subTest(speed=speed, model=model, resolved=resolved), b.LOCK:
+                    payload = {'confirmed': True, 'text': 'next', 'model': model}
+                    if speed:
+                        payload['speed'] = speed
+                    posted = b.submit(None, payload, project)
+                    job = b.STATE['jobs'][posted['job_id']]
+                    self.assertEqual(job.get('speed'), speed)
+                def replies(msg):
+                    return {'initialize': [{'id': 1, 'result': {}}],
+                            'thread/start': [{'id': 2, 'result': {'thread': {'id': 'c'}, 'model': resolved}}],
+                            'turn/start': [{'id': 3, 'result': {'turn': {'id': 't'}}},
+                                           {'method': 'turn/completed', 'params': {'turn': {'id': 't', 'status': 'completed'}}}]}.get(msg.get('method'), [])
+                process, written = self._scripted_process(replies)
+                with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: process()):
+                    b.execute(job)
+                turns = [m['params'] for m in written if m.get('method') == 'turn/start']
+                if expected == 'unsupported':
+                    self.assertEqual(turns, [])
+                    self.assertIn('未提供 Fast', job['error'])
+                else:
+                    self.assertEqual(len(turns), 1)
+                    self.assertEqual(turns[0].get('serviceTierForTurn'), expected)
+                    self.assertNotIn('serviceTier', turns[0])
+            for provider, model, speed in [('codex', 'plain', 'fast'), ('claude', 'default', 'fast'), ('codex', 'default', 'invalid')]:
+                with self.assertRaises(ValueError), b.LOCK:
+                    b.submit(None, {'text': 'x', 'confirmed': True, 'model': model, 'speed': speed}, {**project, 'provider': provider})
+
+    def test_codex_speed_change_during_a_turn_is_queued(self):
+        b = self.bridge
+        models = [{'id': 'default', 'provider': 'codex', 'fast_tier': 'priority'}]
+        with patch.object(b, 'model_catalog', return_value=models), b.LOCK:
+            first = self._codex_thread()
+            running = b.claim_job()
+            b.RUNNING[running['id']] = {'steer': lambda *args: True}
+            payload = {'text': 'next', 'confirmed': True, 'mode': 'steer', 'speed': 'fast'}
+            queued = b.submit(first['thread_id'], payload)
+            self.assertEqual(queued['status'], 'waiting')
+            self.assertEqual(b.STATE['jobs'][queued['job_id']]['speed'], 'fast')
+            running['speed'] = 'fast'
+            inherited = b.submit(first['thread_id'], {'text': 'follow native', 'confirmed': True, 'mode': 'steer'})
+            self.assertEqual(inherited['status'], 'waiting')
+            self.assertNotIn('speed', b.STATE['jobs'][inherited['job_id']])
+            inserted = b.submit(first['thread_id'], payload)
+            self.assertEqual(inserted['status'], 'steered')
+            b.requeue_steer(running, inserted['message_id'])
+            self.assertEqual(b.STATE['jobs'][running['steers'][0]['queued_as']]['speed'], 'fast')
+
     def test_codex_auto_review_and_full_access(self):
         b = self.bridge
         b.MULTI = True

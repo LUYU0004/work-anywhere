@@ -15,6 +15,40 @@ import native_sessions as native
 
 
 class NativeTests(unittest.TestCase):
+    def test_speed_capability_requires_schema_and_model_support(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / 'codex'
+            binary.touch()
+            cache = root / '.codex/models_cache.json'
+            cache.parent.mkdir()
+            cache.write_text(json.dumps({'models': [
+                {'slug': 'fast-model', 'service_tiers': [{'id': 'priority'}]},
+                {'slug': 'plain', 'service_tiers': []},
+                {'slug': 'legacy', 'additional_speed_tiers': ['fast']},
+            ]}))
+            supported = False
+            def generate(command, **kwargs):
+                schema = Path(command[-1]) / 'v2/TurnStartParams.json'
+                schema.parent.mkdir()
+                schema.write_text(json.dumps({'properties': {'serviceTierForTurn': {}} if supported else {}}))
+            native._has_turn_speed.cache_clear()
+            try:
+                with patch.object(native, 'HOME', root), patch.object(native, 'codex_binary', return_value=str(binary)), patch.object(native.subprocess, 'run', side_effect=generate) as run:
+                    self.assertFalse(any(m.get('fast_tier') for m in native.models()))
+                    native.models()
+                    self.assertEqual(run.call_count, 1, 'schema probe is cached for this binary')
+                    supported = True
+                    stamp = binary.stat().st_mtime_ns + 1000000000
+                    os.utime(binary, ns=(stamp, stamp))
+                    models = {m['id']: m for m in native.models()}
+                    self.assertEqual(run.call_count, 2, 'an updated binary is probed again')
+                    self.assertEqual(models['fast-model']['fast_tier'], 'priority')
+                    self.assertEqual(models['legacy']['fast_tier'], 'fast')
+                    self.assertNotIn('fast_tier', models['plain'])
+            finally:
+                native._has_turn_speed.cache_clear()
+
     def test_native_import_preserves_old_tools_after_cli_rewrites_live_transcript(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
