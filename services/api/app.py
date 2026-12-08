@@ -20,6 +20,7 @@ from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
 from meetings import MeetingMixin
 from rewrite import RewriteMixin
+from inbox import InboxMixin
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -106,7 +107,7 @@ def known_task(task_id: str) -> bool:
     )
 
 
-class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
+class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
     archive_store = ArchiveStore(PREFERENCES)
@@ -261,6 +262,8 @@ class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPReque
         if self.push_get(path):
             return
         if self.meeting_get(path, ROOT):
+            return
+        if self.inbox_get(path):
             return
         if path == '/api/codex/events':
             machine, _, error = self.machine_target()
@@ -472,6 +475,8 @@ class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPReque
             return
         if path == "/api/draft/rewrite":
             return self.rewrite_draft()
+        if self.inbox_post(path):
+            return
         if self.meeting_post(path, self.dispatch_meeting):
             return
         if path == "/api/codex/archive":
