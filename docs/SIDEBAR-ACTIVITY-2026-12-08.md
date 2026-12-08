@@ -29,4 +29,12 @@
 
 只发布 `apps/mobile/index.html`。主工作目录的既有未提交内容未纳入本次变更；API、桥接和任务执行服务不在本次修改范围。
 
-发布前发现线上 HTML 已更新为 `74d6d2c`（Codex 消息保留和实时同步修复），已合入该提交。相对于已发布的 `74d6d2c`，HTML 差异只有本次栏目合并。使用受限发布通道的预期哈希检查避免覆盖其他发布。具体发布结果及备份位置将在完成后补充。
+发布前发现线上 HTML 已更新为 `74d6d2c`（Codex 消息保留和实时同步修复），已合入该提交。相对于已发布的 `74d6d2c`，HTML 差异只有本次栏目合并。使用受限发布通道的预期哈希检查避免覆盖其他发布。
+
+2026-12-08 21:36（Asia/Singapore）发布完成：
+
+- 功能提交 `108699f`，合入线上同步修复后的发布提交 `5c18c95`，已推送 `main` 和 `unify-sidebar-activity`。
+- 线上 HTML SHA256：`8616d27d8f77c746efa14a894921b1ab892f2da0c012d0597e459438ea24ed40`，发布后再次读取与提交文件一致。
+- API 文件哈希前后相同；登录页发布前后均为 HTTP 200。
+- 云端回滚备份：`/opt/voice-ide-backups/jonty-20261208T213650-ddec6c/`。如需回滚，只通过发布通道恢复其中的 `apps/mobile/index.html`。
+- 发布输出及前后哈希保存在 `artifacts/sidebar-activity/deployment.log`、`online-before.json`、`online-after.json`。
