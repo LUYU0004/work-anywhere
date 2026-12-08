@@ -274,6 +274,8 @@ class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPReque
                 request = urllib.request.Request(machine["base"] + '/events?' + urlencode({'thread': thread_id}),
                     headers={'X-Voiceide-Bridge-Token': token})
                 upstream = urllib.request.urlopen(request, timeout=25)
+                if getattr(upstream, 'fp', None) and getattr(upstream.fp, 'raw', None) and getattr(upstream.fp.raw, '_sock', None):
+                    upstream.fp.raw._sock.settimeout(45)
             except (OSError, ValueError, urllib.error.URLError):
                 return self.send_json(503, {'error': '本机 Codex 未连接'})
             self.send_response(200)
@@ -282,8 +284,13 @@ class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPReque
             self.send_header('X-Accel-Buffering', 'no')
             self.end_headers()
             try:
+                self.wfile.write(b': connected\n\n')
+                self.wfile.flush()
                 with upstream:
-                    for line in upstream:
+                    while True:
+                        line = upstream.readline()
+                        if not line:
+                            break
                         self.wfile.write(line)
                         self.wfile.flush()
             except (OSError, ConnectionError):
