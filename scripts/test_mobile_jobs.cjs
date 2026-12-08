@@ -2,7 +2,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const html=fs.readFileSync('apps/mobile/index.html','utf8');
 let code=html.split('<script>')[1].split('</script>')[0];
 code=code.replace(/  loadProjects\(\)\.then\(.*\);\n/, '').replace(/  startEvents\(\);\s*$/, '');
-const nodes=new Map();const node=()=>({disabled:false,value:'',textContent:'',children:[],classList:{add(){},remove(){},toggle(){},contains(){return true}},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},add(){},addEventListener(){}});
+const nodes=new Map();const node=()=>({disabled:false,value:'',textContent:'',children:[],dataset:{},style:{setProperty(){}},classList:{add(){},remove(){},toggle(){},contains(){return true}},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},add(){},addEventListener(){},setAttribute(){},removeAttribute(){},getAttribute(){return null}});
 const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)||null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
 const ctx=vm.createContext({console,document:{documentElement:{dataset:{},classList:{add(){},remove(){},toggle(){},contains(){return false}}},getElementById:id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)},createElement:node,querySelector:()=>node(),addEventListener(){}},window:{addEventListener(){}},sessionStorage:storage(),localStorage:storage(),setTimeout:()=>1,setInterval:()=>1,clearInterval(){},queueMicrotask:fn=>Promise.resolve().then(fn),MutationObserver:class{observe(){}takeRecords(){return []}},ResizeObserver:class{observe(){}},alert(){throw Error('unexpected alert')}});
 vm.runInContext(code,ctx);
