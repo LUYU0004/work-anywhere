@@ -361,7 +361,7 @@
     .theme-swatch:after{content:"";position:absolute;right:12px;bottom:11px;width:44%;height:14px;border-radius:999px;background:var(--sw-accent)}
     .theme-swatch[data-swatch="gemini-light"]{--sw-main:#ffffff;--sw-side:#f0f4f9;--sw-bubble:#e9eef6;--sw-accent:#0b57d0}
     .theme-swatch[data-swatch="gemini-dark"]{--sw-main:#131314;--sw-side:#1e1f20;--sw-bubble:#333537;--sw-accent:#a8c7fa}
-    .theme-swatch[data-swatch="classic"]{--sw-main:#f6f7f2;--sw-side:#eaece3;--sw-bubble:#23372d;--sw-accent:#b58038;background:linear-gradient(135deg,#f3f4ec 0 48%,#23372d 48% 74%,#b58038 74%)}
+    .theme-swatch[data-swatch="classic"]{--sw-main:#f3f7f2;--sw-side:#e4eee5;--sw-bubble:#d6ecde;--sw-accent:#2d7053;background:radial-gradient(circle at 82% 20%,#d2eadb 0,transparent 56%),radial-gradient(circle at 18% 85%,#efe6d2 0,transparent 55%),linear-gradient(135deg,#f4f8f3,#e5eee6)}
     .theme-swatch[data-swatch="auto"]{background:linear-gradient(90deg,#ffffff 0 50%,#131314 50% 100%)}
     .theme-swatch[data-swatch="auto"]:before,.theme-swatch[data-swatch="auto"]:after{inset:auto auto 11px 9%;width:32%;height:14px;border-radius:999px;background:#0b57d0}
     .theme-swatch[data-swatch="auto"]:after{left:59%;background:#a8c7fa}
@@ -488,27 +488,35 @@
 #runningTasks .thread,#completedTasks .thread{margin:0;padding:5px 8px;min-height:44px;line-height:1.3}
 #runningTasks .thread-name,#completedTasks .thread-name{row-gap:1px}
 #runningTasks .thread-project,#completedTasks .thread-project{font-size:10px;line-height:14px}
-html[data-theme="classic"] .sidebar{background:var(--sidebar-bg)}
-html[data-theme="classic"] .brand{color:#262b26}
-html[data-theme="classic"] .brand:before{background:#2d6a4f}
-html[data-theme="classic"] .provider-switch button[aria-pressed="true"]{background:#fcfcf9;color:#262b26;box-shadow:0 1px 3px #242b2212}
-html[data-theme="classic"] #runningTasks{background:#23372d;color:#f3f2eb;box-shadow:none;--ink:#f3f2eb;--ink-2:#dcd8c8;--muted:#b2b0a0;--line:#3a5144;--surface-hover:#2f473b;--accent-soft:#3d5748;--on-accent-soft:#fbf8ee;--running-ink:#ecc88a;--running-bg:#33493d;--running-dot:#e3b76e}
-html[data-theme="classic"] #runningTasks .activity-heading{color:#e3be84}
-html[data-theme="classic"] #runningTasks .activity-heading:before{background:#e3b76e}
-html[data-theme="classic"] #runningTasks .thread.active{background:#344e41;color:#fcf9ef}
-html[data-theme="classic"] #completedTasks,html[data-theme="classic"] #recentTasks{background:#e4e3d9;box-shadow:none}
+html[data-theme="classic"] .sidebar{background:radial-gradient(circle at 12% 6%,rgba(196,228,207,.45) 0,transparent 48%),radial-gradient(circle at 92% 88%,rgba(232,216,184,.36) 0,transparent 46%),linear-gradient(168deg,#e7efe7 0%,#edf2ea 55%,#eceee3 100%);border-right:1px solid rgba(45,106,79,.12)}
+html[data-theme="classic"] .chat{background:radial-gradient(circle at 86% 10%,rgba(202,232,213,.42) 0,transparent 46%),radial-gradient(circle at 12% 88%,rgba(236,223,196,.34) 0,transparent 44%),radial-gradient(rgba(45,106,79,.075) 1px,transparent 1px),#f4f7f2;background-size:100% 100%,100% 100%,22px 22px,100% 100%}
+html[data-theme="classic"] .chat-head{background:rgba(244,247,242,.68);-webkit-backdrop-filter:blur(16px) saturate(135%);backdrop-filter:blur(16px) saturate(135%);border-bottom:1px solid rgba(45,106,79,.09)}
+html[data-theme="classic"] .composer-wrap{background:transparent}
+html[data-theme="classic"] .brand{color:#23332a}
+html[data-theme="classic"] .brand:before{background:linear-gradient(135deg,#2d7053,#a67a3a)}
+html[data-theme="classic"] .provider-switch{background:rgba(255,255,255,.45);border:1px solid rgba(45,106,79,.12);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+html[data-theme="classic"] .provider-switch button[aria-pressed="true"]{background:rgba(252,253,249,.88);color:#1f382b;box-shadow:0 2px 8px rgba(34,72,52,.09),inset 0 1px 0 rgba(255,255,255,.9)}
+html[data-theme="classic"] #sessionSearch{background:rgba(252,253,249,.65);border:1px solid rgba(45,106,79,.14);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+html[data-theme="classic"] #runningTasks{background:linear-gradient(135deg,rgba(255,255,255,.72),rgba(218,238,224,.56));-webkit-backdrop-filter:blur(14px) saturate(135%);backdrop-filter:blur(14px) saturate(135%);border:1px solid rgba(45,106,79,.22);border-left:3px solid #2d7053;box-shadow:0 4px 18px rgba(34,72,52,.06),inset 0 1px 0 rgba(255,255,255,.82);color:#1f3328}
+html[data-theme="classic"] #runningTasks .activity-heading{color:#236146}
+html[data-theme="classic"] #runningTasks .activity-heading:before{background:#349368;box-shadow:0 0 0 3px rgba(52,147,104,.22)}
+html[data-theme="classic"] #runningTasks .thread.active{background:rgba(45,112,83,.13);color:#174230}
+html[data-theme="classic"] #completedTasks,html[data-theme="classic"] #recentTasks{background:rgba(252,252,248,.56);-webkit-backdrop-filter:blur(12px) saturate(125%);backdrop-filter:blur(12px) saturate(125%);border:1px solid rgba(118,136,116,.18);box-shadow:0 2px 12px rgba(34,62,46,.04),inset 0 1px 0 rgba(255,255,255,.75)}
 html[data-theme="classic"] #completedTasks .activity-heading,html[data-theme="classic"] #recentTasks .activity-heading{color:#665e4e}
-html[data-theme="classic"] .project .thread.active,html[data-theme="classic"] #completedTasks .thread.active,html[data-theme="classic"] #recentTasks .thread.active{background:#dcebe1;color:#1b4935}
-html[data-theme="classic"] .composer{background:#fcfcf9;border-color:#d2d6c8;box-shadow:0 3px 14px #242b2208}
-html[data-theme="classic"] .composer:focus-within{border-color:#b5894a;box-shadow:0 0 0 3px #b5854218}
-html[data-theme="classic"] .compose-actions #send,html[data-theme="classic"] .quick-compose-actions #quickSend{background:#23372d;color:#f9f8f1;border-color:#23372d;box-shadow:0 2px 5px #1a241c18}
-html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="classic"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="classic"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{background:#2f4a3c;border-color:#2f4a3c}
-html[data-theme="classic"] .compose-actions #send:active,html[data-theme="classic"] .quick-compose-actions #quickSend:active{background:#1b2b23}
+html[data-theme="classic"] .project .thread.active,html[data-theme="classic"] #completedTasks .thread.active,html[data-theme="classic"] #recentTasks .thread.active{background:rgba(210,235,219,.78);color:#184a34;box-shadow:inset 0 0 0 1px rgba(45,106,79,.16)}
+html[data-theme="classic"] .bubble.user{background:linear-gradient(135deg,rgba(214,236,222,.9),rgba(233,241,226,.88));color:#193627;border:1px solid rgba(45,106,79,.18);box-shadow:0 3px 12px rgba(30,68,48,.07),inset 0 1px 0 rgba(255,255,255,.78)}
+html[data-theme="classic"] .composer{background:rgba(252,253,249,.74);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border:1px solid rgba(45,106,79,.18);box-shadow:0 8px 26px rgba(30,62,46,.07),inset 0 1px 0 rgba(255,255,255,.88)}
+html[data-theme="classic"] .composer:focus-within{border-color:rgba(45,106,79,.42);box-shadow:0 10px 30px rgba(45,106,79,.11),0 0 0 3px rgba(45,106,79,.10),inset 0 1px 0 rgba(255,255,255,.94)}
+html[data-theme="classic"] .compose-actions #send,html[data-theme="classic"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#2d7053,#3d8a68);color:#f7fbf8;border:0;box-shadow:0 4px 12px rgba(45,112,83,.22),inset 0 1px 0 rgba(255,255,255,.26)}
+html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="classic"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="classic"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{background:linear-gradient(135deg,#256147,#347a5b)}
+html[data-theme="classic"] .compose-actions #send:active,html[data-theme="classic"] .quick-compose-actions #quickSend:active{background:#21563f}
+html[data-theme="classic"] dialog,html[data-theme="classic"] .model-menu,html[data-theme="classic"] .project-menu{background:rgba(251,252,248,.86);-webkit-backdrop-filter:blur(22px) saturate(140%);backdrop-filter:blur(22px) saturate(140%);border:1px solid rgba(45,106,79,.16)}
+html[data-theme="classic"] .markdown code{border:1px solid rgba(181,133,66,.22)}
 html[data-theme="classic"] .usage-inline .usage-week{color:#a67432}
-html[data-theme="classic"] .model-button{color:#4b5147}
-html[data-theme="classic"] .session-tools .session-action{color:#5e6256}
-html[data-theme="classic"] .copy-message{color:#7c7c6e}
-html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .copy-message:hover,html[data-theme="classic"] :where(body.can-hover) .copy-message:hover{color:#a67432;background:#f0eadc}
+html[data-theme="classic"] .model-button{color:#465249}
+html[data-theme="classic"] .session-tools .session-action{color:#566258}
+html[data-theme="classic"] .copy-message{color:#777c6f}
+html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .copy-message:hover,html[data-theme="classic"] :where(body.can-hover) .copy-message:hover{color:#a67432;background:rgba(240,234,220,.78)}
 
 
 
@@ -786,7 +794,7 @@ html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#3
 #recentTasks .thread-name{row-gap:1px}
 #recentTasks .thread-project{font-size:10px;line-height:14px}
 #recentTasks .done-dot{display:none}
-html[data-theme="classic"] #recentTasks{background:#e4e3d9;box-shadow:none}
+html[data-theme="classic"] #recentTasks{background:rgba(252,252,248,.56);-webkit-backdrop-filter:blur(12px) saturate(125%);backdrop-filter:blur(12px) saturate(125%);border:1px solid rgba(118,136,116,.18);box-shadow:0 2px 12px rgba(34,62,46,.04),inset 0 1px 0 rgba(255,255,255,.75)}
 html[data-theme="classic"] #recentTasks .activity-heading{color:#665e4e}
 html[data-theme="orange"] #recentTasks{background:#e3ddd3;box-shadow:none}
 html[data-theme="orange"] #recentTasks .activity-heading{color:#686056}
