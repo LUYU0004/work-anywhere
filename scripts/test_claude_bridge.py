@@ -30,6 +30,19 @@ class BridgeTests(unittest.TestCase):
     def submit(self, tid=None, **kwargs):
         return self.bridge.post_turn(tid, {'text': 'hello', 'confirmed': True, **kwargs})
 
+    def test_project_list_reports_latest_native_or_web_message(self):
+        bridge = self.bridge
+        tid = self.submit()['thread_id']
+        item = bridge.STATE['threads'][tid]
+        def listed():
+            return next(t for p in bridge.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+        sent_at = listed()['last_message_at']
+        item['native_last_message_at'] = sent_at - 10
+        item['updated_at'] = sent_at + 60
+        self.assertEqual(listed()['last_message_at'], sent_at)
+        item['native_last_message_at'] = sent_at + 30
+        self.assertEqual(listed()['last_message_at'], sent_at + 30)
+
     def test_slow_history_does_not_block_projects(self):
         b = self.bridge
         new = self.submit()
@@ -108,6 +121,34 @@ class BridgeTests(unittest.TestCase):
             self.assertIsNone(b.claim_job())
             b.STATE['jobs'][first['job_id']]['status'] = 'completed'
             self.assertEqual(b.claim_job()['id'], queued['job_id'])
+
+    def test_codex_queue_previews_are_independent_of_history_pagination(self):
+        b = self.bridge
+        b.MULTI = True
+        with patch.object(b.native_sessions, 'models', return_value=[{'id': 'default', 'provider': 'codex'}]):
+            with b.LOCK:
+                first = b.submit(None, {'text': 'first', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+            tid = first['thread_id']
+            queued = [self.submit(tid, mode='queue', text=f'{n} ' + '字' * 300)['job_id'] for n in range(8)]
+        with b.LOCK:
+            self.assertEqual(b.claim_job()['id'], first['job_id'])
+        request = self._bridge_server()
+        _, page = request(f'/threads/{tid}?limit=1')
+        self.assertEqual(len(page['messages']), 10)
+        self.assertNotIn(queued[0] + ':user', [m['id'] for m in page['messages']])
+        self.assertEqual([j['id'] for j in page['queued_instructions']], queued)
+        self.assertEqual(page['queued_instructions'][0]['preview'], ('0 ' + '字' * 300)[:240])
+        with b.LOCK:
+            b.STATE['threads'][tid]['messages'] = [{'id': str(n), 'role': 'assistant', 'text': str(n)} for n in range(12)]
+        _, page = request(f'/threads/{tid}?limit=1&queue=separate')
+        self.assertEqual([m['id'] for m in page['messages']], list(map(str, range(2, 12))))
+        self.assertEqual(page['next_cursor'], '2')
+        self.assertEqual([j['id'] for j in page['queued_instructions']], queued)
+        with b.LOCK:
+            b.STATE['jobs'][first['job_id']]['status'] = 'completed'
+            self.assertEqual(b.claim_job()['id'], queued[0])
+        _, page = request(f'/threads/{tid}?limit=1')
+        self.assertEqual([j['id'] for j in page['queued_instructions']], queued[1:])
 
     def test_execution_and_resume(self):
         b = self.bridge
@@ -450,6 +491,77 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(listed[new['thread_id']]['continued_from'], 'desk-1')
         self.assertNotIn('continued_from', listed[plain['thread_id']])
         self.assertNotIn('continued_from', listed['desk-1'])
+
+    def test_repeated_gemini_handoff_reuses_the_first_session_even_before_it_starts(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        payload = {'text': 'first', 'confirmed': True, 'continue_from': 'desk-1'}
+        project = {'provider': 'gemini', 'root': str(b.ROOT)}
+        with b.LOCK:
+            first = b.submit(None, payload, project)
+            second = b.submit(None, {**payload, 'text': 'next'}, project)
+        self.assertEqual(first['thread_id'], second['thread_id'])
+        self.assertEqual(len(b.STATE['threads']), 2)
+        self.assertEqual(b.STATE['jobs'][second['job_id']]['input_text'], 'next')
+
+    def test_legacy_gemini_handoff_link_is_recovered_from_exact_source_path(self):
+        b = self.bridge
+        b.MULTI = b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        with b.LOCK:
+            first = b.submit(None, {'text': 'first', 'confirmed': True, 'continue_from': 'desk-1'},
+                             {'provider': 'gemini', 'root': str(b.ROOT)})
+        item = b.STATE['threads'][first['thread_id']]
+        del item['continued_from']
+        with patch.object(b.native_sessions, 'discover', return_value=[]), patch.object(b.native_sessions, 'gemini_discover', return_value=[]):
+            b.refresh_native()
+        self.assertEqual(item['continued_from'], 'desk-1')
+        self.assertEqual(json.loads(b.STATE_FILE.read_text())['threads'][item['id']]['continued_from'], 'desk-1')
+        self.assertEqual(b.recover_gemini_continuations(), set(), 'migration is idempotent')
+        # The durable message also recovers the link when the finished job was pruned.
+        item['messages'] = [{'role': 'user', 'text': b.STATE['jobs'][first['job_id']]['input_text']}]
+        b.STATE['jobs'].clear()
+        del item['continued_from']
+        self.assertEqual(b.recover_gemini_continuations(), {item['id']})
+
+    def test_gemini_handoff_does_not_guess_by_title_or_use_another_project(self):
+        b = self.bridge
+        b.GEMINI = True
+        b.CONFIG['gemini'] = 'agy'
+        self._desktop_gemini_thread()
+        with b.LOCK:
+            first = b.submit(None, {'text': 'first', 'confirmed': True, 'continue_from': 'desk-1'},
+                             {'provider': 'gemini', 'root': str(b.ROOT)})
+        item = b.STATE['threads'][first['thread_id']]
+        del item['continued_from']
+        item['cwd'] = str(b.ROOT / 'other-project')
+        self.assertEqual(b.recover_gemini_continuations(), set())
+        item['cwd'] = str(b.ROOT)
+        b.STATE['jobs'][first['job_id']]['input_text'] = '接续：Creating MATARIA-GYM Environment Ideas'
+        self.assertEqual(b.recover_gemini_continuations(), set(), 'matching titles are insufficient')
+
+    def test_gemini_resume_command_uses_native_id_and_quotes_shell_paths(self):
+        import shlex
+        b = self.bridge
+        b.CONFIG['gemini'] = "/opt/CLI tools/agy"
+        root = b.ROOT / "a 'quoted' $(directory)"
+        root.mkdir()
+        home = b.ROOT / 'test-home'
+        conversation = home / '.gemini/antigravity-cli/conversations/native-id.db'
+        conversation.parent.mkdir(parents=True)
+        conversation.touch()
+        item = {'id': 'web-id', 'native_id': 'native-id', 'provider': 'gemini', 'resumable': True, 'cwd': str(root)}
+        with patch.object(b.native_sessions, 'HOME', home):
+            resume = b.gemini_cli_resume(item)
+            self.assertEqual(resume['session_id'], 'native-id')
+            self.assertEqual(shlex.split(resume['command']), ['cd', '--', str(root), '&&', b.CONFIG['gemini'], '--conversation', 'native-id'])
+            self.assertIsNone(b.gemini_cli_resume({**item, 'desktop_only': True}))
+            self.assertIsNone(b.gemini_cli_resume({**item, 'native_id': '../../other'}))
+            conversation.unlink()
+            self.assertIsNone(b.gemini_cli_resume(item), 'never offer a command for a missing native record')
 
     def test_a_desktop_gemini_conversation_running_in_the_app_is_not_continued_on_the_web(self):
         # Two agents must not work in the same folder at once.

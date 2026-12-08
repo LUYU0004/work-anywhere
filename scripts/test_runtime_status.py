@@ -6,6 +6,21 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'services/bridge'))
 import desktop_bridge as bridge
 
 class RuntimeTests(unittest.TestCase):
+    def test_desktop_message_time_excludes_later_tools_and_metadata(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home=Path(folder)
+            with closing(sqlite3.connect(home/'thread_history_1.sqlite')) as db,db:
+                db.execute('CREATE TABLE thread_items(thread_id,item_type,created_at_ms,rollout_ordinal)')
+                db.executemany('INSERT INTO thread_items VALUES (?,?,?,?)', [
+                    ('desktop','userMessage',100000,1),('desktop','agentMessage',200000,2),
+                    ('desktop','commandExecution',300000,3)])
+            entry={'id':'desktop','status':{'type':'idle'},'updated_at':1000}
+            private={'desktop':dict(entry)}
+            with patch.object(bridge,'CODEX_HOME',home):
+                bridge.apply_recorded_runtime([{'threads':[entry]}],private)
+            self.assertEqual(entry['last_message_at'],200)
+            self.assertEqual(private['desktop']['last_message_at'],200)
+
     def test_cli_start_finish_and_desktop_authority(self):
         with tempfile.TemporaryDirectory() as folder:
             home=Path(folder)

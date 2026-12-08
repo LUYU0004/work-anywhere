@@ -309,11 +309,14 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             return self.send_json(code, data)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})", path)
         if match:
-            cursor = parse_qs(url.query).get("cursor", [None])[0]
-            limit = parse_qs(url.query).get("limit", ["20"])[0]
+            params = parse_qs(url.query)
+            cursor = params.get("cursor", [None])[0]
+            limit = params.get("limit", ["20"])[0]
             if not limit.isdecimal() or not 1 <= int(limit) <= 20:
                 return self.send_json(400, {"error": "Invalid limit"})
             query = "?" + urlencode({"limit": limit, **({"cursor": cursor} if cursor else {})})
+            if params.get("queue") == ["separate"]:
+                query += "&queue=separate"
             code, data = self.bridge_request("/threads/" + match.group(1) + query)
             return self.send_json(code, data)
         match = re.fullmatch(r"/api/codex/jobs/([0-9a-f]{32})", path)

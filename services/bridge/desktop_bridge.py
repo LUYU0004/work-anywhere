@@ -20,7 +20,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from change_monitor import ChangeMonitor
+from change_monitor import ChangeMonitor, codex_last_message_ms
 
 HOME = Path.home()
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
@@ -231,8 +231,13 @@ def recorded_runtime(status: str, completed_at: int | None) -> str | None:
 def apply_recorded_runtime(projects: list[dict], private_threads: dict) -> None:
     """Use explicit turn records for CLI chats absent from desktop runtime state."""
     with closing(sqlite3.connect(f"file:{CODEX_HOME / 'thread_history_1.sqlite'}?mode=ro", uri=True, timeout=2)) as db:
+        has_message_times = 'created_at_ms' in {r[1] for r in db.execute('PRAGMA table_info(thread_items)')}
         for project in projects:
             for entry in project['threads']:
+                if has_message_times:
+                    stamp = codex_last_message_ms(db, entry['id'])
+                    if stamp:
+                        entry['last_message_at'] = private_threads[entry['id']]['last_message_at'] = stamp / 1000
                 # The owning desktop's loaded state is authoritative.
                 if entry.get('status', {}).get('type') not in (None, 'notLoaded'):
                     continue

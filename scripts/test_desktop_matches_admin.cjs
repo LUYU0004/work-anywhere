@@ -80,7 +80,7 @@ const ADMIN_LIVE='1c726df';
  assert.equal(await page.locator('#recentTasks').count(),0,'no 近期会话 section in the list');
  await page.locator('.project summary').first().click();
  assert.equal(await page.locator('#projects .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','listed in its project');
- // A question to answer: 待回答 under 未读消息, counted on the notifications, and first in 近期会话.
+ // A question to answer: 待回答 under 未读消息, counted on the notifications, and labelled in 近期会话.
  await formNoticed();
  assert.equal(await page.locator('#completedTasks .activity-heading').innerText(),'未读消息 · 1');
  assert.equal(await page.locator(`#completedTasks .thread[data-thread-id="${asking}"]`).getAttribute('aria-label'),'请选择方案，有新消息');
@@ -88,7 +88,7 @@ const ADMIN_LIVE='1c726df';
  await page.click('#runningSummary');
  assert.equal(await page.locator('#activityTitle').innerText(),'近期会话');
  assert.deepEqual(await page.locator('#activityItems .thread').evaluateAll(list=>list.map(b=>b.querySelector('.thread-title').textContent+':'+(b.querySelector('.completion-unread')?.textContent||''))),
-  ['请选择方案:待回答','修复同步问题:运行中','整理首页布局:','需要确认的会话:','回测脚本:'],'news, then running, then the latest');
+  ['修复同步问题:运行中','整理首页布局:','需要确认的会话:','请选择方案:待回答','回测脚本:'],'by time with status badges');
  await page.click('#activityClose');
 
  // His two rings (0bcf9ce, f60d4e1): 周 and 5H, what is left of each; 20% or less left warns. None of the CLI rings.

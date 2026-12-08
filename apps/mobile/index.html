@@ -663,6 +663,10 @@ html[data-theme="orange"] .model-button-icon svg{color:inherit}
 .queued-instruction+.queued-instruction{margin-top:-6px;padding-top:5px}
 .queued-instruction:not(:last-child){padding-bottom:11px}
 #queuedInstructions:not(.hidden)+.composer{border-top-left-radius:0;border-top-right-radius:0}
+.cli-mode:not(.desktop-multi) .queued-instructions{border:1px solid var(--line);border-bottom:0;border-radius:16px 16px 0 0;background:var(--composer-bg)}
+.cli-mode:not(.desktop-multi) .queued-instruction{min-height:34px;margin:0;padding:6px 12px;gap:10px;border:0;border-radius:0;background:transparent}
+.cli-mode:not(.desktop-multi) .queued-instruction+.queued-instruction{border-top:1px solid var(--line)}
+.cli-mode:not(.desktop-multi) .queued-instruction-label{border-radius:6px;padding:2px 6px;background:var(--accent-soft);color:var(--on-accent-soft);font-weight:600}
 .queue-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
 .queue-actions button{display:grid;place-items:center;width:24px;height:24px;min-height:0;padding:3px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);box-shadow:none}
 :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .queue-actions button:hover{background:var(--surface-hover);color:var(--accent)}
@@ -725,6 +729,13 @@ dialog:focus,dialog:focus-visible{outline:none}
 .cli-mode:not(.desktop-multi) .chat-title-line .chat-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
 @media(max-width:700px){.cli-mode:not(.desktop-multi) .chat-head{min-height:60px}}
 @media(pointer:coarse) and (max-height:500px){.cli-mode:not(.desktop-multi) .chat-head{min-height:60px}}
+/* The terminal action carries this conversation to the selected computer's CLI. */
+.chat-title-line #cliResumeButton{width:44px;height:44px;min-height:44px;flex:none;padding:10px;border:0;border-radius:12px;background:transparent;color:var(--muted)}
+#cliResumeButton[hidden]{display:none}#cliResumeButton:hover{background:var(--surface-hover);color:var(--accent)}
+#cliResumeButton svg{display:block;width:22px;height:22px}
+#cliResumeDialog{width:min(92vw,520px)}#cliResumeDialog p{line-height:1.6}
+#cliResumeCommand{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:16px;line-height:1.5;min-height:120px;resize:vertical}
+#cliResumeStatus:empty{display:none}
 </style>
 </head>
 <body>
@@ -746,7 +757,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     </div>
   </aside>
   <main class="chat">
-    <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button></div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="最近会话"><svg class="recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="runningLabel">最近</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
+    <header class="chat-head"><button id="back" class="secondary back" type="button">‹ 会话</button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><button id="cliResumeButton" type="button" hidden title="在终端继续当前会话" aria-label="在终端继续当前会话" aria-haspopup="dialog" aria-controls="cliResumeDialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg></button><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button></div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="最近会话"><svg class="recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="runningLabel">最近</span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></header>
     <div id="history" class="history"><div id="empty" class="empty"><strong>继续你的 Codex 工作</strong>打开一条会话，继续你的下一步。</div><button id="older" class="secondary older hidden" type="button">加载更早的消息</button><div id="messages"></div><div id="live"></div></div>
     <button id="jumpBottom" class="jump-bottom hidden" type="button" aria-label="回到底部查看最新消息">↓ 回到最新</button>
     <div id="composerWrap" class="composer-wrap hidden">
@@ -763,6 +774,7 @@ dialog:focus,dialog:focus-visible{outline:none}
 </div>
 <div id="projectMenu" class="project-menu hidden" role="menu" aria-label="项目操作"><button id="projectMenuItem" type="button" role="menuitem"></button></div>
 <dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>Gemini 浅</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>Gemini 深</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>经典绿</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>Claude 橙</span></label></fieldset><fieldset id="sendModeOptions" class="running-send-options desktop-only"><legend>发送模式</legend><div class="delivery-modes"><label><input type="radio" name="sendMode" value="fast"><span>快速模式<small>点击发送直接执行</small></span></label><label><input type="radio" name="sendMode" value="confirm"><span>确认模式<small>发送前弹窗核对并选择执行方式</small></span></label></div><div id="fastDeliveryOptions" class="fast-sub-options hidden"><div class="fast-sub-label">运行中发送方式</div><div class="delivery-modes"><label><input type="radio" name="fastDelivery" value="queue"><span>排队<small>本轮结束后执行</small></span></label><label><input type="radio" name="fastDelivery" value="immediate"><span>立即执行<small>直接发给会话</small></span></label></div></div></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label><label><input type="radio" name="runningSend" value="steer"><span>直接插入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label></div></fieldset><p class="settings-note">选择即时生效，只保存在这台设备上。</p><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
+<dialog id="cliResumeDialog" aria-labelledby="cliResumeTitle"><div class="settings-head"><h2 id="cliResumeTitle">在终端继续</h2><button id="cliResumeClose" class="secondary" type="button" aria-label="关闭终端续聊">关闭</button></div><p id="cliResumeMachine"></p><textarea id="cliResumeCommand" readonly rows="4" aria-label="继续当前会话的终端命令" spellcheck="false"></textarea><p class="settings-note">等当前这一轮结束后再切换。终端已打开时，先退出当前 CLI，再运行这条命令加载网页上的最新消息。终端的后续回复会同步回网页。</p><p id="cliResumeStatus" class="settings-note" role="status"></p><div class="dialog-actions"><button id="cliResumeCopy" class="primary" type="button">复制命令</button></div></dialog>
 <dialog id="activityDialog" tabindex="-1" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
 <dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><label class="field" for="newProject">项目</label><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newClear" class="secondary" type="button">清空</button><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
 <dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="rewriteStatus" class="rewrite-feedback hidden" role="status"><span id="rewriteMessage"></span> <button id="undoRewrite" class="secondary hidden" type="button">撤销整理</button></div><div id="rewriteError" class="compose-error hidden" role="alert"></div><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即执行</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="rewrite" class="secondary" type="button" title="整理当前输入，保留原意，不自动发送">整理表达</button><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
@@ -852,11 +864,12 @@ dialog:focus,dialog:focus-visible{outline:none}
   function prefetchThread(id,refresh=false){
     if(!id||prefetchCache.has(id)||document.hidden||(refresh?id===selectedThread?.id||cacheFresh(id):threadCache.has(id)))return null;
     const listed=listedTime(id);
-    const req=api('/api/codex/threads/'+id+'?limit='+initialHistoryLimit)
+    const req=api(historyPath(id,'?limit='+initialHistoryLimit))
       .then(data=>{
         if(data&&Array.isArray(data.messages)&&(refresh?selectedThread?.id!==id:!threadCache.has(id))){
-          reconcilePending(id,data.messages);const localPending=(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
-          cacheThread(id,{messages:[...data.messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed,rev:listedRev(id)});storeThread(id);
+          const messages=usesCodexQueue(id)?withoutWaitingCopies(data.messages,codexWaiting(data)):data.messages;
+          reconcilePending(id,messages);const localPending=(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
+          cacheThread(id,{messages:[...messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed,rev:listedRev(id)});storeThread(id);
         }
         return data})
       .catch(()=>null)
@@ -1644,6 +1657,7 @@ dialog:focus,dialog:focus-visible{outline:none}
   function renderActivity(){
     // 重命名 and 分叉 need /threads/<id>/rename and /fork, which only his Windows bridge has.
     $('forkThread').hidden=cliBridge()||!selectedThread||!['codex','gemini',undefined,null].includes(selectedThread.provider);
+    $('cliResumeButton').hidden=!cliBridge()||!selectedThread?.cli_resume?.command;
     $('renameThread').hidden=cliBridge()||!selectedThread||!['codex','gemini',undefined,null].includes(selectedThread.provider);
     renderQueuedInstructions();
     const running=selectedThread&&isRunning(selectedThread),queued=selectedThread?.queued_count||0;
@@ -1675,7 +1689,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     const desktopBusy=handoff&&cliBridge()&&Boolean(selectedThread.external_active),continuation=handoff&&cliBridge()?latestContinuation(selectedThread.id):null;
     $('handoffNote').classList.toggle('hidden',!handoff);
     const origin='这条会话在 Antigravity（VS Code）中创建，网页不能直接续接。';
-    $('handoffText').textContent=desktopBusy?desktopBusyReason+'。'+origin+'输入框里的内容会保留。':origin+(continuation?'它已在网页接续过，可以打开接续的会话接着聊；写下要做的事点「另开接续」，会再开一个新的网页会话。':'写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。');
+    $('handoffText').textContent=desktopBusy?desktopBusyReason+'。'+origin+'输入框里的内容会保留。':origin+(continuation?'它已有可在网页和 CLI 继续的会话，直接发送会接着已有会话；也可以先打开查看。':'写下要接着做的事，点「在网页继续」会在同一项目新开一个网页会话，并让 Gemini 先读这段对话的记录。');
     $('openContinuation').classList.toggle('hidden',!continuation);
     $('terminalNote').classList.toggle('hidden',!terminal);
     // An idle window on the computer keeps the conversation as it last saw it, so it needs reopening to see the web's turns.
@@ -1691,7 +1705,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     $('send').disabled=terminal||desktopBusy||directBusy||(stop&&stopBusy);$('send').dataset.mode=stop?'stop':'';
     $('send').title=desktopBusy?desktopBusyReason:'';
     $('stop').classList.toggle('hidden',desktopUi||!canStop||stop);$('stop').disabled=stopBusy;
-    $('send').textContent=handoff?(continuation?'另开接续':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy&&!desktopUi&&!steersInto(selectedThread)?'排队发送':'发送';
+    $('send').textContent=handoff?(continuation?'继续会话':'在网页继续'):terminal?'终端运行中':stop?'■ 停止':busy&&!desktopUi&&!steersInto(selectedThread)?'排队发送':'发送';
     $('reply').placeholder=handoff?'输入要接着做的事…':'输入下一步…';
   }
   // In the CLI workspace, short of room in the composer's row, things give way in turn until the model name is whole: text first (the rings'
@@ -1725,11 +1739,11 @@ dialog:focus,dialog:focus-visible{outline:none}
     brand.className='thread-provider';brand.dataset.provider=provider;brand.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(providerIcons[provider]||providerIcons.codex)+'</svg>';
     brand.title=providerNames[provider]||'Codex';brand.setAttribute('aria-label',brand.title);brand.setAttribute('role','img');return brand;
   }
-  function threadButton(project,thread,showProject=false,toolIcon=false){
+  function threadButton(project,thread,showProject=false,toolIcon=false,time=activityTime(thread)){
     const button=document.createElement('button'),name=document.createElement('span'),archived=(thread.title||'').endsWith(archivedSuffix);
     button.type='button';button.dataset.threadId=thread.id;button.className='thread'+(thread.id===selectedThread?.id?' active':'')+(isRunning(thread)?' running':'')+(archived?' archived':'');
     name.className='thread-name';if(showProject){const context=document.createElement('span'),projectLabel=document.createElement('span');context.className='thread-project';projectLabel.className='thread-project-name';projectLabel.textContent=project.name;context.append(providerBadge(project,thread),projectLabel);name.append(context)}const title=document.createElement('span');title.className='thread-title';title.textContent=archived?thread.title.slice(0,-archivedSuffix.length):thread.title;if(toolIcon)title.prepend(providerBadge(project,thread));name.append(title);
-    const meta=document.createElement('span'),time=activityTime(thread);meta.className='thread-meta';let state='';
+    const meta=document.createElement('span');meta.className='thread-meta';let state='';
     if(time){const stamp=document.createElement('span');stamp.className='thread-time';stamp.dataset.time=String(time);stamp.textContent=relativeTime(time);meta.append(stamp)}
     if(archived){const tag=document.createElement('span');tag.className='thread-archived';tag.textContent='已归档';meta.append(tag)}
     // Made in the Antigravity desktop app: opening it offers a web continuation rather than a reply.
@@ -1746,7 +1760,13 @@ dialog:focus,dialog:focus-visible{outline:none}
     button.addEventListener('pointerdown',()=>prefetchThread(thread.id),{passive:true});
     button.onclick=()=>openThread(project,thread);return button;
   }
-  function activityTime(thread){const value=thread.updated_at||thread.created_at;const number=Number(value);return Number.isFinite(number)&&number>0?(number<1e12?number*1000:number):(Date.parse(value)||0)}
+  function timeMillis(value){
+    if(!value)return 0;
+    const n=Number(value);
+    return Number.isFinite(n)?(n<=0?0:n<1e12?n*1000:n):(Date.parse(value)||0);
+  }
+  function activityTime(thread){return timeMillis(thread.updated_at)||timeMillis(thread.created_at)}
+  function lastMessageTime(thread){return timeMillis(thread.last_message_at)||activityTime(thread)}
   function relativeTime(time){
     if(!time)return '';const now=Date.now(),seconds=Math.max(0,now-time)/1000,today=new Date(now);today.setHours(0,0,0,0);const start=today.getTime(),dayMs=864e5;
     if(seconds<60)return '刚刚';if(seconds<3600)return Math.floor(seconds/60)+' 分钟前';
@@ -2129,7 +2149,7 @@ dialog:focus,dialog:focus-visible{outline:none}
         $('shell').classList.add('chat-open');$('threadTitle').textContent=found.thread.title;
         $('threadProject').textContent=(found.project?.name||agentName)+' · 同步中…';
         $('empty').classList.add('hidden');$('composerWrap').classList.remove('hidden');
-        const cached=threadCache.get(found.thread.id);
+        const cached=cachedConversation(found.thread.id);
         if(cached){
           historyCursor=cached.nextCursor||null;$('older').classList.toggle('hidden',!historyCursor);
           const frag=document.createDocumentFragment();
@@ -2235,6 +2255,7 @@ dialog:focus,dialog:focus-visible{outline:none}
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){selectedProject=found.project;selectedThread=found.thread;if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title}renderActivity();refreshModelPicker();
       if(changed||!background)renderSidebar();
+      else if($('activityDialog').open)renderActivityPopup(true);
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();const early=bootHistory;bootHistory=null;await (early||loadHistory(false,true))}else await showThread(false)}
       if(changed||!background)refreshNewProjects();
       void prefetchRecent();
@@ -2264,7 +2285,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     if(listFailureThread===selectedThread.id)showListFailure(null,'');
     $('messages').replaceChildren();$('live').replaceChildren();
     dirtyStreamNodes.clear();stickToBottom=true;updateJumpButton();
-    const cached=threadCache.get(selectedThread.id);
+    const cached=cachedConversation(selectedThread.id);
     historyCursor=cached?.nextCursor||null;
     $('older').classList.toggle('hidden',!historyCursor);
     if(cached){
@@ -2287,14 +2308,23 @@ dialog:focus,dialog:focus-visible{outline:none}
     try{
       const query=automatic?'?limit=3':older?'?limit='+initialHistoryLimit+'&cursor='+encodeURIComponent(historyCursor):'?limit='+initialHistoryLimit;
       const prefetched=(!older&&!automatic)?prefetchCache.get(id):null;
-      const data=(prefetched&&(await prefetched))||await api('/api/codex/threads/'+id+query);
+      const data=(prefetched&&(await prefetched))||await api(historyPath(id,query));
       if(version!==historyVersion||selectedThread?.id!==id)return;
-      if(!cliBridge()){
+      if(!cliBridge()||usesCodexQueue(id)){
         const waitingJobs=new Set();
+        if(usesCodexQueue(id)){
+          const waiting=codexWaiting(data);
+          if(!older||Array.isArray(data.queued_instructions)){
+            codexQueueSnapshot={threadId:id,epoch:machineEpoch,items:waiting};
+            renderQueuedInstructions();
+          }
+          for(const job of waiting)waitingJobs.add(job.id);
+        }
         for(const item of data.messages)if(item.id?.endsWith(':waiting'))waitingJobs.add(item.id.slice(0,-8));
         for(const [jid,job] of Object.entries(trackedJobs))if(job.status==='waiting'&&job.threadId===id&&job.machine===currentMachine)waitingJobs.add(jid);
         if(waitingJobs.size){
-          const hide=mid=>!!mid&&/:(user|waiting)$/.test(mid)&&waitingJobs.has(mid.replace(/:(user|waiting)$/,''));
+          const hide=mid=>mid&&(mid.startsWith('local:')?waitingJobs.has(mid.slice(6)):
+            /:(user|waiting)$/.test(mid)&&waitingJobs.has(mid.replace(/:(user|waiting)$/,'')));
           data.messages=data.messages.filter(item=>!hide(item.id));
           for(const node of [...$('messages').children])if(hide(node.dataset.messageId))node.remove();
           const cached=threadCache.get(id);if(cached)cached.messages=cached.messages.filter(item=>!hide(item.id));
@@ -2389,13 +2419,17 @@ dialog:focus,dialog:focus-visible{outline:none}
     }catch(error){if(version!==historyVersion||selectedThread?.id!==id)return;if(automatic)$('threadProject').textContent='暂时未同步，正在重试';else bubble('system','读取历史失败：'+error.message,$('live'));retrySync({history:true})}
     finally{historyBusy--;scheduleSync()}
   }
-  function renderActivityPopup(){
+  let recentTimes='';
+  function renderActivityPopup(onlyTimes=false){
     const entries=[...new Map(visibleThreadEntries().map(entry=>[entry.thread.id,entry])).values()];
-    const recent=entries.sort((a,b)=>activityTime(b.thread)-activityTime(a.thread)).slice(0,10);
-    const items=[...new Map([...entries.filter(({thread})=>hasThreadNotice(thread.id)),...entries.filter(({thread})=>Boolean(formNotices[machineKey('form:'+thread.id)])),...entries.filter(({thread})=>isRunning(thread)),...recent].map(entry=>[entry.thread.id,entry])).values()];
+    entries.sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread));
+    const items=entries.filter(({thread},index)=>index<10||isRunning(thread)||hasThreadNotice(thread.id)||formNotices[machineKey('form:'+thread.id)]);
+    const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread)]));
+    if(onlyTimes&&times===recentTimes)return;
+    recentTimes=times;
     $('activityTitle').textContent='近期会话';
     const list=$('activityItems');list.replaceChildren();
-    for(const {project,thread} of items){const button=threadButton(project,thread,true);button.querySelectorAll('.task-label,.done-dot').forEach(node=>node.remove());const activityState=thread.approvals_pending>0?'等你批准':formNotices[machineKey('form:'+thread.id)]?'待回答':isRunning(thread)?'运行中':completionUnread[thread.id]?'已完成':'';if(activityState){const badge=document.createElement('span');badge.className='completion-unread';badge.textContent=activityState;button.append(badge)}button.onclick=()=>{$('activityDialog').close();openThread(project,thread)};list.append(button)}
+    for(const {project,thread} of items){const button=threadButton(project,thread,true,false,lastMessageTime(thread));button.querySelectorAll('.task-label,.done-dot').forEach(node=>node.remove());const activityState=thread.approvals_pending>0?'等你批准':formNotices[machineKey('form:'+thread.id)]?'待回答':isRunning(thread)?'运行中':completionUnread[thread.id]?'已完成':'';if(activityState){const badge=document.createElement('span');badge.className='completion-unread';badge.textContent=activityState;button.append(badge)}button.onclick=()=>{$('activityDialog').close();openThread(project,thread)};list.append(button)}
     if(!items.length){const empty=document.createElement('div');empty.className='activity-empty';empty.textContent='暂无近期会话';list.append(empty)}
   }
   function showActivityPopup(){renderActivityPopup();$('activityDialog').showModal();$('activityDialog').focus({preventScroll:true})}
@@ -2623,6 +2657,18 @@ dialog:focus,dialog:focus-visible{outline:none}
     finally{stopBusy=false;refreshComposerMode()}
   }
   $('stop').onclick=()=>void stopTask();
+  $('cliResumeButton').onclick=()=>{
+    const info=selectedThread?.cli_resume;if(!cliBridge()||!info?.command)return;
+    const machine=multiMachine()?machineLabel():connectionState==='online'?$('connection').textContent.replace(/ 已连接$/, ''):'当前电脑';
+    $('cliResumeMachine').textContent='在 '+machine+' 的终端执行，继续「'+selectedThread.title+'」。';
+    $('cliResumeCommand').value=info.command;$('cliResumeStatus').textContent='';
+    $('cliResumeCopy').textContent='复制命令';$('cliResumeDialog').showModal();
+  };
+  $('cliResumeClose').onclick=()=>$('cliResumeDialog').close();
+  $('cliResumeCopy').onclick=async()=>{
+    try{await copyReply($('cliResumeCommand').value);$('cliResumeCopy').textContent='已复制';$('cliResumeStatus').textContent='请在上面标明的电脑上执行。'}
+    catch{$('cliResumeStatus').textContent='复制失败，请选中上面的命令手动复制。'}
+  };
   $('openContinuation').onclick=()=>{const found=selectedThread&&latestContinuation(selectedThread.id);if(found)void openThread(found.project,found.thread)};
   $('send').onclick=()=>{cancelRewrite();if($('send').dataset.mode==='stop'){void stopTask();return}if(!selectedThread||!$('reply').value.trim()){if(cliMode()){$('reply').focus();return}alert('请先输入任务');return}pending=selectedThread.desktop_only?{kind:'new',projectId:selectedProject.id,projectName:selectedProject.name,title:selectedThread.title,continueFrom:selectedThread.id,text:$('reply').value.trim(),model:$('modelSelect').value}:{kind:'reply',threadId:selectedThread.id,projectName:selectedProject.name,title:selectedThread.title,text:$('reply').value.trim(),model:$('modelSelect').value};if(cliBridge())void submitDirect($('send'),composeError,pending.kind==='new'?'immediate':composerBusy()&&steersInto(selectedThread)?'steer':'queue');else if(fastMode()){const mode=pending.kind==='new'?'immediate':!composerBusy()?'immediate':(fastDelivery()==='immediate'&&selectedThread.provider!=='gemini')?'immediate':'queue';void submitDirect($('send'),composeError,mode)}else showConfirmation()};
   function showConfirmation(){cancelRewrite();rewriteError('');$('confirmTarget').textContent=pending.kind==='new'?(pending.continueFrom?'新会话 · 接续「'+pending.title+'」':'新会话 · '+pending.projectName):'当前会话 · '+pending.title;$('confirmText').value=pending.text;$('confirmText').setCustomValidity('');$('deliveryModes').classList.toggle('hidden',pending.kind==='new');if(pending.kind==='reply'&&workspaceProvider==='multi')document.querySelector('input[name=deliveryMode][value="'+(isRunning(selectedThread)?'queue':'immediate')+'"]').checked=true;$('confirmDialog').showModal()}
@@ -2637,9 +2683,36 @@ dialog:focus,dialog:focus-visible{outline:none}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
   function submitBody(mode,request=pending){const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||selectedThread,permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';return JSON.stringify({text:request.text,confirmed:true,...(permission!==assumed?{permission}:{}),...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
-  // His page keeps a queued message in the queue above the box (renderQueuedInstructions) and tracks every job;
-  // the CLI bridges list it in the conversation, so their page shows it there as 任务已收到，等待执行.
-  async function afterSubmit(data,request=pending){const inQueue=!cliBridge()&&data.status==='waiting';if(!cliBridge())trackJob(data.job_id,{threadId:data.thread_id||request.threadId,status:data.status,text:request.text,queuedAt:Date.now()});jobId=data.job_id;jobCursor=0;jobIsNew=request.kind==='new';jobThreadId=data.thread_id||request.threadId||null;jobProjectId=request.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(request.continueFrom){$('reply').value='';resizeReply()}if(jobIsNew){selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=request.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';resizeReply();$('send').disabled=true}const live=$('live');live.replaceChildren();stickToBottom=true;if(jobIsNew)bubble('user',request.text,live,null,null,false,true);else if(!inQueue)rememberSent(jobThreadId,request.text,jobId);if(!inQueue){const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);statusNode.dataset.liveStatus='1';scrollToBottom(false);}if(!cliMode())$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}
+  // Desktop and Codex keep waiting replies at the composer until dispatch.
+  async function afterSubmit(data,request=pending){
+    // Repeated handoffs return the existing thread, including requests from an older page.
+    if(request.continueFrom){const existing=findThread(data.thread_id);if(existing){
+      request={...request,kind:'reply',threadId:data.thread_id};
+      await openThread(existing.project,existing.thread);
+      if(selectedThread?.id!==data.thread_id){followInBackground(data,request);return}
+    }}
+    const inQueue=data.status==='waiting'&&(!cliBridge()||usesCodexQueue(request.threadId));
+    jobId=data.job_id;jobCursor=0;jobIsNew=request.kind==='new';
+    jobThreadId=data.thread_id||request.threadId||null;jobProjectId=request.projectId||selectedProject?.id;
+    if(!cliBridge()||inQueue)trackJob(jobId,{threadId:jobThreadId,status:data.status,text:request.text,queuedAt:Date.now()});
+    sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));
+    sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');
+    if(request.continueFrom||!jobIsNew){$('reply').value='';resizeReply()}
+    if(jobIsNew){
+      selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));
+      $('threadTitle').textContent=request.continueFrom?'正在接续会话…':'新任务执行中';$('threadProject').textContent=request.projectName;
+      $('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open');
+    }else $('send').disabled=true;
+    const live=$('live');live.replaceChildren();stickToBottom=true;
+    if(jobIsNew)bubble('user',request.text,live,null,null,false,true);
+    else if(!inQueue)rememberSent(jobThreadId,request.text,jobId);
+    if(!inQueue){
+      const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);
+      statusNode.dataset.liveStatus='1';scrollToBottom(false);
+    }
+    if(!cliMode())$('jobStatus').textContent=agentName+' 正在执行…';
+    pending=null;await pollJob();if(jobId)queueSync({jobs:true});
+  }
   // CLI workspaces submit straight away: the box the user typed in is the review step, and errors show inline.
   // The request is taken out of pending before the POST, so a later submission cannot change or reuse it.
   // A reply belongs to the session it was written in; the new-task dialog is modal and belongs to none.
@@ -2680,8 +2753,8 @@ dialog:focus,dialog:focus-visible{outline:none}
     const threadId=data.thread_id||request.threadId||null;
     if(data.status==='steered'){if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,'steer:'+data.message_id,false);queueSync({projects:true});return}
     trackJob(data.job_id,{threadId,status:data.status,text:request.text,queuedAt:Date.now(),isNew:request.kind==='new',projectId:request.projectId||findThread(threadId)?.project.id});
-    // His page shows a queued message only in the queue above the box; the CLI bridges list it in the conversation.
-    if((cliBridge()||data.status!=='waiting')&&threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
+    // A waiting reply shown at the composer enters history when dispatched.
+    if((data.status!=='waiting'||(cliBridge()&&!usesCodexQueue(threadId)))&&threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
     queueSync({jobs:true,projects:true});
   }
   // A reply that failed after the user left its session: its text goes back into that session's box when it is opened again.
@@ -2705,23 +2778,72 @@ dialog:focus,dialog:focus-visible{outline:none}
   let trackedJobs={};try{trackedJobs=JSON.parse(sessionStorage.getItem('workanywhere-tracked-jobs')||'{}')}catch{}
   function saveTrackedJobs(){sessionStorage.setItem('workanywhere-tracked-jobs',JSON.stringify(trackedJobs));renderQueuedInstructions()}
   function trackJob(id,info){trackedJobs[id]={...trackedJobs[id],...info,machine:currentMachine};saveTrackedJobs()}
+  function usesCodexQueue(id){
+    if(!id||!cliBridge())return false;
+    if(selectedThread?.id===id)return (selectedThread.provider||selectedProject?.provider)==='codex';
+    const found=findThread(id);
+    return (found?.thread.provider||found?.project.provider)==='codex';
+  }
+  function historyPath(id,query){
+    return '/api/codex/threads/'+id+query+(usesCodexQueue(id)?'&queue=separate':'');
+  }
+  function codexWaiting(data){
+    if(Array.isArray(data.queued_instructions))return data.queued_instructions.map(j=>({id:j.id,text:j.preview}));
+    // Older bridges append one user row and one waiting marker per queued instruction.
+    const texts=new Map(data.messages.filter(m=>m.role==='user').map(m=>[m.id,m.text]));
+    return data.messages.filter(m=>m.role==='system'&&m.id?.endsWith(':waiting')).map(m=>{
+      const id=m.id.slice(0,-8);return {id,text:texts.get(id+':user')||''};
+    });
+  }
+  function withoutWaitingCopies(messages,items){
+    if(!items.length)return messages;
+    const ids=new Set(items.flatMap(({id})=>[id+':user',id+':waiting','local:'+id]));
+    return messages.filter(m=>!ids.has(m.id));
+  }
+  function cachedConversation(id){
+    const entry=threadCache.get(id);
+    // Saved history from earlier versions can still contain the bridge's waiting placeholders.
+    if(entry&&usesCodexQueue(id))entry.messages=withoutWaitingCopies(entry.messages,codexWaiting(entry));
+    return entry;
+  }
+  // Other browsers' queued replies come from the session's history response. Only this tab's sends need job polling.
+  let codexQueueSnapshot=null;
+  function composerQueue(codex){
+    const own=Object.entries(trackedJobs).filter(([,j])=>j.status==='waiting'&&j.threadId===selectedThread?.id&&j.machine===currentMachine)
+      .sort((a,b)=>(a[1].queuedAt||0)-(b[1].queuedAt||0));
+    if(!codex||codexQueueSnapshot?.epoch!==machineEpoch||codexQueueSnapshot.threadId!==selectedThread.id)return own;
+    const pending=new Map(own),items=[];
+    for(const {id,text} of codexQueueSnapshot.items){
+      const tracked=trackedJobs[id];
+      if(tracked&&tracked.threadId===selectedThread.id&&tracked.machine===currentMachine&&tracked.status&&tracked.status!=='waiting')continue;
+      items.push([id,pending.get(id)||{threadId:selectedThread.id,text}]);pending.delete(id);
+    }
+    return [...items,...pending];
+  }
   function renderQueuedInstructions(){
     const wrap=$('queuedInstructions');if(!wrap)return;
-    // The CLI bridges list queued messages in the conversation (任务已收到，等待执行) and have no /jobs/<id>/cancel or /run;
-    // ■ 停止 takes them back into the box there.
-    const items=cliBridge()?[]:Object.entries(trackedJobs).filter(([,job])=>job.status==='waiting'&&job.threadId===selectedThread?.id&&job.machine===currentMachine).sort((a,b)=>(a[1].queuedAt||0)-(b[1].queuedAt||0));
+    const codex=usesCodexQueue(selectedThread?.id);
+    const items=cliBridge()&&!codex?[]:composerQueue(codex);
+    // Repeated syncs of the same waiting jobs should not re-announce the live region.
+    if(codex){
+      const key=JSON.stringify(items.map(([id,job])=>[id,job.text]));
+      if(key===wrap.dataset.queueKey)return;
+      wrap.dataset.queueKey=key;
+    }else if(wrap.dataset)delete wrap.dataset.queueKey;
     wrap.replaceChildren();wrap.classList.toggle('hidden',!items.length);
     items.forEach(([id,job],index)=>{
       const card=document.createElement('div');card.className='queued-instruction';
-      const label=document.createElement('span');label.className='queued-instruction-label';label.textContent='排队 '+(index+1);
+      const label=document.createElement('span');label.className='queued-instruction-label';label.textContent=codex&&items.length===1?'排队中':'排队 '+(index+1);
       const text=document.createElement('div');text.className='queued-instruction-text';text.textContent=job.text||threadCache.get(job.threadId)?.messages.find(item=>item.id==='local:'+id)?.text||'等待执行';
+      card.append(label,text);wrap.append(card);
+      if(codex){text.title=text.textContent;return}
       const actions=document.createElement('span');actions.className='queue-actions';
       for(const [action,title,path] of [['run','立即执行','M5 12h14M13 6l6 6-6 6'],['cancel','取消排队','M6 6l12 12M18 6L6 18']]){
         const button=document.createElement('button');button.type='button';button.title=title;button.setAttribute('aria-label',title);button.disabled=Boolean(job.actionPending);
         button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>';
         button.onclick=()=>void actOnQueuedJob(id,action);actions.append(button);
       }
-      card.append(label,text,actions);wrap.append(card);
+      card.append(actions);
     });
   }
   async function actOnQueuedJob(id,action){
@@ -2763,7 +2885,12 @@ dialog:focus,dialog:focus-visible{outline:none}
         else if(pendingNewJobId===id&&!selectedThread&&data.status!=='failed'){queueSync({projects:true,jobs:true});continue;}
       }
       // Queued text stays only in the queue; load its real message after dispatch.
-      if(info.status==='waiting'&&data.status!=='waiting'&&info.machine===currentMachine&&selectedThread?.id===info.threadId)queueSync({history:true});
+      if(info.status==='waiting'&&data.status!=='waiting'&&info.machine===currentMachine&&selectedThread?.id===info.threadId){
+        if(codexQueueSnapshot?.threadId===info.threadId&&codexQueueSnapshot.epoch===machineEpoch)
+          codexQueueSnapshot.items=codexQueueSnapshot.items.filter(job=>job.id!==id);
+        queueSync({history:true});
+      }
+      if(data.status==='waiting'&&!info.text&&info.machine===currentMachine&&usesCodexQueue(info.threadId))info.text=data.draft_text||data.input_text;
       info.status=data.status;saveTrackedJobs();
       if(!['delivered','completed','failed','cancelled'].includes(data.status))continue;
       delete trackedJobs[id];saveTrackedJobs();
@@ -2906,7 +3033,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     };
     stream.onopen=syncOnConnect;
     stream.addEventListener('ready',syncOnConnect);
-    stream.addEventListener('changes',event=>{if(eventStream!==stream)return;const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}queueSync(changes)});
+    stream.addEventListener('changes',event=>{if(eventStream!==stream)return;const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}if(changes.jobs&&usesCodexQueue(id))changes.history=true;queueSync(changes)});
     stream.addEventListener('stream',event=>{if(eventStream!==stream)return;handleStreamEvent(JSON.parse(event.data))});
     stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;$('threadProject').textContent='连接恢复后会自动更新';refreshLoginState()}};
   }

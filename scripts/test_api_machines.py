@@ -130,12 +130,14 @@ class MachineRoutingTests(unittest.TestCase):
 
     def test_machine_parameter_routes_every_read(self):
         for path in ('/api/codex/projects', '/api/codex/usage', '/api/codex/models',
-                     f'/api/codex/threads/{THREAD}?limit=5', f'/api/codex/jobs/{JOB}?after=0'):
+                     f'/api/codex/threads/{THREAD}?limit=5', f'/api/codex/threads/{THREAD}?limit=3&cursor=8&queue=separate',
+                     f'/api/codex/jobs/{JOB}?after=0'):
             status, data = self.call_json(path + ('&' if '?' in path else '?') + 'machine=218')
             self.assertEqual((status, data['bridge']), (200, '218'), path)
         self.assertEqual(self.b217.seen, [])
         self.assertEqual([seen[1] for seen in self.b218.seen],
-                         ['/projects', '/usage', '/models', f'/threads/{THREAD}?limit=5', f'/jobs/{JOB}?after=0'])
+                         ['/projects', '/usage', '/models', f'/threads/{THREAD}?limit=5',
+                          f'/threads/{THREAD}?limit=3&cursor=8&queue=separate', f'/jobs/{JOB}?after=0'])
         self.assertTrue(all(seen[2] == 'secret-218' for seen in self.b218.seen), 'each bridge gets its own token')
 
     def test_machine_parameter_routes_both_submissions(self):

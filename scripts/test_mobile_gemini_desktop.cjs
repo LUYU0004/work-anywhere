@@ -10,14 +10,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const errors=[],dialogs=[],posts=[];
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>{dialogs.push(d.message());void d.dismiss()});
- await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','gemini')});
+ await page.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','gemini');Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedTerminalCommand=text}}})});
  const project='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',desk='82917d00-4fd3-48a1-9135-4f0144f6c079',running='93a28e11-5fe4-49b2-a246-5f1255b7d18a',fresh='a4b39f22-60f5-4ac3-b357-6a2366c8e29b';
  const older='c0000000-0000-0000-0000-000000000001',newer='c0000000-0000-0000-0000-000000000002',cli='4a8ef8bc-0000-0000-0000-000000000000';
  const now=Date.now()/1000,day=86400;
+ const terminalCommand="cd -- '/home/u/my project' && /home/u/.gemini/bin/agy --conversation native-gemini-id";
  const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
   {id:project,name:'mat_llm',provider:'gemini',root:'/home/u/mat_llm',threads:[
    {id:running,title:'Desktop run that is still going on in the app',provider:'gemini',status:{type:'active'},desktop_only:true,external_active:true,updated_at:now-20},
-   {id:newer,title:'接续：Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},continued_from:desk,updated_at:now-2*3600},
+   {id:newer,cli_resume:{session_id:'native-gemini-id',command:terminalCommand},title:'接续：Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},continued_from:desk,updated_at:now-2*3600},
    {id:desk,title:'Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},desktop_only:true,updated_at:now-3*day},
    {id:older,title:'接续：Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},continued_from:desk,updated_at:now-4*day},
    {id:fresh,title:'Fresh desktop chat',provider:'gemini',status:{type:'idle'},desktop_only:true,updated_at:now-9*day},
@@ -28,7 +29,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects')return route.fulfill({json:listing});
   if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'Gemini 默认',provider:'gemini'}]}});
-  if(request.method()==='POST'){posts.push({path,body:JSON.parse(request.postData())});return route.fulfill({status:202,json:{job_id:'b'.repeat(32),thread_id:'new-thread',status:'waiting'}})}
+  if(request.method()==='POST'){posts.push({path,body:JSON.parse(request.postData())});return route.fulfill({status:202,json:{job_id:'b'.repeat(32),thread_id:JSON.parse(request.postData()).continue_from===desk?newer:'new-thread',status:'waiting'}})}
   if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[{id:'m-'+path.split('/')[4],role:'assistant',text:'MatTools 准确率 61%'}],next_cursor:null}});
   if(path.startsWith('/api/codex/jobs/'))return route.fulfill({json:{status:'waiting'}});
   return route.fulfill({json:{}});
@@ -66,7 +67,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await visible('#handoffNote'),true);
  assert.equal(await visible('#openContinuation'),true,'a conversation continued before offers its continuation');
  assert.equal(await page.locator('#openContinuation').innerText(),'打开接续的会话');
- assert.equal(await page.locator('#send').innerText(),'另开接续','sending starts another continuation, and says so');
+ assert.equal(await page.locator('#send').innerText(),'继续会话','sending reuses the existing continuation');
  await frames();await page.locator('.composer-wrap').screenshot({path:shots+'/continued-desktop.png'});
  await page.click('#openContinuation');await page.waitForSelector('[data-message-id="m-'+newer+'"]');
  assert.equal(await page.evaluate(()=>selectedThread.id),newer,'the newest continuation opens');
@@ -75,16 +76,34 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.equal(await page.locator('#send').innerText(),'发送');
  assert.equal(posts.length,0,'opening the continuation sends nothing');
 
- // Another continuation can still be started on purpose.
+ // Sending from the original desktop record reuses the same continuation and opens its history.
  await open(desk);
  await page.fill('#reply','换个方向再试');await page.click('#send');
- await page.waitForFunction(()=>document.querySelector('#threadTitle').textContent==='新任务执行中');
+ await page.waitForFunction(id=>selectedThread?.id===id,newer);
+ assert.equal(await page.locator('#threadTitle').innerText(),'接续：Creating MATARIA-GYM Environment Ideas');
  assert.equal(posts.length,1);
  assert.equal(posts[0].path,'/api/codex/projects/'+project+'/threads');
  assert.equal(posts[0].body.continue_from,desk);
 
+ // The native CLI id is different from the web id. Copy the exact command on phone and desktop.
+ for(const width of [390,1280]){
+  await page.setViewportSize({width,height:900});
+  assert.equal(await page.locator('#cliResumeButton').isVisible(),true);
+  const hit=await page.locator('#cliResumeButton').evaluate(e=>({width:e.offsetWidth,height:e.offsetHeight}));assert(hit.width>=44&&hit.height>=44,JSON.stringify({width,hit}));
+  await page.click('#cliResumeButton');
+  assert.match(await page.locator('#cliResumeMachine').innerText(),/217/);
+  assert.equal(await page.locator('#cliResumeCommand').inputValue(),terminalCommand);
+  await page.click('#cliResumeCopy');
+  assert.equal(await page.evaluate(()=>window.copiedTerminalCommand),terminalCommand);
+  assert.equal(await page.locator('#cliResumeCopy').innerText(),'已复制');
+  await page.locator('#cliResumeDialog').screenshot({path:shots+'/cli-resume-'+width+'.png',animations:'disabled'});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.click('#cliResumeClose');
+ }
+
  // Never continued: no link, the button reads as before.
  await open(fresh);
+ assert.equal(await page.locator('#cliResumeButton').isVisible(),false,'desktop-only records have no CLI resume command');
  assert.equal(await visible('#handoffNote'),true);
  assert.equal(await visible('#openContinuation'),false);
  assert.equal(await page.locator('#send').innerText(),'在网页继续');
@@ -126,6 +145,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 
  assert.deepEqual(dialogs,[]);
  assert.deepEqual(errors,[]);
- console.log('PASS: desktop-app Gemini conversations are tagged in the list, open their web continuation, and wait while the app runs them');
+ console.log('PASS: Gemini handoffs reuse their session, copy the native CLI command, and wait while the desktop app runs them');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

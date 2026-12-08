@@ -2,7 +2,7 @@ const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // The admin's features from his live page (merged 2026-12-07) on the CLI bridges' page (claude_bridge.py, 'multi'):
 // - 重命名/分叉 need /threads/<id>/rename and /fork, and the queue strip's 取消排队/立即执行 /jobs/<id>/cancel and /run,
-//   which claude_bridge.py does not have: hidden, for every tool. A message queued behind a running turn stays in the
+//   which claude_bridge.py does not have: hidden, for every tool. Claude messages queued behind a running turn stay in the
 //   conversation (任务已收到，等待执行), as the CLI bridge lists it, and ■ 停止 still takes queued ones back.
 // - 待回答 (a form to answer), 未读消息 and 清空 in 新建任务 need nothing from the bridge and work here too. 近期会话 opens from
 //   the notifications button, which the CLI page has hidden since before (as 刷新).
@@ -64,7 +64,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await open(1,'a1');
  assert.equal(await shown('#runningSummary'),true,'最近 at the top right of a conversation, as on the desktop page');
 
- // No 重命名/分叉 for any tool, and no queue strip: the CLI bridges have no such endpoints.
+ // No 重命名/分叉 for any tool, the CLI bridges have no rename or fork endpoints.
  const header=async()=>[await shown('#renameThread'),await shown('#forkThread')];
  assert.deepEqual(await header(),[false,false],'Claude: no 重命名/分叉');
  for(const [tool,n] of [['codex',4],['gemini',5]]){
@@ -122,6 +122,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.waitForFunction(()=>!document.querySelector('#threadActivity').textContent.includes('待回答'));
  assert.deepEqual(posts.at(-1).path,`/api/codex/threads/${id(2)}/turns`);
  assert.deepEqual(errors,[]);
- console.log('PASS: CLI page: no 重命名/分叉 or queue strip (the CLI bridges lack them; queued messages stay in the conversation), 待回答 / 未读消息 / 新建 清空 work, our composer and 运行中发送 stay');
+ console.log('PASS: CLI page: no 重命名/分叉 or desktop queue actions; Claude queued replies stay in the conversation, 待回答 / 未读消息 / 新建 清空 work, our composer and 运行中发送 stay');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

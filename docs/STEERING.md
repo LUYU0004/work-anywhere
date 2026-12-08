@@ -44,6 +44,6 @@
 - 设置里新增「运行中发送：直接插入 / 排队」，只在 CLI 工作区显示（`.cli-only`），存在 `localStorage['workanywhere-running-send']`（`steer` 为直接插入，其它为排队，默认排队），和配色一样退出登录也保留。桌面工作区（管理员的页面）不变，`scripts/test_desktop_matches_admin.cjs` 不用改。
 - 直接插入：会话在运行（或有排队任务）且输入框有字时按钮是「发送」（不是「排队发送」），Enter 立即发送 `mode: "steer"`；桥接回答 `steered` 就把消息作为已发送的用户消息立刻显示（`local:steer:<message_id>`，历史里有了以后按文字对上，换成桥接的 id），不显示「任务已收到，等待执行」；回答 `waiting`（`steer: "queued"`）就和以前排队一样显示。空输入框时仍是「■ 停止」。会话空闲时仍发 `queue`，和以前完全一样。
 - Gemini 会话做不到插入，所以运行中仍显示「排队发送」、发 `queue`。
-- 排队：和以前完全一样（「排队发送」、`queue`）。
+- 选择「排队发送」时，网页发送 `queue`。Codex 会话把待执行的指令按顺序列在输入框上方，开始执行后显示在对话里。
 - 旧桥接不认识 `steer`，会以 400「无效模型或执行模式」拒绝且不收下消息；页面这时自动改用 `queue` 再发一次。
 - 测试：`scripts/test_mobile_steer.cjs`；`test_mobile_stop.cjs`、`test_mobile_rewrite.cjs`、`test_mobile_quota_chip.cjs` 固定为「排队」（它们测的是排队和最宽的「排队发送」按钮），`test_mobile_cli_send.cjs` 运行中的那次发送改为 `steer`。

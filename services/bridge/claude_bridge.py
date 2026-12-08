@@ -7,6 +7,7 @@ from pathlib import Path
 import queue
 import re
 import signal
+import shlex
 import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -262,6 +263,57 @@ def model_catalog():
     return result + (native_sessions.models() if MULTI else []) + (gemini_models() if GEMINI else [])
 
 
+def gemini_cli_resume(item):
+    """Use the actual agy id, not the web thread id; quote the machine's paths for a shell."""
+    native_id = item.get('native_id')
+    binary = CONFIG.get('gemini')
+    if (item.get('provider') != 'gemini' or item.get('desktop_only') or not item.get('resumable')
+            or not binary or not isinstance(native_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', native_id)):
+        return None
+    if not (native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE / 'conversations' / (native_id + '.db')).is_file():
+        return None
+    cwd = item.get('cwd', str(ROOT))
+    return {'session_id': native_id,
+            'command': 'cd -- ' + shlex.quote(cwd) + ' && ' + shlex.quote(binary) + ' --conversation ' + shlex.quote(native_id)}
+
+
+def recover_gemini_continuations():
+    """Recover pre-continued_from links from our generated handoff, never from a title guess. Called under LOCK."""
+    sources = {str(native_sessions.antigravity_transcript_path(item)): item
+               for item in STATE['threads'].values()
+               if item.get('provider') == 'gemini' and item.get('desktop_only') and item.get('native_path')}
+    prompts = {}
+    for job in STATE['jobs'].values():
+        prompts.setdefault(job['thread_id'], []).append(job.get('input_text', ''))
+    changed = set()
+    for item in STATE['threads'].values():
+        if item.get('provider') != 'gemini' or item.get('desktop_only') or item.get('continued_from'):
+            continue
+        candidates = set()
+        texts = prompts.get(item['id'], []) + [m.get('text', '') for m in item.get('messages', []) if m.get('role') == 'user']
+        for text in texts:
+            if not text.startswith('【接续说明】这是从 Antigravity（VS Code）会话「') or native_sessions.HANDOFF_SEPARATOR not in text:
+                continue
+            header = text.split(native_sessions.HANDOFF_SEPARATOR, 1)[0]
+            match = re.search(r'^原会话的完整记录在本机文件 (.+?)（JSONL', header, re.M)
+            source = sources.get(match.group(1)) if match else None
+            if source and source.get('cwd') == item.get('cwd'):
+                candidates.add(source['id'])
+        if len(candidates) == 1:
+            item['continued_from'] = candidates.pop()
+            changed.add(item['id'])
+    return changed
+
+
+def latest_gemini_continuation(source):
+    pending = {job['thread_id'] for job in STATE['jobs'].values() if job['status'] in ('running', 'waiting')}
+    candidates = [item for item in STATE['threads'].values()
+                  if item.get('continued_from') == source['id'] and item.get('provider') == 'gemini'
+                  and not item.get('desktop_only') and item.get('cwd') == source.get('cwd') and not thread_gone(item)
+                  and (item.get('resumable') or item['id'] in pending)]
+    return max(candidates, key=lambda item: item.get('updated_at', 0), default=None)
+
+
 def snapshot():
     projects = catalog()
     jobs_by_thread = {}
@@ -276,6 +328,9 @@ def snapshot():
         waiting = any(j['status'] == 'waiting' for j in jobs)
         active = running or waiting
         thread = {k: item[k] for k in ('id', 'title', 'updated_at', 'model')}
+        last_message = max(item.get('last_message_at', 0), item.get('native_last_message_at', 0))
+        if last_message:
+            thread['last_message_at'] = last_message
         if item.get('archived'):
             thread['title'] += ' · 已归档'
         if item.get('desktop_only'):
@@ -284,6 +339,9 @@ def snapshot():
             thread['continued_from'] = item['continued_from']  # the desktop-app conversation this web session carries on
         if provider == 'gemini':
             thread['history_rev'] = native_sessions.GEMINI_HISTORY_REV
+            resume_info = gemini_cli_resume(item)
+            if resume_info:
+                thread['cli_resume'] = resume_info
         # Running in a terminal or editor on this machine: submit() turns away even a queued reply.
         if item.get('external_active'):
             thread['external_active'] = True
@@ -339,6 +397,7 @@ def refresh_native():
                 active = any(j['thread_id'] == item['id'] and j['status'] == 'running' for j in STATE['jobs'].values())
                 for field in (['native_path', 'cwd', 'archived', 'external_active'] + (['desktop_only'] if source['provider'] == 'gemini' else [])
                               + (['local_open'] if 'local_open' in source else [])
+                              + (['native_last_message_at'] if source.get('native_last_message_at') else [])
                               + (['updated_at', 'title', 'model'] if item.get('imported') and not active else [])):
                     value = source[field]
                     # Claude activity is inferred from a recent session-file write, and the
@@ -367,6 +426,7 @@ def refresh_native():
                 changed_threads.add(thread_id)
                 if item.get('native_path'):
                     dropped_paths.append(item['native_path'])
+        changed_threads.update(recover_gemini_continuations())
         if changed_threads:
             save({'projects': True, 'history': True}, thread_ids=changed_threads)
     # Outside LOCK: closing waits for any read of that session in progress.
@@ -558,6 +618,11 @@ def submit(thread_id, payload, project=None):
                 raise ValueError('要接续的会话不存在或不属于这个项目')
             if source.get('external_active'):
                 raise RuntimeError('桌面端正在运行，等它结束后再在网页继续')  # two agents in one folder at once
+            recover_gemini_continuations()
+            continuation = latest_gemini_continuation(source)
+            if continuation:
+                # Old pages and simultaneous requests also reuse the established native session.
+                return submit(continuation['id'], {**payload, 'mode': 'queue'})
             draft = text
             text = native_sessions.gemini_handoff_context(source) + native_sessions.HANDOFF_SEPARATOR + text
             title = ('接续：' + (source.get('title') or 'Gemini 会话'))[:80]
@@ -570,8 +635,9 @@ def submit(thread_id, payload, project=None):
                                      **({'continued_from': source_id} if source_id is not None else {})}
     job_id = uuid.uuid4().hex
     STATE['threads'][thread_id]['permission'] = permission  # the page shows the session's mode; the next turn keeps it
+    sent_at = STATE['threads'][thread_id]['last_message_at'] = time.time()
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
-                             'input_text': text, 'model': model, 'created_at': time.time(), 'permission': permission,
+                             'input_text': text, 'model': model, 'created_at': sent_at, 'permission': permission,
                              **({'draft_text': draft} if draft is not None else {})}
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     # A message meant for the running turn that could not go into it waits for the next turn instead, and says so.
@@ -591,7 +657,8 @@ def steer_running_job(thread_id, text, model):
     # Claude records the message under the id it was sent with, so history finds this copy in the session file.
     message_id, steer = str(uuid.uuid4()), handle['steer']
     STATE['threads'][thread_id]['messages'].append({'id': message_id, 'role': 'user', 'text': text})
-    STATE['threads'][thread_id]['updated_at'] = time.time()
+    item = STATE['threads'][thread_id]
+    item['updated_at'] = item['last_message_at'] = time.time()
     running.setdefault('steers', []).append({'id': message_id, 'text': text, 'model': model, 'at': time.time(), 'writing': True})
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     return {'job_id': running['id'], 'thread_id': thread_id, 'status': 'steered', 'message_id': message_id,
@@ -1046,8 +1113,8 @@ def execute(job):
                             with LOCK:
                                 item['messages'].append({'id': msg_id, 'role': 'assistant',
                                                          'phase': phase, 'text': text[:30000]})
-                                item['updated_at'] = time.time()
-                                save({'history': True}, thread_ids={thread_id})
+                                item['last_message_at'] = item['updated_at'] = time.time()
+                                save({'projects': True, 'history': True}, thread_ids={thread_id})
                             last_assistant_id = msg_id
                         emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
                     elif ctype == 'commandExecution':
@@ -1179,8 +1246,8 @@ def execute(job):
                                     with LOCK:
                                         item['messages'].append({'id': msg_id, 'role': 'assistant',
                                                                  'phase': 'commentary', 'text': text[:30000]})
-                                        item['updated_at'] = time.time()
-                                        save({'history': True}, thread_ids={thread_id})
+                                        item['last_message_at'] = item['updated_at'] = time.time()
+                                        save({'projects': True, 'history': True}, thread_ids={thread_id})
                                     last_assistant_id = msg_id
                                     emit_stream_done(thread_id, msg_id, final_text=text, phase='commentary')
                                 else:
@@ -1198,7 +1265,8 @@ def execute(job):
                                 gemini_saved.add(msg_id)
                                 with LOCK:
                                     item['messages'].append({**found, 'id': msg_id})
-                                    item['updated_at'] = time.time()
+                                    item['last_message_at'] = item['updated_at'] = time.time()
+                                    publish_changes({'projects': True}, thread_ids={thread_id})
                                 emit_stream_done(thread_id, msg_id, final_text=found['text'], phase=found['phase'], role=found['role'])
                         # A notice agy hands Gemini (a background task ended, a timer fired): the saved turn replaces
                         # the transcript's, so it keeps a slot here that gemini_history fills with the notice's text.
@@ -1341,8 +1409,8 @@ def execute(job):
                         with LOCK:
                             item['messages'].append({'id': final_id, 'role': 'assistant',
                                                      'phase': phase, 'text': text[:30000]})
-                            item['updated_at'] = time.time()
-                            save({'history': True}, thread_ids={thread_id})
+                            item['last_message_at'] = item['updated_at'] = time.time()
+                            save({'projects': True, 'history': True}, thread_ids={thread_id})
                         last_assistant_id = final_id
                         if claude_stream_id:
                             emit_stream_done(thread_id, claude_stream_id, final_text=text, phase=phase, final_id=final_id)
@@ -1362,6 +1430,8 @@ def execute(job):
                 with LOCK:
                     for index, role, text in unfinished:
                         if text.strip():
+                            if role == 'assistant':
+                                item['last_message_at'] = time.time()
                             item['messages'].append({'id': f"{job['id']}:{'step' if role == 'assistant' else 'cmd'}:{index}", 'role': role,
                                                      'phase': 'commentary' if role == 'assistant' else 'command', 'text': text.strip()[:30000]})
             code = process.wait()
@@ -1394,6 +1464,7 @@ def execute(job):
                          or (provider == 'gemini' and final.strip().endswith(last['text'].strip()))):
                 last['phase'] = 'final_answer'
             elif final:
+                item['last_message_at'] = time.time()
                 item['messages'].append({'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
             job['status'] = 'completed'
             item['resumable'] = True
@@ -1690,9 +1761,11 @@ class Handler(BaseHTTPRequestHandler):
             messages += [{'id': s['id'], 'role': 'user', 'text': s['text']} for s in steering if s['id'] not in shown_ids]
             # What the running turn waits on: the page shows each as a card with 允许 / 本会话都允许 / 拒绝.
             messages += [{'id': 'approval:' + a['id'], 'role': 'approval', 'text': a['title'], 'approval': a} for a in approvals]
-            for job in waiting_jobs:
-                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
-                             {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
+            separate_queue = item.get('provider') == 'codex' and query.get('queue') == ['separate']
+            if not separate_queue:
+                for job in waiting_jobs:
+                    messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
+                                 {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
             # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
             note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
                     else ('turn_failed', latest_job.get('error') or '执行失败') if latest_job and latest_job['status'] == 'failed' else None)
@@ -1700,7 +1773,12 @@ class Handler(BaseHTTPRequestHandler):
                 messages.append({'id': latest_job['id'] + ':end', 'role': 'system', 'phase': note[0], 'text': note[1]})
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
-            return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
+            page = {'messages': messages[start:end], 'next_cursor': str(start) if start else None}
+            if item.get('provider') == 'codex':
+                # The composer shows the whole pending queue even when the history page cuts through it.
+                page['queued_instructions'] = [{'id': j['id'], 'preview': (j.get('draft_text') or j['input_text'])[:240]}
+                                               for j in sorted(waiting_jobs, key=lambda j: j.get('created_at', 0))]
+            return self.send_json(200, page)
         data = None
         with LOCK:
             if url.path == '/projects':

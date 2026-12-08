@@ -33,7 +33,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
 
  // On the CLI workspace "在网页继续" starts the new session straight away, without a confirmation dialog.
  await page.fill('#reply','再采一批新数据');await page.click('#send');
- await page.waitForFunction(()=>document.querySelector('#threadTitle').textContent==='新任务执行中');
+ await page.waitForFunction(()=>document.querySelector('#threadTitle').textContent==='正在接续会话…');
  assert.equal(await page.evaluate(()=>document.querySelector('#confirmDialog').open),false);
  assert.equal(posts.length,1);
  assert.equal(posts[0].path,'/api/codex/projects/'+project+'/threads','it starts a new session in the same project');
