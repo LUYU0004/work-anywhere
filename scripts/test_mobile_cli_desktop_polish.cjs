@@ -201,7 +201,14 @@ const phone={viewport:{width:390,height:844},isMobile:true,hasTouch:true};
   // The title is changed in the listing too: the page's list refreshes (every few seconds since f767534) put the listing's back.
   for(const [options,lines] of [[phone,2],[{viewport:{width:1280,height:900}},1]]){
    const listing=cliListing();page=await open(options,listing);await openRunning(page);
-   const retitle=async title=>{listing.projects[0].threads[0].title=title;await page.evaluate(title=>{findThread(selectedThread.id).thread.title=title;document.getElementById('threadTitle').textContent=title},title);await frames(page)};
+   // A refresh answered before the change may still land after it: set the title again until no load is pending and it stayed.
+   const retitle=async title=>{listing.projects[0].threads[0].title=title;
+    for(let tries=0;tries<20;tries++){
+     await page.evaluate(title=>{findThread(selectedThread.id).thread.title=title;document.getElementById('threadTitle').textContent=title},title);
+     await page.waitForFunction(()=>!projectBusy);await frames(page);
+     if(await page.evaluate(title=>document.getElementById('threadTitle').textContent===title,title))return;
+    }
+    assert.fail('the title kept being put back');};
    // A title that needs two lines on a phone beside 返回 and 最近, and one line on a computer.
    await retitle('修复 iPhone 上加载更早消息时画面跳动');
    assert.deepEqual(await header(page),{lines,cut:false,fits:true},`at ${options.viewport.width}px the title shows in full on ${lines} line(s)`);
