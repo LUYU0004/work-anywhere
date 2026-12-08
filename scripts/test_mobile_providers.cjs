@@ -30,7 +30,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  assert.deepEqual(await page.locator('.project summary .project-name').allTextContents(),['mat_llm'],'only the picked tool\'s projects are listed');
  await page.locator('#providerSwitch [data-provider="codex"]').click();
  assert.deepEqual(await page.locator('.project summary .project-name').allTextContents(),['robot_rl']);
- await page.locator('.project summary').first().click();await page.getByRole('button',{name:'Codex history',exact:true}).click();
+ await page.locator('.project summary').first().click();await page.locator('.project').getByRole('button',{name:'Codex history',exact:true}).click();
  assert.equal(await page.locator('#threadTitle').innerText(),'Codex history');
  assert.equal(await page.locator('#modelSelect option[value="sonnet"]').count(),0);
  await page.click('#back');assert.equal(await page.locator('#newButton').getAttribute('aria-label'),'新建会话');await page.click('#newButton');

@@ -69,6 +69,15 @@ const model={codex:['gpt-5.5','GPT-5.5'],claude:['claude-opus-4-6','Claude Opus 
   const {page,ctx}=await start({provider,desktop});
   for(const width of [320,390]){
    await page.setViewportSize({width,height:844});await page.fill('#reply','这是我还没有发送的草稿');
+   // The desktop workspace keeps the admin's own one-row composer on a phone (his 15424c7 scopes the compact rows to CLI).
+   if(desktop){
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    const r=await layout(page);
+    assert.deepEqual([r.compact,r.overlaps,r.inside,r.overflow],[false,[],true,false],JSON.stringify({provider,desktop,width,r}));
+    assert.equal(await page.locator('#draftActionsButton').isVisible(),false,'no draft actions button on the desktop page');
+    assert.equal(await page.inputValue('#reply'),'这是我还没有发送的草稿');
+    continue;
+   }
    await page.waitForFunction(()=>document.querySelector('#reply').nextElementSibling.hasAttribute('data-compact'));
    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
    const r=await layout(page);assert.equal(r.compact,true,JSON.stringify({provider,desktop,width,r}));assert.equal(r.cut,false,provider+' model at '+width);assert.deepEqual(r.overlaps,[]);assert.equal(r.inside,true,JSON.stringify({provider,desktop,width,r}));assert.equal(r.overflow,false);
