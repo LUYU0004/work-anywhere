@@ -3578,7 +3578,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // buttons until the next history read removes it.
   function syncApprovalCards(){
     const waiting=selectedThread?.approvals_pending>0;
-    for(const card of $('messages').querySelectorAll('.approval-card:not(.answered):not([data-busy])'))for(const button of card.querySelectorAll('button'))button.disabled=!waiting;
+    for(const node of $('messages').children){
+      const card=node.dataset?.role==='approval'&&node.querySelector('.approval-card:not(.answered):not([data-busy])');
+      if(card)for(const button of card.querySelectorAll('button'))button.disabled=!waiting;
+    }
   }
   async function answerApproval(approvalId,decision,card){
     const thread=selectedThread?.id,machine=currentMachine,buttons=[...card.querySelectorAll('button')],feedback=card.querySelector('.approval-feedback');
