@@ -49,7 +49,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  const none=label=>({text:label+' 无此限制',bar:null,warn:null});
 
  usage=both(win(300,15,today),win(10080,50,later));
- await open();await page.locator('.project summary').click();await page.getByRole('button',{name:'First',exact:true}).click();
+ await open();await page.locator('.project summary').click();await page.locator('.project').getByRole('button',{name:'First',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.usage-box .usage-row'));
  assert.deepEqual(await view(),{hidden:false,title:'',pill:false,rows:[row('5 小时额度 已用 15% 09:05 重置','5 小时额度',15),row('周额度 已用 50% 12月9日 12:00 重置','周额度',50)]},'both windows: 5-hour first, then weekly, each with its bar');
 

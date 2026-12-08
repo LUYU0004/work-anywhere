@@ -32,7 +32,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
    note:note&&getComputedStyle(note).display!=="none"?note.textContent:null};
  });
  await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>activeProvider==='gemini');
- await page.locator('.project summary').click();await page.getByRole('button',{name:'First',exact:true}).click();
+ await page.locator('.project summary').click();await page.locator('.project').getByRole('button',{name:'First',exact:true}).click();
 
  await setUsage({gemini:{rateLimitsByLimitId:{},...signedOut}});
  assert.deepEqual(await view(),{hidden:false,title:'Error: Please sign in to view account usage.',rows:[],note:'Gemini 未登录，请在设备上运行 agy 登录'},'signed out before any read: one visible line says so');
