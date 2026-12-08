@@ -119,7 +119,8 @@ class NotifierTest(unittest.TestCase):
                 def __enter__(self): return self
                 def __exit__(self, *a): pass
             return Response()
-        machines = lambda login: [{'id': '217', 'label': '217', 'base': 'http://127.0.0.1:18998', 'token_file': Path('/x')}] if login == 'jonty' else []
+        self.machines = [{'id': '217', 'label': '217', 'base': 'http://127.0.0.1:18998', 'token_file': Path('/x')}]
+        machines = lambda login: self.machines if login == 'jonty' else []
         self.notifier = push.Notifier(self.store, self.vapid, machines, fetch, urlopen=urlopen)
 
     def tearDown(self):
@@ -168,6 +169,42 @@ class NotifierTest(unittest.TestCase):
         self.listings['217'] = saved
         self.notifier.poll()
         self.assertEqual(len(self.sent), 1)
+
+    def test_an_offline_machine_does_not_silence_the_others(self):
+        self.machines.append({'id': '218', 'label': '218', 'base': 'http://127.0.0.1:18999', 'token_file': Path('/y')})
+        self.store.add('jonty', SUB)
+        self.notifier.poll()  # 218 is off: 217 and the device it relays still get their baseline
+        self.listings['217']['projects'][0]['threads'][0] = thread('t1', 'running', approvals=1)
+        self.notifier.poll()
+        self.assertEqual([(n['kind'], n['thread']) for n in self.store.take('jonty', SUB['endpoint'])], [('approval', 't1')])
+        # 218 comes on: its first answer is only its baseline, its next change is told.
+        self.listings['218'] = {'projects': [{'provider': 'claude', 'threads': [thread('t5', 'running')]}]}
+        pings = len(self.sent)
+        self.notifier.poll()
+        self.assertEqual(len(self.sent), pings, 'no ping for a first answer')
+        self.listings['218']['projects'][0]['threads'][0] = thread('t5', 'idle')
+        self.notifier.poll()
+        self.assertEqual([(n['kind'], n['thread'], n['machine']) for n in self.store.take('jonty', SUB['endpoint'])], [('finished', 't5', '218')])
+
+    def test_a_device_that_misses_a_look_keeps_its_baseline(self):
+        self.store.add('jonty', SUB)
+        self.notifier.poll()
+        # The relayed device misses one look while its task finishes: the finish is told once it answers again.
+        saved = self.listings.pop('217/130')
+        self.notifier.poll()
+        saved['projects'][0]['threads'][0] = thread('t3', 'idle', provider='codex', title='训练')
+        self.listings['217/130'] = saved
+        self.notifier.poll()
+        self.assertEqual([(n['kind'], n['machine']) for n in self.store.take('jonty', SUB['endpoint'])], [('finished', '217/130')])
+        # Its machine misses a look (so the device cannot be asked either): both keep their baselines.
+        self.listings['217/130']['projects'][0]['threads'][0] = thread('t3', 'running', provider='codex', title='训练')
+        self.notifier.poll()
+        saved = self.listings.pop('217')
+        self.notifier.poll()
+        self.listings['217/130']['projects'][0]['threads'][0] = thread('t3', 'idle', provider='codex', title='训练')
+        self.listings['217'] = saved
+        self.notifier.poll()
+        self.assertEqual([(n['kind'], n['machine']) for n in self.store.take('jonty', SUB['endpoint'])], [('finished', '217/130')])
 
 
 if __name__ == '__main__':

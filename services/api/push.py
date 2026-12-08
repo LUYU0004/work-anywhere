@@ -248,32 +248,48 @@ class Notifier:
         self.store, self.vapid, self.machines_for, self.fetch = store, vapid, machines_for, fetch
         self.urlopen, self.sleep = urlopen, sleep
         self.names_for = names_for
-        self.seen = {}  # login -> {session key: info}
+        self.seen = {}  # login -> {machine or relayed device id: {session key: info}}
 
     def look(self, login):
+        """{machine or "<machine>/<device>" id: its sessions}, None for one that did not answer."""
         found = {}
         names = self.names_for(login) if self.names_for else {}
         for machine in self.machines_for(login):
             code, listing = self.fetch(machine, "/projects")
             if code != 200 or not isinstance(listing, dict):
-                return None  # a machine that did not answer: compare again once all have
-            found.update(sessions(listing, machine["id"], names.get(machine["id"], machine["label"])))
+                found[machine["id"]] = None
+                continue
+            found[machine["id"]] = sessions(listing, machine["id"], names.get(machine["id"], machine["label"]))
             for relay in listing.get("relays") or []:
                 if isinstance(relay, dict) and isinstance(relay.get("id"), str):
                     relayed = {**machine, "id": machine["id"] + "/" + relay["id"], "label": str(relay.get("label") or relay["id"]),
                                "base": machine["base"] + "/relay/" + relay["id"]}
                     code, inner = self.fetch(relayed, "/projects")
-                    if code == 200 and isinstance(inner, dict):
-                        found.update(sessions(inner, relayed["id"], names.get(relayed["id"], relayed["label"])))
+                    found[relayed["id"]] = (sessions(inner, relayed["id"], names.get(relayed["id"], relayed["label"]))
+                                            if code == 200 and isinstance(inner, dict) else None)
         return found
 
     def poll(self):
         for login in self.store.logins():
-            now = self.look(login)
-            if now is None:
-                continue
-            notices = changes(self.seen.get(login, {}), now) if login in self.seen else []
-            self.seen[login] = now
+            looked = self.look(login)
+            before = self.seen.get(login)
+            after, notices = {}, []
+            # Each machine and device is compared with its own last answer: one that is off or misses a look keeps its
+            # baseline (and so do the devices of a machine that did not answer) without holding up the others.
+            for source, now in looked.items():
+                then = (before or {}).get(source)
+                if now is None:
+                    if then is not None:
+                        after[source] = then
+                    continue
+                if then is not None:
+                    notices += changes(then, now)
+                after[source] = now
+            for source, then in (before or {}).items():
+                host = source.partition("/")[0]
+                if source not in looked and host != source and host in looked and looked[host] is None:
+                    after[source] = then
+            self.seen[login] = after
             for subscription in self.store.subscriptions(login) if notices else []:
                 for notice in notices:
                     self.store.queue(login, subscription["endpoint"], notice)
