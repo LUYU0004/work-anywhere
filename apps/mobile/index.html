@@ -2411,6 +2411,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
       if(error.stale)return;
       if(Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(error.status===404){queueSync({projects:true});return}}
       // The cloud answers with the archive even while the computer is offline.
+      if(error.data?.providers)configureWorkspace(error.data);
       if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();redrawArchive()}
       setConnection(multiMachine()?machineLabel()+' 未连接':'电脑未连接','offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
     finally{projectBusy=false;scheduleSync()}

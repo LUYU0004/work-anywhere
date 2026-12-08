@@ -306,8 +306,23 @@ class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPReque
             if isinstance(data, dict) and code != 404:
                 user = self.workspace()[0]
                 data["archived_projects"] = self.archive_store.get(user)
-                if code == 200 and user != "jontyhuang":
+                if user != "jontyhuang":
                     data["desktop_ui"] = True
+                    orig_provider = data.get("provider") or "codex"
+                    if orig_provider != "multi":
+                        data["provider"] = "multi"
+                        if not isinstance(data.get("providers"), list):
+                            data["providers"] = [
+                                {"id": "codex", "name": "Codex", "ready": code == 200 and orig_provider == "codex"},
+                                {"id": "gemini", "name": "Gemini", "ready": code == 200 and orig_provider == "gemini"},
+                                {"id": "claude", "name": "Claude Code", "ready": code == 200 and orig_provider == "claude"},
+                            ]
+                        for project in data.get("projects") or []:
+                            if isinstance(project, dict):
+                                project.setdefault("provider", orig_provider)
+                                for thread in project.get("threads") or []:
+                                    if isinstance(thread, dict):
+                                        thread.setdefault("provider", project["provider"])
             return self.send_json(code, data)
         file_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/file", path)
         if file_match:
