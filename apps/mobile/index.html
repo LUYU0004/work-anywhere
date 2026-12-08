@@ -2599,7 +2599,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       void prefetchRecent();
     }catch(error){
       if(error.stale)return;
-      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(error.status===404||epoch!==machineEpoch){queueSync({projects:true});return}}
+      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(epoch!==machineEpoch){queueSync({projects:true});return}}
+      // A 404 from the machine still on screen (a relayed device just removed) is retried after a pause, like an offline one.
       // The cloud answers with the archive even while the computer is offline.
       if(error.data?.providers)configureWorkspace(error.data);
       if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();redrawArchive()}
@@ -2998,7 +2999,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         remove.disabled=true;
         try{await api('/api/codex/relays/'+encodeURIComponent(relay.id)+'/remove',{machine:host.id,method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});relayStatus('已删除 '+label)}
         catch(error){relayStatus('删除失败：'+error.message,'error');remove.disabled=false;return}
-        await loadRelays();void loadProjects(true);
+        // The device on screen is gone: its host takes its place at once, instead of reading the device until it 404s.
+        await loadRelays();if(currentMachine===host.id+'/'+relay.id&&machines.some(m=>m.id===host.id)&&!directBusy)await switchMachine(host.id);else void loadProjects(true);
       };
       const text=document.createElement('span');text.className='relay-text';text.append(name,meta);item.append(dot,text,remove);return item;
     }));
