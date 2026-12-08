@@ -1885,15 +1885,16 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('modelMenu').tabIndex=-1;
   $('modelButton').onclick=$('quota').onclick=$('usage').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
   $('modelBackdrop').onclick=()=>closeModelMenu(true);
-  // 权限 (CLI workspaces): how freely a web turn may act. A session's own choice, else the mode it last ran with, else
-  // the last choice made (for new sessions too). Gemini cannot ask the web, so its sessions always run with full access.
+  // 权限 (CLI workspaces): how freely a web turn may act. An existing session: this browser's choice for it, else the mode
+  // it last ran with, else full access (what the computer assumes); the last choice made is the default for new sessions
+  // only. Gemini cannot ask the web, so its sessions always run with full access.
   const permissionModes=[['full','完全放权','直接执行，不问'],['auto','自动审核','常规操作自动放行，有风险的问你'],['edits','自动接受改文件','改文件不问，跑命令要问'],['ask','每步需批准','写文件、跑命令都先问你']];
   const permissionChoices=readActivity('workanywhere-permissions');
   function permissionTool(){return selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)}
   function currentPermission(thread=selectedThread){
     if(!cliBridge()||(thread?.provider||permissionTool())==='gemini')return 'full';
     const valid=mode=>permissionModes.some(([id])=>id===mode)?mode:null;
-    return (thread?.id&&(valid(permissionChoices[thread.id])||valid(thread.permission)))||valid(permissionChoices.default)||'full';
+    return (thread?.id?valid(permissionChoices[thread.id])||valid(thread.permission):valid(permissionChoices.default))||'full';
   }
   function choosePermission(mode){
     if(selectedThread)permissionChoices[selectedThread.id]=mode;
@@ -3260,7 +3261,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('confirmBack').onclick=()=>$('confirmDialog').close();
   $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled)return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await submitTurn(pending,pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value);$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){rewriteError('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false;refreshComposerMode()}}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
-  function submitBody(mode,request=pending){const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||selectedThread,permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';return JSON.stringify({text:request.text,confirmed:true,...(permission!==assumed?{permission}:{}),...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),...(request.nativeImport?{native_import:true}:{}),mode})}
+  function submitBody(mode,request=pending){const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||(selectedThread?.id===request.threadId?selectedThread:{id:request.threadId}),permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';return JSON.stringify({text:request.text,confirmed:true,...(permission!==assumed?{permission}:{}),...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),...(request.nativeImport?{native_import:true}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
   // Desktop and Codex keep waiting replies at the composer until dispatch.
   async function afterSubmit(data,request=pending){
