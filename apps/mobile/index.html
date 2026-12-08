@@ -1814,29 +1814,16 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     }
   });
   document.addEventListener('pointerdown',event=>{if(modelMenuOpen()&&!event.target.closest('.model-picker,#quota'))closeModelMenu(false)});
-  const activeSeenAt=new Map(),idleGraceMs=15000;let idleGraceTimer=0;
-  function rawRunning(thread){return thread?.status?.type==='active'}
-  function isRunning(thread){
-    if(!thread)return false;
-    if(rawRunning(thread))return true;
-    const seen=activeSeenAt.get(thread.id);
-    return Boolean(seen&&Date.now()-seen<idleGraceMs&&!thread.desktop_unread);
-  }
+  function isRunning(thread){return thread.status?.type==='active'}
   function applyActivity(next,{seen,unread,runtime}){
-    const present=new Set(),now=Date.now();let needsGraceCheck=false;
+    const present=new Set();
     for(const project of next)for(const thread of project.threads){
       present.add(thread.id);const status=thread.status?.type,revision=String(thread.updated_at||'');
-      if(rawRunning(thread)){activeSeenAt.set(thread.id,now);delete unread[thread.id];runtime.set(thread.id,'active')}
-      else if(isRunning(thread)){delete unread[thread.id];needsGraceCheck=true}
-      else{
-        activeSeenAt.delete(thread.id);
-        if(status==='idle'&&(thread.desktop_unread||runtime.get(thread.id)==='active')&&seen[thread.id]!==revision)unread[thread.id]=revision;
-        if(status!=='notLoaded')runtime.set(thread.id,status);
-      }
+      if(isRunning(thread))delete unread[thread.id];
+      else if(status==='idle'&&(thread.desktop_unread||runtime.get(thread.id)==='active')&&seen[thread.id]!==revision)unread[thread.id]=revision;
+      if(status!=='notLoaded')runtime.set(thread.id,status);
     }
     for(const id of Object.keys(unread))if(!present.has(id))delete unread[id];
-    for(const id of [...activeSeenAt.keys()])if(!present.has(id)||now-activeSeenAt.get(id)>=idleGraceMs)activeSeenAt.delete(id);
-    if(needsGraceCheck&&!idleGraceTimer)idleGraceTimer=setTimeout(()=>{idleGraceTimer=0;queueSync({projects:true})},5000);
   }
   function updateActivity(next){applyActivity(next,{seen:completionSeen,unread:completionUnread,runtime:lastRuntime});saveActivity()}
   function markViewed(id){
