@@ -84,22 +84,33 @@ def machine_listing(machines: list[dict]) -> list[dict]:
 
 
 def bridge_request(path: str, payload: dict | None = None, *, base: str, token_file: Path) -> tuple[int, dict]:
-    try:
-        token = token_file.read_text(encoding="ascii").strip()
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-        headers = {"X-Voiceide-Bridge-Token": token}
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(base + path, data=body, headers=headers)
-        with urllib.request.urlopen(request, timeout=25) as response:
-            return response.status, json.loads(response.read())
-    except urllib.error.HTTPError as exc:
+    attempts = 2 if payload is None else 1
+    for attempt in range(attempts):
         try:
-            return exc.code, json.loads(exc.read())
-        except (OSError, ValueError):
-            return exc.code, {"error": f"桥接服务异常（HTTP {exc.code}）"}
-    except (OSError, ValueError, urllib.error.URLError):
-        return 503, {"error": "本机 Codex 未连接", "online": False}
+            token = token_file.read_text(encoding="ascii").strip()
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+            headers = {"X-Voiceide-Bridge-Token": token, "Accept-Encoding": "gzip"}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            request = urllib.request.Request(base + path, data=body, headers=headers)
+            with urllib.request.urlopen(request, timeout=25) as response:
+                raw = response.read()
+                if response.headers.get("Content-Encoding", "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                return response.status, json.loads(raw)
+        except urllib.error.HTTPError as exc:
+            try:
+                raw = exc.read()
+                if exc.headers.get("Content-Encoding", "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                return exc.code, json.loads(raw)
+            except (OSError, ValueError):
+                return exc.code, {"error": f"桥接服务异常（HTTP {exc.code}）"}
+        except (OSError, ValueError, urllib.error.URLError):
+            if attempt + 1 < attempts:
+                time.sleep(0.15)
+                continue
+            return 503, {"error": "本机 Codex 未连接", "online": False}
 
 
 def known_task(task_id: str) -> bool:

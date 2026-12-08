@@ -4,6 +4,7 @@ The HTTP listener binds to loopback. The server-side API holds a separate bridge
 the browser never receives it. Codex runs on this computer, beside its existing files.
 """
 
+import gzip
 import hmac
 import json
 import os
@@ -41,6 +42,49 @@ QUEUE_WORKERS = set()
 THREAD_CACHE: dict[str, dict] = {}
 THREAD_CACHE_AT = 0.0
 THREAD_CACHE_LOCK = threading.Lock()
+PROJECTS_SNAPSHOT = None
+PROJECTS_SNAPSHOT_AT = 0.0
+PROJECTS_SNAPSHOT_LOCK = threading.Lock()
+PROJECTS_REFRESHING = False
+
+
+def refresh_projects_async() -> None:
+    global PROJECTS_SNAPSHOT, PROJECTS_SNAPSHOT_AT, PROJECTS_REFRESHING
+    with PROJECTS_SNAPSHOT_LOCK:
+        if PROJECTS_REFRESHING:
+            return
+        PROJECTS_REFRESHING = True
+
+    def _run():
+        global PROJECTS_SNAPSHOT, PROJECTS_SNAPSHOT_AT, PROJECTS_REFRESHING
+        try:
+            snap = threads_snapshot()
+            with PROJECTS_SNAPSHOT_LOCK:
+                PROJECTS_SNAPSHOT = snap
+                PROJECTS_SNAPSHOT_AT = time.monotonic()
+        except Exception:
+            pass
+        finally:
+            with PROJECTS_SNAPSHOT_LOCK:
+                PROJECTS_REFRESHING = False
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def get_projects_snapshot() -> dict:
+    global PROJECTS_SNAPSHOT, PROJECTS_SNAPSHOT_AT
+    with PROJECTS_SNAPSHOT_LOCK:
+        snap = PROJECTS_SNAPSHOT
+        age = time.monotonic() - PROJECTS_SNAPSHOT_AT
+    if snap is not None:
+        if age >= 3.0:
+            refresh_projects_async()
+        return snap
+    fresh = threads_snapshot()
+    with PROJECTS_SNAPSHOT_LOCK:
+        PROJECTS_SNAPSHOT = fresh
+        PROJECTS_SNAPSHOT_AT = time.monotonic()
+    return fresh
 MODEL_CACHE = None
 MODEL_CACHE_AT = 0.0
 MODEL_LOCK = threading.Lock()
@@ -432,8 +476,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, code: int, data: dict) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        compressed = len(body) >= 512 and "gzip" in self.headers.get("Accept-Encoding", "").lower()
+        if compressed:
+            body = gzip.compress(body, compresslevel=4)
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -459,7 +508,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     while True:
                         try:
-                            changes = inbox.get(timeout=10)
+                            changes = inbox.get(timeout=8)
                             body = ('event: changes\ndata: ' + json.dumps(changes) + '\n\n').encode()
                         except queue.Empty:
                             body = b': keepalive\n\n'
@@ -478,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/models":
                 return self.send_json(200, model_catalog())
             if url.path == "/projects":
-                return self.send_json(200, threads_snapshot())
+                return self.send_json(200, get_projects_snapshot())
             match = re.fullmatch(r"/threads/([0-9a-f-]{36})", url.path)
             if match and visible_thread(match.group(1)):
                 cursor = parse_qs(url.query).get("cursor", [None])[0]
@@ -584,9 +633,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def keep_tunnel() -> None:
-    command = ["ssh", "-N", "-R", f"127.0.0.1:{PORT}:127.0.0.1:{PORT}",
-               "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15",
-               "-o", "ServerAliveCountMax=3", "-o", "BatchMode=yes",
+    command = ["ssh", "-N", "-C", "-R", f"127.0.0.1:{PORT}:127.0.0.1:{PORT}",
+               "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=10",
+               "-o", "ServerAliveCountMax=2", "-o", "TCPKeepAlive=yes", "-o", "BatchMode=yes",
                "-o", "StrictHostKeyChecking=yes", "-i", str(SSH_KEY),
                f"voiceidebridge@{SERVER}"]
     while True:
@@ -608,5 +657,6 @@ class DesktopBridgeHTTPServer(ThreadingHTTPServer):
 if __name__ == "__main__":
     TOKEN_FILE.read_text(encoding="ascii")
     restore_queue()
+    refresh_projects_async()
     threading.Thread(target=keep_tunnel, daemon=True).start()
     DesktopBridgeHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
