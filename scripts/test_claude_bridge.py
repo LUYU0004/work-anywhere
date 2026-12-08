@@ -2935,6 +2935,22 @@ class BridgeTests(unittest.TestCase):
         listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
         self.assertNotIn('approvals_pending', listed)
 
+    def test_the_list_says_when_the_newest_pending_request_came(self):
+        b = self.bridge
+        tid = self.submit(permission='ask')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        listed = lambda: next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+        self.assertNotIn('approval_at', listed())
+        job['approvals'] = [{'id': 'r1', 'status': 'pending', 'created_at': 100.5}, {'id': 'r2', 'status': 'allowed', 'created_at': 300.0},
+                            {'id': 'r3', 'status': 'pending', 'created_at': 200.25}]
+        self.assertEqual((listed()['approvals_pending'], listed()['approval_at']), (2, 200.25))
+        job['approvals'][2]['status'] = 'denied'
+        self.assertEqual((listed()['approvals_pending'], listed()['approval_at']), (1, 100.5))
+        job['approvals'][0]['status'] = 'expired'
+        self.assertNotIn('approvals_pending', listed())
+        self.assertNotIn('approval_at', listed())
+
     def test_a_stopped_turn_drops_its_requests(self):
         b = self.bridge
         with b.LOCK:

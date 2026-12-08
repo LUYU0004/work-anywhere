@@ -443,9 +443,10 @@ def snapshot():
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
         if item.get('permission', 'full') != 'full':
             thread['permission'] = item['permission']
-        pending = sum(a['status'] == 'pending' for j in jobs for a in j.get('approvals', ()))
+        pending = [a for j in jobs for a in j.get('approvals', ()) if a['status'] == 'pending']
         if pending:
-            thread['approvals_pending'] = pending  # the turn waits for the user to allow or deny something
+            thread['approvals_pending'] = len(pending)  # the turn waits for the user to allow or deny something
+            thread['approval_at'] = max(a.get('created_at', 0) for a in pending)  # the newest, for phone notifications
         projects[project_id(provider, cwd)]['threads'].append(thread)
     for project in projects.values():
         project['threads'].sort(key=lambda t: t['updated_at'], reverse=True)
