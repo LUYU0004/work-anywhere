@@ -227,6 +227,20 @@ class MachineRoutingTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, 403)
         self.assertEqual(len(self.b217.seen), 2)
 
+    def test_an_approval_goes_to_the_machine_running_the_turn(self):
+        self.b217.relays = [{'id': '130', 'label': '130', 'online': True}]
+        self.call_json('/api/codex/projects')
+        self.b217.seen, self.b217.bodies = [], []
+        for machine in ('218', '217/130'):
+            status, _ = self.call_json(f'/api/codex/threads/{THREAD}/approvals/req-1?machine={machine}', {'decision': 'allow_session'})
+            self.assertEqual(status, 200, machine)
+        self.assertEqual([s[1] for s in self.b218.seen], [f'/threads/{THREAD}/approvals/req-1'])
+        self.assertEqual([s[1] for s in self.b217.seen], [f'/relay/130/threads/{THREAD}/approvals/req-1'])
+        self.assertEqual(self.b217.bodies, [{'decision': 'allow_session'}])
+        self.assertEqual(self.call_json(f'/api/codex/threads/{THREAD}/approvals/req-1?machine=218', {'decision': 'yes'}), (400, {'error': '无效的批准结果'}))
+        self.assertEqual(self.call(f'/api/codex/threads/{THREAD}/approvals/a%2Fb?machine=218', {'decision': 'allow'})[0], 404)
+        self.assertEqual(len(self.b218.seen), 1, 'nothing invalid reaches the bridge')
+
     def test_unknown_or_malformed_machine_is_404_with_the_list(self):
         listing = [{'id': '217', 'label': '217'}, {'id': '218', 'label': '218'}]
         for path in ('/api/codex/projects?machine=219', '/api/codex/projects?machine=..%2F217',

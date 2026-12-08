@@ -470,6 +470,24 @@ class Handler(RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
             return self.relay_settings(path)
         if path.startswith("/api/codex/relays/"):
             return self.send_json(404, {"error": "没有这台内网设备"})
+        approval = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/approvals/([A-Za-z0-9_-]{1,80})", path)
+        if approval:
+            # 允许 / 拒绝 a step the running turn waits on: it changes the machine, so the same guards as sending.
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 1000:
+                    raise ValueError("Invalid length")
+                decision = json.loads(self.rfile.read(length)).get("decision")
+                if decision not in ("allow", "allow_session", "deny"):
+                    raise ValueError("Invalid decision")
+            except (ValueError, TypeError, AttributeError):
+                return self.send_json(400, {"error": "无效的批准结果"})
+            code, data = self.bridge_request("/threads/" + approval.group(1) + "/approvals/" + approval.group(2), {"decision": decision})
+            return self.send_json(code, data)
         stop = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/stop", path)
         if stop:
             # Stopping a task changes the machine like sending one does, so it gets the same guards.
