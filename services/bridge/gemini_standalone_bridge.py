@@ -664,13 +664,18 @@ class Handler(BaseHTTPRequestHandler):
                     job["created_at"] = 0
                 BRIDGE._save()
                 return self.send_json(200, {"job_id": jid, "status": job["status"]})
+        quick_chat = self.path == "/quick-chat"
         new_m = re.fullmatch(r"/projects/([0-9a-f-]{36})/threads", self.path)
         cont_m = re.fullmatch(r"/threads/([0-9a-f-]{36})/turns", self.path)
-        if not new_m and not cont_m:
+        if not quick_chat and not new_m and not cont_m:
             return self.send_json(404, {"error": "Not found"})
         try:
             payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
             prompt, model, mode = payload["text"], payload.get("model") or None, payload.get("mode", "immediate")
+            if quick_chat:
+                chat_root = HOME / ".workanywhere-chat"
+                chat_root.mkdir(parents=True, exist_ok=True)
+                return self.send_json(202, BRIDGE.submit(None, str(chat_root.resolve()), prompt, model, "immediate"))
             if new_m:
                 proj = next((p for p in BRIDGE.projects_snapshot()["projects"] if p["id"] == new_m.group(1)), None)
                 if not proj:

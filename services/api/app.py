@@ -20,7 +20,6 @@ from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
 from meetings import MeetingMixin
 from rewrite import RewriteMixin
-from chat import ChatMixin
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -107,7 +106,7 @@ def known_task(task_id: str) -> bool:
     )
 
 
-class Handler(PushMixin, RewriteMixin, ChatMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
+class Handler(PushMixin, RewriteMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
     archive_store = ArchiveStore(PREFERENCES)
@@ -262,8 +261,6 @@ class Handler(PushMixin, RewriteMixin, ChatMixin, MeetingMixin, WebAuthMixin, Ba
         if self.push_get(path):
             return
         if self.meeting_get(path, ROOT):
-            return
-        if self.chat_get(path):
             return
         if path == '/api/codex/events':
             machine, _, error = self.machine_target()
@@ -453,8 +450,6 @@ class Handler(PushMixin, RewriteMixin, ChatMixin, MeetingMixin, WebAuthMixin, Ba
             return
         if path == "/api/draft/rewrite":
             return self.rewrite_draft()
-        if self.chat_post(path):
-            return
         if self.meeting_post(path, self.dispatch_meeting):
             return
         if path == "/api/codex/archive":
@@ -516,9 +511,10 @@ class Handler(PushMixin, RewriteMixin, ChatMixin, MeetingMixin, WebAuthMixin, Ba
                 return self.send_json(415, {"error": "JSON required"})
             code, data = self.bridge_request("/threads/" + stop.group(1) + "/stop", {})
             return self.send_json(code, data)
+        quick_chat = path == "/api/codex/quick-chat"
         new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", path)
         match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", path)
-        if match or new_match:
+        if quick_chat or match or new_match:
             if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
                 return self.send_json(403, {"error": "Invalid origin"})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
@@ -532,7 +528,8 @@ class Handler(PushMixin, RewriteMixin, ChatMixin, MeetingMixin, WebAuthMixin, Ba
                     raise ValueError("Confirmation required")
             except (ValueError, TypeError):
                 return self.send_json(400, {"error": "Invalid task"})
-            bridge_path = ("/threads/" + match.group(1) + "/turns" if match else
+            bridge_path = ("/quick-chat" if quick_chat else
+                           "/threads/" + match.group(1) + "/turns" if match else
                            "/projects/" + new_match.group(1) + "/threads")
             code, data = self.bridge_request(bridge_path, payload)
             return self.send_json(code, data)

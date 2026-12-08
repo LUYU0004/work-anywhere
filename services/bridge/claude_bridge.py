@@ -1826,10 +1826,11 @@ class Handler(BaseHTTPRequestHandler):
         if stop:
             stopped = stop_thread(stop[1])
             return self.send_json(404, {'error': 'Not found'}) if stopped is None else self.send_json(200, stopped)
+        quick_chat = self.path == '/quick-chat'
         new_match = re.fullmatch(r'/projects/([0-9a-f-]{36})/threads', self.path)
         with LOCK:
             project = catalog().get(new_match[1]) if new_match else None
-        create = project is not None
+        create = quick_chat or project is not None
         match = re.fullmatch(r'/threads/([0-9a-f-]{36})/turns', self.path)
         if not create and not match:
             return self.send_json(404, {'error': 'Not found'})
@@ -1840,6 +1841,14 @@ class Handler(BaseHTTPRequestHandler):
             if not 1 <= length <= 34000:
                 raise ValueError('Invalid length')
             payload = json.loads(self.rfile.read(length))
+            if quick_chat:
+                chat_root = Path.home() / '.workanywhere-chat'
+                chat_root.mkdir(parents=True, exist_ok=True)
+                req_provider = payload.get('provider') or 'gemini'
+                if req_provider not in ('claude', 'codex', 'gemini'):
+                    req_provider = 'gemini'
+                project = {'id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'workanywhere-chat:' + req_provider)),
+                           'name': '普通对话', 'root': str(chat_root.resolve()), 'provider': req_provider, 'plain_chat': True}
             response = post_turn(None if create else match[1], payload, project)
         except (ValueError, TypeError) as exc:
             return self.send_json(400, {'error': str(exc)})
