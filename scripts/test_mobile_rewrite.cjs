@@ -45,10 +45,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const idleTool={shown:true,name:'整理表达',text:'整理',disabled:false},undoTool={shown:true,name:'撤销整理',text:'撤销',disabled:false};
  // Everything in the composer's button row is on screen, inside the row, clear of its neighbours, with the model name whole.
  const composerLayout=()=>page.evaluate(()=>{
-  const row=document.querySelector('.compose-actions'),r=row.getBoundingClientRect(),label=document.querySelector('#modelButtonLabel');
+  const row=document.querySelector('#reply').nextElementSibling,r=row.getBoundingClientRect(),label=document.querySelector('#modelButtonLabel');
   const items=[...row.children].filter(e=>!e.classList.contains('compose-spacer')).map(e=>e.classList.contains('model-picker')?e.querySelector('#modelButton'):e)
    .filter(e=>e.getClientRects().length&&e.getBoundingClientRect().width>0).map(e=>({id:e.id,box:e.getBoundingClientRect()}));
-  const overlaps=[];for(const [i,a] of items.entries())for(const b of items.slice(i+1))if(a.box.right>b.box.left+0.5&&b.box.right>a.box.left+0.5)overlaps.push(a.id+'/'+b.id);
+  const overlaps=[];for(const [i,a] of items.entries())for(const b of items.slice(i+1))if(a.box.right>b.box.left+0.5&&b.box.right>a.box.left+0.5&&a.box.bottom>b.box.top+0.5&&b.box.bottom>a.box.top+0.5)overlaps.push(a.id+'/'+b.id);
   return {inside:items.every(({box})=>box.left>=r.left-0.5&&box.right<=r.right+0.5),overlaps,labelCut:label.scrollWidth>label.clientWidth,page:document.documentElement.scrollWidth,
    tool:items.some(item=>item.id==='rewriteDraft')};
  });
@@ -121,13 +121,13 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  for(const width of [390,320]){
   await page.setViewportSize({width,height:780});
   await open(idle);await page.fill('#reply',draft);await frames();
-  assert.deepEqual(await composerLayout(),{inside:true,overlaps:[],labelCut:false,page:width,tool:true},width+'px, idle with text');
+  assert.deepEqual(await composerLayout(),{inside:true,overlaps:[],labelCut:false,page:width,tool:false},width+'px, idle with text');
   await open(busy);await page.fill('#reply',draft);await frames();
   assert.equal(await page.locator('#send').innerText(),'排队发送');assert.equal(await page.locator('#stop').isVisible(),true);
-  assert.deepEqual(await composerLayout(),{inside:true,overlaps:[],labelCut:false,page:width,tool:true},width+'px, running with text');
-  await page.click('#rewriteDraft');await page.waitForFunction(()=>document.querySelector('#rewriteDraft').dataset.state==='undo');await frames();
-  assert.deepEqual(await composerLayout(),{inside:true,overlaps:[],labelCut:false,page:width,tool:true},width+'px, 撤销 after a rewrite');
-  assert.equal(await page.getByRole('button',{name:'撤销整理'}).isVisible(),true);
+  assert.deepEqual(await composerLayout(),{inside:true,overlaps:[],labelCut:false,page:width,tool:false},width+'px, running with text');
+  await page.click('#draftActionsButton');await page.click('#draftActionsRewrite');await page.waitForFunction(()=>document.querySelector('#rewriteDraft').dataset.state==='undo');await frames();
+  assert.deepEqual(await composerLayout(),{inside:true,overlaps:[],labelCut:false,page:width,tool:false},width+'px, 撤销 after a rewrite');
+  await page.click('#draftActionsButton');assert.equal(await page.locator('#draftActionsRewrite').innerText(),'撤销整理');await page.keyboard.press('Escape');
  }
  assert.deepEqual(dialogs,[],'no browser dialogs');
  await page.close();

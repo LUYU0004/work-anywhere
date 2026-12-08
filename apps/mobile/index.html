@@ -863,6 +863,34 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   .quick-compose-actions #quickModelButton{max-width:220px}
   .markdown th,.markdown td{max-width:440px}
 }
+/* Compact composers: a full model row, then quota and reachable task controls. */
+.draft-actions-button{display:none}
+.compose-actions[data-compact]{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:4px 8px;padding:0 8px 6px;align-items:center}
+.compose-actions[data-compact] .model-picker{grid-column:1/-1;grid-row:1;width:100%;height:auto;min-height:44px;min-width:0}
+.compose-actions[data-compact] #modelButton,.compose-actions[data-compact] #quickModelButton,.cli-mode:not(.desktop-multi) .compose-actions[data-compact] #modelButton{width:100%;max-width:none;min-width:0;height:auto;min-height:44px;justify-content:flex-start;padding:8px}
+.compose-actions[data-compact] .model-button-label{flex:1;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+.compose-actions[data-compact] .usage-inline,.compose-actions[data-compact] .quota-inline{grid-column:1;grid-row:2;justify-self:start;height:44px;min-height:44px;padding:0 8px}
+.compose-actions[data-compact] .quota-reason,.compose-actions[data-compact] .quota-label,.compose-actions[data-compact] .quota-value{display:none}
+.compose-actions[data-compact] .quota-inline{max-width:100%;min-width:0;overflow:hidden}
+.compose-actions[data-compact] .compose-spacer,.compose-actions[data-compact] #rewriteDraft,.compose-actions[data-compact] #clear{display:none!important}
+.compose-actions[data-compact] .draft-actions-button{grid-column:2;grid-row:2;display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:10px;border:0;border-radius:12px;background:transparent;color:var(--ink-2)}
+.draft-actions-button svg{width:22px;height:22px}
+.compose-actions[data-compact] #stop{grid-column:3;grid-row:2;width:44px;min-width:44px;height:44px}
+.compose-actions[data-compact] #send,.compose-actions[data-compact] #quickSend{grid-column:4;grid-row:2;min-height:44px;height:44px;padding:0 18px;justify-self:end}
+.compose-actions[data-compact] #quickClear{grid-column:2/4;grid-row:2;min-width:44px;min-height:44px;padding:0 8px;justify-self:end}
+.compose-actions[data-compact] .model-caret{display:block!important}
+#draftActionsDialog .draft-action-list{display:grid;gap:8px}
+#draftActionsDialog .draft-action-list button{border:0;box-shadow:none;font-family:inherit;min-height:48px;text-align:left;padding:12px 16px;border-radius:14px;background:var(--surface);color:var(--ink);font-size:15px}
+#draftActionsDialog .draft-action-list button:hover{background:var(--surface-hover)}
+#draftActionsClose{display:grid;place-items:center;min-width:44px;min-height:44px;padding:10px;border:0;border-radius:12px;background:transparent;color:var(--ink-2)}#draftActionsClose svg{width:20px;height:20px}
+.queue-actions button{min-width:40px;min-height:40px;width:40px;height:40px;padding:10px}
+@media(pointer:coarse){.queue-actions button{min-width:44px;min-height:44px;width:44px;height:44px}.chat-title-line .fork-thread{width:44px;min-width:44px;height:44px;padding:12px}.chat-title-line .fork-thread svg{width:20px;height:20px}}
+@media(max-width:700px){
+  .chat-title-line .fork-thread{width:44px;min-width:44px;height:44px;padding:12px}.chat-title-line .fork-thread svg{width:20px;height:20px}
+  .chat-head{height:auto;min-height:72px;padding-top:6px;padding-bottom:6px}
+  #runningSummary{min-width:44px;min-height:44px;justify-content:center}#runningLabel{display:none}
+  #draftActionsDialog{position:fixed;inset:auto 0 0;margin:0;width:100%;max-width:none;border-radius:24px 24px 0 0;padding:20px 20px max(20px,env(safe-area-inset-bottom))}
+}
 </style>
 </head>
 <body>
@@ -914,7 +942,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
       <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button><button id="importFullContinuation" class="hidden" type="button">完整导入原会话并发送</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
       <div id="composeError" class="compose-error hidden" role="alert"></div><div id="queuedInstructions" class="queued-instructions hidden" aria-label="排队中的指令" aria-live="polite"></div>
-      <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg id="permissionIcon" class="permission-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="权限"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div><div id="permissionMenu" class="permission-menu"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
+      <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg id="permissionIcon" class="permission-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="权限"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div><div id="permissionMenu" class="permission-menu"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="draftActionsButton" class="draft-actions-button" type="button" aria-label="输入框操作" title="输入框操作" aria-haspopup="dialog" aria-controls="draftActionsDialog"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -926,6 +954,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
 <dialog id="activityDialog" tabindex="-1" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
 <dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><label class="field" for="newProject">项目</label><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newClear" class="secondary" type="button">清空</button><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
 <dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="rewriteStatus" class="rewrite-feedback hidden" role="status"><span id="rewriteMessage"></span> <button id="undoRewrite" class="secondary hidden" type="button">撤销整理</button></div><div id="rewriteError" class="compose-error hidden" role="alert"></div><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即执行</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="rewrite" class="secondary" type="button" title="整理当前输入，保留原意，不自动发送">整理表达</button><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
+<dialog id="draftActionsDialog" aria-labelledby="draftActionsTitle"><div class="settings-head"><h2 id="draftActionsTitle">输入框操作</h2><button id="draftActionsClose" type="button" aria-label="关闭输入框操作"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="draft-action-list"><button id="draftActionsRewrite" type="button">整理表达</button><button id="draftActionsClear" type="button">清空输入</button></div></dialog>
 <dialog id="renameDialog" tabindex="-1" aria-labelledby="renameTitle"><h2 id="renameTitle">重命名会话</h2><label class="field" for="renameInput">会话名称</label><input id="renameInput" type="text" maxlength="200" required autocomplete="off"><p id="renameError" role="alert"></p><div class="dialog-actions"><button id="renameCancel" class="secondary" type="button">取消</button><button id="renameSave" class="primary" type="button">保存名称</button></div></dialog>
 <dialog id="forkConfirmDialog" tabindex="-1" aria-labelledby="forkConfirmTitle" aria-describedby="forkConfirmDescription"><h2 id="forkConfirmTitle">分叉会话？</h2><p id="forkConfirmDescription"></p><label class="field" for="forkTitleInput">新会话名称</label><input id="forkTitleInput" type="text" maxlength="200" required autocomplete="off"><div class="dialog-actions"><button id="forkCancel" class="secondary" type="button">取消</button><button id="forkConfirm" class="primary" type="button">确认分叉</button></div></dialog>
 <dialog id="filePreviewDialog" aria-labelledby="filePreviewTitle" style="width:min(92vw,850px);max-height:85dvh;padding:20px;box-sizing:border-box"><header style="display:flex;align-items:center;gap:12px"><strong id="filePreviewTitle" style="flex:1;overflow-wrap:anywhere">文件预览</strong><button type="button" id="filePreviewClose" aria-label="关闭文件预览">✕</button></header><div id="filePreviewBody" class="markdown" style="overflow:auto;max-height:65dvh;margin-top:16px;overflow-wrap:anywhere"></div></dialog>
@@ -1015,7 +1044,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     const req=api(historyPath(id,'?limit='+initialHistoryLimit))
       .then(data=>{
         if(data&&Array.isArray(data.messages)&&(refresh?selectedThread?.id!==id:!threadCache.has(id))){
-          const messages=usesCodexQueue(id)?withoutWaitingCopies(data.messages,codexWaiting(data)):data.messages;
+          const messages=usesComposerQueue(id)?withoutWaitingCopies(data.messages,waitingInstructions(data)):data.messages;
           reconcilePending(id,messages);const localPending=(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
           cacheThread(id,{messages:[...messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed,rev:listedRev(id)});storeThread(id);
         }
@@ -1816,10 +1845,10 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     if(completionUnread[id]){completionSeen[id]=completionUnread[id];delete completionUnread[id];saveActivity()}renderSidebar();
   }
   function renderActivity(){
-    // 重命名 and 分叉 need /threads/<id>/rename and /fork, which only his Windows bridge has.
+    // Renaming follows the bridge's capability; older desktop bridges retain their existing controls.
     $('forkThread').hidden=cliBridge()||!selectedThread||!['codex','gemini',undefined,null].includes(selectedThread.provider);
     $('cliResumeButton').hidden=!cliBridge()||!selectedThread?.cli_resume?.command;
-    $('renameThread').hidden=cliBridge()||!selectedThread||!['codex','gemini',undefined,null].includes(selectedThread.provider);
+    $('renameThread').hidden=!selectedThread||!(selectedThread.can_rename??(!cliBridge()&&['codex','gemini',undefined,null].includes(selectedThread.provider)));
     renderQueuedInstructions();
     const running=selectedThread&&isRunning(selectedThread),queued=selectedThread?.queued_count||0;
     const awaiting=Boolean(selectedThread&&formNotices[machineKey('form:'+selectedThread.id)]),approval=selectedThread?.approvals_pending>0;
@@ -1883,8 +1912,14 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   // accessible name and tooltip.
   const composerFits=['','labels','labels tool','labels tool values','labels tool values caret','labels tool values caret tight','labels tool values caret tight snug','labels tool values caret tight snug stack','labels tool values caret tight snug stack quota'];
   function fitComposerRow(){
-    const row=document.querySelector('.compose-actions'),label=$('modelButtonLabel');
-    // The desktop workspace's row is the admin's, left as he laid it out.
+    const row=$('reply').nextElementSibling,label=$('modelButtonLabel');
+    for(const controls of [row,document.querySelector('.quick-compose-actions')]){
+      const width=controls.getBoundingClientRect().width;controls.toggleAttribute('data-compact',width>0&&width<=480);
+    }
+    if(row.hasAttribute('data-compact')){delete row.dataset.fit;return}
+    if($('draftActionsDialog').open)$('draftActionsDialog').close();
+    // Wide desktop controls keep their existing inline layout.
+
     if(!cliBridge()){delete row.dataset.fit;return}
     for(const fit of composerFits){row.dataset.fit=fit;if($('composeSpacer').getBoundingClientRect().width>=1||label.scrollWidth<=label.clientWidth)return}
     row.dataset.fit=composerFits[composerFits.length-2];
@@ -1892,8 +1927,8 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   // The room left changes with the row's width (also when the composer first shows) and with what sits in it: the model name,
   // the rings, 整理/撤销, the stop button, 发送/排队发送. Refit on the next frame, outside the observers; fitting itself only touches data-fit.
   let composerFitFrame=0;const refitComposerRow=()=>{if(!composerFitFrame)composerFitFrame=requestAnimationFrame(()=>{composerFitFrame=0;fitComposerRow()})};
-  new ResizeObserver(refitComposerRow).observe(document.querySelector('.compose-actions'));
-  new MutationObserver(refitComposerRow).observe(document.querySelector('.compose-actions'),{subtree:true,childList:true,characterData:true,attributeFilter:['class','data-state']});
+  const composerResize=new ResizeObserver(refitComposerRow),composerMutation=new MutationObserver(refitComposerRow);
+  for(const row of document.querySelectorAll('.compose-actions')){composerResize.observe(row);composerMutation.observe(row,{subtree:true,childList:true,characterData:true,attributeFilter:['class','data-state']})}
   // The workspace's mode decides whether the row is fitted at all.
   new MutationObserver(refitComposerRow).observe(document.documentElement,{attributeFilter:['class']});
   function highlightActiveThread(id){
@@ -2472,12 +2507,12 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
       const prefetched=(!older&&!automatic)?prefetchCache.get(id):null;
       const data=(prefetched&&(await prefetched))||await api(historyPath(id,query));
       if(version!==historyVersion||selectedThread?.id!==id)return;
-      if(!cliBridge()||usesCodexQueue(id)){
+      if(!cliBridge()||usesComposerQueue(id)){
         const waitingJobs=new Set();
-        if(usesCodexQueue(id)){
-          const waiting=codexWaiting(data);
+        if(usesComposerQueue(id)){
+          const waiting=waitingInstructions(data);
           if(!older||Array.isArray(data.queued_instructions)){
-            codexQueueSnapshot={threadId:id,epoch:machineEpoch,items:waiting};
+            pendingQueueSnapshot={threadId:id,epoch:machineEpoch,items:waiting};
             renderQueuedInstructions();
           }
           for(const job of waiting)waitingJobs.add(job.id);
@@ -2772,6 +2807,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     button.dataset.state=state;button.disabled=state==='busy';$('rewriteDraftLabel').textContent=label;button.setAttribute('aria-label',name);
     button.title=state==='idle'?'整理表达：整理输入框里的文字，保留原意，不会发送':name;
     $('draftStatus').textContent=state==='undo'?'已整理，可撤销。':'';
+    if($('draftActionsDialog').open)refreshDraftActions();
   }
   function cancelRewrite(){
     rewriteRevision++;rewriteController?.abort();rewriteController=null;rewriteUndo=null;rewriteSource=null;
@@ -2786,6 +2822,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     if(expected!==null&&text!==expected){cancelRewrite();return}
     // 整理 in the composer is shown in fast mode; confirm mode rewrites inside the confirmation dialog.
     $('rewriteDraft').classList.toggle('hidden',!fastMode()||!text.trim());
+    if($('draftActionsDialog').open)refreshDraftActions();
   }
   async function rewriteDraft(id){
     const spot=rewriteSpots[id],editor=$(id),owner=spot.owner();
@@ -2818,7 +2855,18 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   $('rewrite').onclick=()=>void rewriteDraft('confirmText');
   $('undoRewrite').onclick=()=>undoRewrite('confirmText');
   $('rewriteDraft').onclick=()=>draftToolState==='undo'?undoRewrite('reply'):void rewriteDraft('reply');
-  $('clear').onclick=()=>{cancelRewrite();$('reply').value='';resizeReply();$('reply').focus()};
+  $('clear').onclick=()=>{cancelRewrite();$('reply').value='';resizeReply();refreshComposerMode();$('reply').focus()};
+  function refreshDraftActions(){
+    const source=$('rewriteDraft'),button=$('draftActionsRewrite');
+    button.hidden=source.classList.contains('hidden');button.disabled=source.disabled;
+    button.textContent=source.getAttribute('aria-label')||'整理表达';
+    $('draftActionsClear').disabled=!$('reply').value;
+  }
+  $('draftActionsButton').onclick=()=>{closeModelMenu(false);refreshDraftActions();$('draftActionsDialog').showModal()};
+  $('draftActionsClose').onclick=()=>$('draftActionsDialog').close();
+  $('draftActionsDialog').addEventListener('click',event=>{if(event.target===$('draftActionsDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()}});
+  for(const [button,source] of [['draftActionsRewrite','rewriteDraft'],['draftActionsClear','clear']])$(button).onclick=()=>{$('draftActionsDialog').close();$(source).click()};
+
   $('reply').addEventListener('input',()=>{cancelRewrite();resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline. So do touch tablets
   // (an iPad): a page cannot tell a keyboard case from the on-screen keyboard, and a stray Enter would send half an
@@ -2899,7 +2947,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
       await openThread(existing.project,existing.thread);
       if(selectedThread?.id!==data.thread_id){followInBackground(data,request);return}
     }}
-    const inQueue=data.status==='waiting'&&(!cliBridge()||usesCodexQueue(request.threadId));
+    const inQueue=data.status==='waiting'&&(!cliBridge()||usesComposerQueue(request.threadId));
     jobId=data.job_id;jobCursor=0;jobIsNew=request.kind==='new';
     jobThreadId=data.thread_id||request.threadId||null;jobProjectId=request.projectId||selectedProject?.id;
     if(!cliBridge()||inQueue)trackJob(jobId,{threadId:jobThreadId,status:data.status,text:request.text,queuedAt:Date.now()});
@@ -2962,7 +3010,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     if(data.status==='steered'){if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,'steer:'+data.message_id,false);queueSync({projects:true});return}
     trackJob(data.job_id,{threadId,status:data.status,text:request.text,queuedAt:Date.now(),isNew:request.kind==='new',projectId:request.projectId||findThread(threadId)?.project.id});
     // A waiting reply shown at the composer enters history when dispatched.
-    if((data.status!=='waiting'||(cliBridge()&&!usesCodexQueue(threadId)))&&threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
+    if((data.status!=='waiting'||(cliBridge()&&!usesComposerQueue(threadId)))&&threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
     queueSync({jobs:true,projects:true});
   }
   // A reply that failed after the user left its session: its text goes back into that session's box when it is opened again.
@@ -2984,18 +3032,17 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   }
   const answeredQuestions=readActivity('workanywhere-answered-questions'),postingForms=new Set();
   let trackedJobs={};try{trackedJobs=JSON.parse(sessionStorage.getItem('workanywhere-tracked-jobs')||'{}')}catch{}
-  function saveTrackedJobs(){sessionStorage.setItem('workanywhere-tracked-jobs',JSON.stringify(trackedJobs));renderQueuedInstructions()}
+  function saveTrackedJobs(){sessionStorage.setItem('workanywhere-tracked-jobs',JSON.stringify(trackedJobs,(key,value)=>key==='actionPending'?undefined:value));renderQueuedInstructions()}
   function trackJob(id,info){trackedJobs[id]={...trackedJobs[id],...info,machine:currentMachine};saveTrackedJobs()}
-  function usesCodexQueue(id){
-    if(!id||!cliBridge())return false;
-    if(selectedThread?.id===id)return (selectedThread.provider||selectedProject?.provider)==='codex';
-    const found=findThread(id);
-    return (found?.thread.provider||found?.project.provider)==='codex';
+  function usesComposerQueue(id){
+    if(!id)return false;
+    const found=selectedThread?.id===id?{thread:selectedThread,project:selectedProject}:findThread(id);
+    return found?.thread.can_cancel_queued===true||(cliBridge()&&(found?.thread.provider||found?.project.provider)==='codex');
   }
   function historyPath(id,query){
-    return '/api/codex/threads/'+id+query+(usesCodexQueue(id)?'&queue=separate':'');
+    return '/api/codex/threads/'+id+query+(usesComposerQueue(id)?'&queue=separate':'');
   }
-  function codexWaiting(data){
+  function waitingInstructions(data){
     if(Array.isArray(data.queued_instructions))return data.queued_instructions.map(j=>({id:j.id,text:j.preview}));
     // Older bridges append one user row and one waiting marker per queued instruction.
     const texts=new Map(data.messages.filter(m=>m.role==='user').map(m=>[m.id,m.text]));
@@ -3011,43 +3058,45 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
   function cachedConversation(id){
     const entry=threadCache.get(id);
     // Saved history from earlier versions can still contain the bridge's waiting placeholders.
-    if(entry&&usesCodexQueue(id))entry.messages=withoutWaitingCopies(entry.messages,codexWaiting(entry));
+    if(entry&&usesComposerQueue(id))entry.messages=withoutWaitingCopies(entry.messages,waitingInstructions(entry));
     return entry;
   }
   // Other browsers' queued replies come from the session's history response. Only this tab's sends need job polling.
-  let codexQueueSnapshot=null;
-  function composerQueue(codex){
+  let pendingQueueSnapshot=null;
+  function composerQueue(separate){
     const own=Object.entries(trackedJobs).filter(([,j])=>j.status==='waiting'&&j.threadId===selectedThread?.id&&j.machine===currentMachine)
       .sort((a,b)=>(a[1].queuedAt||0)-(b[1].queuedAt||0));
-    if(!codex||codexQueueSnapshot?.epoch!==machineEpoch||codexQueueSnapshot.threadId!==selectedThread.id)return own;
+    if(!separate||pendingQueueSnapshot?.epoch!==machineEpoch||pendingQueueSnapshot.threadId!==selectedThread.id)return own;
     const pending=new Map(own),items=[];
-    for(const {id,text} of codexQueueSnapshot.items){
+    for(const {id,text} of pendingQueueSnapshot.items){
       const tracked=trackedJobs[id];
       if(tracked&&tracked.threadId===selectedThread.id&&tracked.machine===currentMachine&&tracked.status&&tracked.status!=='waiting')continue;
-      items.push([id,pending.get(id)||{threadId:selectedThread.id,text}]);pending.delete(id);
+      items.push([id,pending.get(id)||{threadId:selectedThread.id,text,status:'waiting',machine:currentMachine}]);pending.delete(id);
     }
     return [...items,...pending];
   }
   function renderQueuedInstructions(){
     const wrap=$('queuedInstructions');if(!wrap)return;
-    const codex=usesCodexQueue(selectedThread?.id);
-    const items=cliBridge()&&!codex?[]:composerQueue(codex);
+    const separate=usesComposerQueue(selectedThread?.id);
+    const items=cliBridge()&&!separate?[]:composerQueue(separate);
     // Repeated syncs of the same waiting jobs should not re-announce the live region.
-    if(codex){
-      const key=JSON.stringify(items.map(([id,job])=>[id,job.text]));
+    if(separate){
+      const key=JSON.stringify([currentMachine,selectedThread?.id,selectedThread?.can_cancel_queued,items.map(([id,job])=>[id,job.text,Boolean(job.actionPending)])]);
       if(key===wrap.dataset.queueKey)return;
       wrap.dataset.queueKey=key;
     }else if(wrap.dataset)delete wrap.dataset.queueKey;
     wrap.replaceChildren();wrap.classList.toggle('hidden',!items.length);
     items.forEach(([id,job],index)=>{
-      const card=document.createElement('div');card.className='queued-instruction';
-      const label=document.createElement('span');label.className='queued-instruction-label';label.textContent=codex&&items.length===1?'排队中':'排队 '+(index+1);
+      const card=document.createElement('div');card.className='queued-instruction';card.dataset.jobId=id;
+      const label=document.createElement('span');label.className='queued-instruction-label';label.textContent=separate&&items.length===1?'排队中':'排队 '+(index+1);
       const text=document.createElement('div');text.className='queued-instruction-text';text.textContent=job.text||threadCache.get(job.threadId)?.messages.find(item=>item.id==='local:'+id)?.text||'等待执行';
       card.append(label,text);wrap.append(card);
-      if(codex){text.title=text.textContent;return}
+      text.title=text.textContent;
+      if(separate&&!selectedThread?.can_cancel_queued)return;
       const actions=document.createElement('span');actions.className='queue-actions';
-      for(const [action,title,path] of [['run','立即执行','M5 12h14M13 6l6 6-6 6'],['cancel','取消排队','M6 6l12 12M18 6L6 18']]){
-        const button=document.createElement('button');button.type='button';button.title=title;button.setAttribute('aria-label',title);button.disabled=Boolean(job.actionPending);
+      const choices=separate?[['cancel','取消排队','M6 6l12 12M18 6L6 18']]:[['run','立即执行','M5 12h14M13 6l6 6-6 6'],['cancel','取消排队','M6 6l12 12M18 6L6 18']];
+      for(const [action,title,path] of choices){
+        const button=document.createElement('button');button.type='button';button.title=title;button.dataset.action=action;button.setAttribute('aria-label',separate?'取消第 '+(index+1)+' 条排队指令':title);button.disabled=Boolean(job.actionPending);
         button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>';
         button.onclick=()=>void actOnQueuedJob(id,action);actions.append(button);
       }
@@ -3055,7 +3104,12 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     });
   }
   async function actOnQueuedJob(id,action){
-    const job=trackedJobs[id];if(!job||job.status!=='waiting'||job.actionPending)return;
+    let job=trackedJobs[id];
+    if(!job&&usesComposerQueue(selectedThread?.id)&&selectedThread.can_cancel_queued&&action==='cancel'){
+      const found=composerQueue(true).find(([key])=>key===id);if(found)job=trackedJobs[id]={...found[1]};
+    }
+    if(!job||job.status!=='waiting'||job.actionPending)return;
+    const machine=job.machine,threadId=job.threadId,epoch=machineEpoch;
     job.actionPending=true;renderQueuedInstructions();composeError('');
     let result,problem;
     try{
@@ -3066,15 +3120,15 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
         const actual=await api('/api/codex/jobs/'+id+'?after=0',{machine:job.machine});
         const accepted=action==='cancel'?actual.status==='cancelled':['queued','running','delivered','completed'].includes(actual.status);
         if(accepted)result=actual;
-        else problem=actual.status==='waiting'?'操作未生效，指令仍在队列中：'+error.message:'当前状态：'+actual.status+'，请查看会话确认结果';
+        else{job.status=actual.status;problem=actual.status==='waiting'?'操作未生效，指令仍在队列中：'+error.message:actual.status==='running'?'指令已经开始执行，未取消。':'当前状态：'+actual.status+'，请查看会话确认结果'}
       }catch{problem='暂时无法确认操作结果，请等待状态同步；不要重复发送。'}
     }
     delete job.actionPending;
-    if(result){
-      job.status=result.status;
-      try{saveTrackedJobs()}catch{renderQueuedInstructions()}
-    }
-    composeError(problem||'');
+    if(result)job.status=result.status;
+    if(job.status!=='waiting'&&pendingQueueSnapshot?.threadId===threadId&&pendingQueueSnapshot.epoch===epoch)
+      pendingQueueSnapshot.items=pendingQueueSnapshot.items.filter(item=>item.id!==id);
+    try{saveTrackedJobs()}catch{renderQueuedInstructions()}
+    if(currentMachine===machine&&selectedThread?.id===threadId&&machineEpoch===epoch)composeError(problem||'');
     renderQueuedInstructions();queueSync({jobs:true,projects:true,history:true});
   }
   async function pollTrackedJobs(){
@@ -3094,11 +3148,11 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
       }
       // Queued text stays only in the queue; load its real message after dispatch.
       if(info.status==='waiting'&&data.status!=='waiting'&&info.machine===currentMachine&&selectedThread?.id===info.threadId){
-        if(codexQueueSnapshot?.threadId===info.threadId&&codexQueueSnapshot.epoch===machineEpoch)
-          codexQueueSnapshot.items=codexQueueSnapshot.items.filter(job=>job.id!==id);
+        if(pendingQueueSnapshot?.threadId===info.threadId&&pendingQueueSnapshot.epoch===machineEpoch)
+          pendingQueueSnapshot.items=pendingQueueSnapshot.items.filter(job=>job.id!==id);
         queueSync({history:true});
       }
-      if(data.status==='waiting'&&!info.text&&info.machine===currentMachine&&usesCodexQueue(info.threadId))info.text=data.draft_text||data.input_text;
+      if(data.status==='waiting'&&!info.text&&info.machine===currentMachine&&usesComposerQueue(info.threadId))info.text=data.draft_text||data.input_text;
       info.status=data.status;saveTrackedJobs();
       if(!['delivered','completed','failed','cancelled'].includes(data.status))continue;
       delete trackedJobs[id];saveTrackedJobs();
@@ -3243,7 +3297,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
     };
     stream.onopen=syncOnConnect;
     stream.addEventListener('ready',syncOnConnect);
-    stream.addEventListener('changes',event=>{if(eventStream!==stream)return;lastEventAt=Date.now();const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}if(changes.jobs&&usesCodexQueue(id))changes.history=true;queueSync(changes)});
+    stream.addEventListener('changes',event=>{if(eventStream!==stream)return;lastEventAt=Date.now();const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}if(changes.jobs&&usesComposerQueue(id))changes.history=true;queueSync(changes)});
     stream.addEventListener('stream',event=>{if(eventStream!==stream)return;lastEventAt=Date.now();handleStreamEvent(JSON.parse(event.data))});
     stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;$('threadProject').textContent='连接恢复后会自动更新';retrySync({projects:true,history:true,jobs:true});refreshLoginState()}};
   }

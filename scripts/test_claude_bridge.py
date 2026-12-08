@@ -30,6 +30,117 @@ class BridgeTests(unittest.TestCase):
     def submit(self, tid=None, **kwargs):
         return self.bridge.post_turn(tid, {'text': 'hello', 'confirmed': True, **kwargs})
 
+    def test_cancel_one_waiting_job_preserves_running_and_other_queues(self):
+        b = self.bridge
+        first = self.submit()
+        with b.LOCK:
+            self.assertEqual(b.claim_job()['id'], first['job_id'])
+        tid = first['thread_id']
+        one = self.submit(tid, text='remove only this', mode='queue')
+        two = self.submit(tid, text='keep this', mode='queue')
+        other = self.submit()
+        request = self._bridge_server()
+        with patch.object(b, 'interrupt_job') as interrupt:
+            code, result = request('/jobs/' + one['job_id'] + '/cancel', {})
+            self.assertEqual((code, result['status']), (200, 'cancelled'))
+            self.assertEqual(result['thread_id'], tid)
+            self.assertEqual(request('/jobs/' + one['job_id'] + '/cancel', {})[1], result)
+            interrupt.assert_not_called()
+        self.assertTrue(b.STATE['jobs'][one['job_id']]['dropped'])
+        self.assertEqual(b.STATE['jobs'][first['job_id']]['status'], 'running')
+        self.assertNotIn('cancel_requested', b.STATE['jobs'][first['job_id']])
+        for job in [two, other]:
+            self.assertEqual(b.STATE['jobs'][job['job_id']]['status'], 'waiting')
+        saved = json.loads(b.STATE_FILE.read_text())
+        self.assertEqual(saved['jobs'][one['job_id']]['status'], 'cancelled')
+        with b.LOCK:
+            b.STATE['jobs'][first['job_id']]['status'] = 'completed'
+            self.assertEqual(b.claim_job()['id'], two['job_id'])
+
+    def test_cancel_job_that_has_started_returns_conflict_without_stopping(self):
+        b = self.bridge
+        first = self.submit()
+        with b.LOCK:
+            b.claim_job()
+        request = self._bridge_server()
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            request('/jobs/' + first['job_id'] + '/cancel', {})
+        self.assertEqual(caught.exception.code, 409)
+        self.assertEqual(b.STATE['jobs'][first['job_id']]['status'], 'running')
+        self.assertNotIn('cancel_requested', b.STATE['jobs'][first['job_id']])
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            request('/jobs/' + 'f' * 32 + '/cancel', {})
+        self.assertEqual(caught.exception.code, 404)
+
+    def test_all_cli_tools_advertise_controls_and_separate_pending_queue(self):
+        b = self.bridge
+        request = self._bridge_server()
+        for provider in ('claude', 'codex', 'gemini'):
+            with self.subTest(provider=provider):
+                first = self.submit()
+                tid = first['thread_id']
+                second = self.submit(tid, mode='queue', text='pending')
+                b.STATE['threads'][tid]['provider'] = provider
+                with b.LOCK:
+                    b.claim_job()
+                    listing = b.snapshot()
+                thread = next(t for p in listing['projects'] for t in p['threads'] if t['id'] == tid)
+                self.assertTrue(thread['can_rename'])
+                self.assertTrue(thread['can_cancel_queued'])
+                _, page = request('/threads/' + tid + '?queue=separate')
+                self.assertEqual([j['id'] for j in page['queued_instructions']], [second['job_id']])
+                self.assertFalse(any(m['id'].endswith(':waiting') for m in page['messages']))
+                # Old pages that do not request a separate queue still get their waiting bubbles.
+                _, old = request('/threads/' + tid)
+                self.assertTrue(any(m['id'] == second['job_id'] + ':waiting' for m in old['messages']))
+                request('/jobs/' + second['job_id'] + '/cancel', {})
+                self.assertEqual(request('/threads/' + tid + '?queue=separate')[1]['queued_instructions'], [])
+                self.assertFalse(any(m.get('phase') == 'turn_interrupted' for m in request('/threads/' + tid)[1]['messages']))
+                b.STATE['jobs'][first['job_id']]['status'] = 'completed'
+
+    def test_rename_imported_sessions_survives_native_refresh_and_persists(self):
+        b = self.bridge
+        b.MULTI = b.GEMINI = True
+        request = self._bridge_server()
+        for provider in ('claude', 'codex', 'gemini'):
+            with self.subTest(provider=provider):
+                new = self.submit()
+                tid = new['thread_id']
+                b.STATE['jobs'][new['job_id']]['status'] = 'completed'
+                path = Path(self.tmp.name) / (provider + '.jsonl')
+                path.write_text('native history stays intact')
+                item = b.STATE['threads'][tid]
+                item.update(provider=provider, native_id=tid, imported=True, native_path=str(path), archived=False,
+                            external_active=False, desktop_only=False, cwd=str(b.ROOT))
+                original_updated = item['updated_at']
+                code, result = request('/threads/' + tid + '/rename', {'title': '  我的新名称 ' + provider + '  '})
+                self.assertEqual(code, 200)
+                expected = '我的新名称 ' + provider
+                self.assertEqual(result['title'], expected)
+                source = {**item, 'title': 'native title from later discovery'}
+                with patch.object(b.native_sessions, 'discover', return_value=[source]), \
+                     patch.object(b.native_sessions, 'gemini_discover', return_value=[]):
+                    b.refresh_native()
+                self.assertEqual(b.STATE['threads'][tid]['title'], expected)
+                self.assertEqual(b.STATE['threads'][tid]['updated_at'], original_updated)
+                self.assertEqual(json.loads(b.STATE_FILE.read_text())['threads'][tid]['title'], expected)
+                self.assertEqual(path.read_text(), 'native history stays intact')
+                self.assertEqual(next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)['title'], expected)
+
+    def test_rename_rejects_invalid_titles_and_unknown_threads(self):
+        b = self.bridge
+        tid = self.submit()['thread_id']
+        title = b.STATE['threads'][tid]['title']
+        request = self._bridge_server()
+        for invalid in ('', '   ', 'x' * 201, None, [], 42, 'two\nlines'):
+            with self.subTest(title=invalid), self.assertRaises(urllib.error.HTTPError) as caught:
+                request('/threads/' + tid + '/rename', {'title': invalid})
+            self.assertEqual(caught.exception.code, 400)
+            self.assertEqual(b.STATE['threads'][tid]['title'], title)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            request('/threads/ffffffff-ffff-ffff-ffff-ffffffffffff/rename', {'title': 'name'})
+        self.assertEqual(caught.exception.code, 404)
+
     def test_project_list_reports_latest_native_or_web_message(self):
         bridge = self.bridge
         tid = self.submit()['thread_id']

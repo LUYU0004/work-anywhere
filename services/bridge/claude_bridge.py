@@ -331,6 +331,7 @@ def snapshot():
         waiting = any(j['status'] == 'waiting' for j in jobs)
         active = running or waiting
         thread = {k: item[k] for k in ('id', 'title', 'updated_at', 'model')}
+        thread.update(can_rename=True, can_cancel_queued=True)
         last_message = max(item.get('last_message_at', 0), item.get('native_last_message_at', 0))
         if last_message:
             thread['last_message_at'] = last_message
@@ -406,6 +407,8 @@ def refresh_native():
                               + (['local_open'] if 'local_open' in source else [])
                               + (['native_last_message_at'] if source.get('native_last_message_at') else [])
                               + (['updated_at', 'title', 'model'] if item.get('imported') and not active else [])):
+                    if field == 'title' and item.get('title_override'):
+                        continue  # web names survive native discovery and bridge restarts
                     value = source[field]
                     # Claude activity is inferred from a recent session-file write, and the
                     # bridge's own turn writes that file. Only a write after the turn ended
@@ -1596,6 +1599,35 @@ def interrupt_job(handle):
     timer.start()
 
 
+def rename_thread(thread_id, title):
+    """Persist a Work Anywhere display name without editing the native conversation."""
+    if not isinstance(title, str) or not title.strip() or len(title) > 200 or re.search(r'[\x00-\x1f\x7f]', title):
+        raise ValueError('请输入 1 至 200 字的单行会话名称')
+    title = title.strip()
+    with LOCK:
+        item = STATE['threads'].get(thread_id)
+        if item is None:
+            raise KeyError(thread_id)
+        if item.get('title_override') != title or item['title'] != title:
+            item.update(title=title, title_override=title)
+            save({'projects': True}, thread_ids={thread_id})
+    return {'ok': True, 'title': title}
+
+
+def cancel_waiting_job(job_id):
+    """Claiming and cancellation share LOCK: a started turn is never interrupted here."""
+    with LOCK:
+        job = STATE['jobs'].get(job_id)
+        if job is None:
+            raise KeyError(job_id)
+        if job['status'] == 'waiting':
+            job.update(status='cancelled', dropped=True)
+            save({'projects': True, 'jobs': True, 'history': True}, thread_ids={job['thread_id']})
+        elif job['status'] != 'cancelled' or not job.get('dropped'):
+            raise RuntimeError('这条指令已开始执行或已经结束，无法再取消排队')
+        return {'status': 'cancelled', 'thread_id': job['thread_id']}
+
+
 def stop_thread(thread_id):
     """Stop a thread's running web task and drop its queued ones; None for an unknown thread."""
     with LOCK:
@@ -1797,7 +1829,7 @@ class Handler(BaseHTTPRequestHandler):
             messages += [{'id': s['id'], 'role': 'user', 'text': s['text']} for s in steering if s['id'] not in shown_ids]
             # What the running turn waits on: the page shows each as a card with 允许 / 本会话都允许 / 拒绝.
             messages += [{'id': 'approval:' + a['id'], 'role': 'approval', 'text': a['title'], 'approval': a} for a in approvals]
-            separate_queue = item.get('provider') == 'codex' and query.get('queue') == ['separate']
+            separate_queue = query.get('queue') == ['separate']
             if not separate_queue:
                 for job in waiting_jobs:
                     messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
@@ -1810,8 +1842,8 @@ class Handler(BaseHTTPRequestHandler):
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
             page = {'messages': messages[start:end], 'next_cursor': str(start) if start else None}
-            if item.get('provider') == 'codex':
-                # The composer shows the whole pending queue even when the history page cuts through it.
+            if separate_queue or item.get('provider') == 'codex':
+                # Every supported CLI exposes its whole queue, independent of history pagination.
                 page['queued_instructions'] = [{'id': j['id'], 'preview': (j.get('draft_text') or j['input_text'])[:240]}
                                                for j in sorted(waiting_jobs, key=lambda j: j.get('created_at', 0))]
             return self.send_json(200, page)
@@ -1843,6 +1875,26 @@ class Handler(BaseHTTPRequestHandler):
             return RELAYS.proxy(self, 'POST')
         if self.path == '/relays' or re.fullmatch(r'/relays/[a-z0-9-]{1,24}/remove', self.path):
             return self.relay_settings()
+        rename = re.fullmatch(r'/threads/([0-9a-f-]{36})/rename', self.path)
+        cancel = re.fullmatch(r'/jobs/([0-9a-f]{32})/cancel', self.path)
+        if rename or cancel:
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.send_json(415, {'error': 'JSON required'})
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 4096:
+                    raise ValueError('请求内容过长或为空')
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError('无效的请求内容')
+                result = rename_thread(rename[1], payload.get('title')) if rename else cancel_waiting_job(cancel[1])
+            except KeyError:
+                return self.send_json(404, {'error': '会话或排队指令不存在'})
+            except ValueError as error:
+                return self.send_json(400, {'error': str(error)})
+            except RuntimeError as error:
+                return self.send_json(409, {'error': str(error)})
+            return self.send_json(200, result)
         approval = re.fullmatch(r'/threads/([0-9a-f-]{36})/approvals/([A-Za-z0-9_-]{1,80})', self.path)
         if approval:
             try:

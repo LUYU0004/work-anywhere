@@ -37,7 +37,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const shots='/tmp/wa-b2-page-shots';fs.mkdirSync(shots,{recursive:true});
  const frames=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  const open=async id=>{await page.evaluate(id=>{const found=findThread(id);return openThread(found.project,found.thread)},id);await page.waitForSelector('[data-message-id="m-'+id+'"]')};
- const row=id=>page.locator('#projects .thread[data-thread-id="'+id+'"]');
+ // A session may also appear in the homepage's recent section.
+ const row=id=>page.locator('#projects .thread[data-thread-id="'+id+'"]').first();
  const visible=selector=>page.locator(selector).isVisible();
  // Every row is tagged only if it is a desktop-app conversation. The tag sits inside the row after the title,
  // or on the project line above it in rows that name their project (the running list), leaving the title its width.
