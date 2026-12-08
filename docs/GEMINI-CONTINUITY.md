@@ -31,3 +31,11 @@ Antigravity 桌面应用的原始存储仍与 CLI 分开。桌面记录第一次
 
 本次在独立工作树 `fix-gemini-continuity` 开发，主工作目录的其他修改保留。发布时只更新手机 HTML 和两台机器的 `claude_bridge.py`；云端 API 和其他桥接模块不更新。
 重启桥接必须等运行及排队任务全部结束。部署前核对线上文件仍为测试所基于的版本，备份代码与状态；如其他发布已改变线上代码，停止覆盖并重新合并。
+
+## 本次发布记录
+
+- 代码提交：`d0ef8fa`，分支 `fix-gemini-continuity`。工作树：`/tmp/workanywhere-gemini-continuity-20261208`。主工作目录仍有其他任务的未提交修改，未合并或覆盖；后续从主目录发布前应合并此分支，避免丢失本次修复。
+- 云端：手机 HTML 已发布，SHA256 `3adf0813a54ac35bfe63faeefa37d7149c958d0d04f2b5ef54ef9f41b23213d4`；备份 `/opt/voice-ide-backups/jonty-20261208T101303-cbe082`。发布前后 `/login` 均返回 200；云端 API 哈希未变。
+- 218：桥接已更新且鉴权健康检查通过；旧接续的 `continued_from` 已恢复，CLI ID 保持原值。代码及状态备份：`~/.local/share/workanywhere/backup-20261208-101400-gemini-d0ef8fa/`。列表中 8 条 Gemini 会话，2 条可从 CLI 恢复，1 条接续已关联。
+- 217：截至本次检查仍有运行/排队任务，桥接尚未重启。独立单元 `workanywhere-gemini-d0ef8fa.service` 等待连续两次空闲检查后更新，最多等待三小时；线上代码改变则中止覆盖。当前助手也运行在桥接内，因此不能在本轮完成前重启。检查结果：`journalctl --user -u workanywhere-gemini-d0ef8fa.service --no-pager`。
+- 两台机器的部署脚本、预期旧版哈希及新代码保存在 `~/.local/share/workanywhere/deploy-gemini-d0ef8fa/`。部署只替换 `claude_bridge.py`；健康检查失败自动恢复原代码，保留当前状态以免丢失新任务。217 的实际备份路径在部署日志中记录。
