@@ -125,6 +125,7 @@ class PushStore:
         self.directory = Path(directory)
         self.lock = threading.Lock()
         self.notices = {}  # (login, endpoint key) -> [notice, ...]
+        self.delivered = {}  # (login, endpoint key) -> the last notice taken
 
     def path(self, login):
         return self.directory / (hashlib.sha256(login.encode("utf-8")).hexdigest()[:32] + ".json")
@@ -176,6 +177,7 @@ class PushStore:
                 data["subscriptions"] = kept
                 self.write(login, data)
             self.notices.pop((login, endpoint_key(endpoint)), None)
+            self.delivered.pop((login, endpoint_key(endpoint)), None)
 
     def queue(self, login, endpoint, notice):
         with self.lock:
@@ -184,8 +186,15 @@ class PushStore:
             del waiting[:-MAX_NOTICES]
 
     def take(self, login, endpoint):
+        """The notices not yet shown; if a late push finds none (an earlier one took them all), the last one again:
+        it has the same id, so the phone replaces that notification instead of adding a vague one."""
+        key = (login, endpoint_key(endpoint))
         with self.lock:
-            return self.notices.pop((login, endpoint_key(endpoint)), [])
+            waiting = self.notices.pop(key, [])
+            if waiting:
+                self.delivered[key] = waiting[-1]
+                return waiting
+            return [self.delivered[key]] if key in self.delivered else []
 
 
 def send(vapid, subscription, urlopen=urllib.request.urlopen):
@@ -373,10 +382,11 @@ self.addEventListener('push',event=>event.waitUntil((async()=>{
   const subscription=await self.registration.pushManager.getSubscription();
   let notices=[];
   try{const response=await fetch('/api/push/notices?endpoint='+encodeURIComponent(subscription?subscription.endpoint:''),{credentials:'include',cache:'no-store'});if(response.ok)notices=(await response.json()).notices||[]}catch(error){}
+  // Every push must show a notification (Safari withdraws the permission otherwise); with the page on screen it is quiet.
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
-  if(windows.some(client=>client.visibilityState==='visible'))return;  // the page on screen shows it already
+  const quiet=windows.some(client=>client.visibilityState==='visible');
   if(!notices.length)notices=[{id:'update',title:'Work Anywhere',body:'会话有新动态'}];
-  for(const notice of notices.slice(-3))await self.registration.showNotification(notice.title,{body:notice.body,tag:notice.id,renotify:true,data:{thread:notice.thread||'',machine:notice.machine||''}});
+  for(const notice of notices.slice(-3))await self.registration.showNotification(notice.title,{body:notice.body,tag:String(notice.id),renotify:!quiet,silent:quiet,data:{thread:notice.thread||'',machine:notice.machine||''}});
 })()));
 self.addEventListener('notificationclick',event=>{
   event.notification.close();

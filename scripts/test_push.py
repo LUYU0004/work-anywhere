@@ -79,13 +79,18 @@ class StoreTest(unittest.TestCase):
         self.store.remove('jonty', SUB['endpoint'])
         self.assertEqual(len(self.store.subscriptions('jonty')), 1)
 
-    def test_notices_wait_for_their_device_and_are_taken_once(self):
+    def test_notices_wait_for_their_device_and_a_late_push_repeats_the_last(self):
         self.store.queue('jonty', SUB['endpoint'], {'id': 1})
         self.store.queue('jonty', SUB['endpoint'], {'id': 2})
         self.assertEqual(self.store.take('jonty', 'https://other'), [])
         self.assertEqual(self.store.take('admin', SUB['endpoint']), [], 'another login never sees them')
         self.assertEqual(self.store.take('jonty', SUB['endpoint']), [{'id': 1}, {'id': 2}])
-        self.assertEqual(self.store.take('jonty', SUB['endpoint']), [])
+        # A late second push finds nothing new: the last notice again (same id, so it replaces, not adds).
+        self.assertEqual(self.store.take('jonty', SUB['endpoint']), [{'id': 2}])
+        self.store.queue('jonty', SUB['endpoint'], {'id': 3})
+        self.assertEqual(self.store.take('jonty', SUB['endpoint']), [{'id': 3}])
+        self.store.remove('jonty', SUB['endpoint'])
+        self.assertEqual(self.store.take('jonty', SUB['endpoint']), [], 'a removed device forgets it')
 
     def test_only_https_subscriptions_with_keys(self):
         self.assertEqual(push.valid_subscription({**SUB, 'extra': 1}), SUB)
