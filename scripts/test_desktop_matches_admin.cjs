@@ -66,7 +66,7 @@ const ADMIN_LIVE='1c726df';
  const setUsage=async payload=>{usage=payload;await page.waitForFunction(()=>!usageBusy);await page.evaluate(()=>loadUsage(true));await frames()};
  const shown=selector=>page.evaluate(selector=>{const e=document.querySelector(selector);return !!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'&&!e.hidden},selector);
  // His form notice: once the list's prefetch has read the session's question, it sits under 未读消息 as 待回答.
- const formNoticed=()=>page.waitForSelector(`#completedTasks .thread[data-thread-id="${asking}"] .task-label`);
+ const formNoticed=()=>page.waitForSelector(`#projects > section .thread[data-thread-id="${asking}"] .task-label`);
  const ours=fs.readFileSync('apps/mobile/index.html','utf8');
 
  usage=windows(35,62);
@@ -82,8 +82,8 @@ const ADMIN_LIVE='1c726df';
  assert.equal(await page.locator('#projects .thread[data-thread-id="'+waiting+'"]').getAttribute('aria-label'),'需要确认的会话','listed in its project');
  // A question to answer: 待回答 under 未读消息, counted on the notifications, and labelled in 近期会话.
  await formNoticed();
- assert.equal(await page.locator('#completedTasks .activity-heading').innerText(),'未读消息 · 1');
- assert.equal(await page.locator(`#completedTasks .thread[data-thread-id="${asking}"]`).getAttribute('aria-label'),'请选择方案，有新消息');
+ assert.equal(await page.locator('#runningTasks .activity-heading').innerText(),'运行与未读 · 2');
+ assert.equal(await page.locator(`#runningTasks .thread[data-thread-id="${asking}"]`).getAttribute('aria-label'),'请选择方案，有新消息');
  assert.equal(await page.locator('#notificationCount').innerText(),'1');
  await page.click('#runningSummary');
  assert.equal(await page.locator('#activityTitle').innerText(),'近期会话');

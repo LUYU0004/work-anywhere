@@ -2067,8 +2067,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   setInterval(()=>{for(const node of document.querySelectorAll('[data-time]'))node.textContent=relativeTime(Number(node.dataset.time))},60000);
   function byRecent(a,b){return activityTime(b)-activityTime(a)}
   function latestActivity(project){return project.threads.reduce((latest,thread)=>Math.max(latest,activityTime(thread)),0)}
-  // Running sessions and sessions with news (finished unread, or a form to answer) have their own sections above the
-  // projects; list them only there. Recent ones are a tap away under 最近 at the top right of a conversation.
+  // Running sessions and sessions with news share one section above the projects; list each only there.
   function listedAbove(thread){return isRunning(thread)||hasThreadNotice(thread.id)}
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
@@ -2162,7 +2161,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     $('back').setAttribute('aria-label',unread?'返回会话列表，'+unread+' 个会话有新消息':'返回会话列表');
   }
   // Per tool on this machine: sessions with a reply not yet seen, and tasks running, so a new reply in another tool
-  // shows without switching to it. Same rules as the 已结束 · 未读 and 正在运行 sections.
+  // shows without switching to it. Same rules as the 运行与未读 section.
   function renderToolBadges(){
     for(const button of $('providerSwitch').querySelectorAll('button[data-provider]')){
       const tool=button.dataset.provider,threads=projects.filter(p=>p.provider===tool).flatMap(p=>p.threads);
@@ -2187,10 +2186,12 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     $('notificationCount').textContent=notices.length>99?'99+':String(notices.length);$('notificationCount').classList.toggle('hidden',!notices.length);$('runningSummary').classList.toggle('has-unread',notices.length>0);
     if(query)renderSearchResults(fragment,query);
     else{
-      const listedIds=new Set([...running,...done].map(({thread})=>thread.id));
+      // Running first, then unread results; a session with both states still occupies one row.
+      const attention=[...new Map([...running,...done].map(entry=>[entry.thread.id,entry])).values()];
+      const listedIds=new Set(attention.map(({thread})=>thread.id));
       const recent=[...new Map(entries.filter(({thread})=>!listedIds.has(thread.id)).map(e=>[e.thread.id,e])).values()].sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread)).slice(0,5);
-      for(const [title,items,id] of [['正在运行',running,'runningTasks'],['未读消息',done,'completedTasks'],['近期会话',recent,'recentTasks']]){
-        if(!items.length&&id!=='runningTasks')continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=(id==='runningTasks'?'运行中':title)+' · '+items.length;section.append(head);
+      for(const [title,items,id] of [['运行与未读',attention,'runningTasks'],['近期会话',recent,'recentTasks']]){
+        if(!items.length&&id!=='runningTasks')continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=title+' · '+items.length;section.append(head);
         for(const {project,thread} of items)section.append(threadButton(project,thread,true,false,id==='recentTasks'?lastMessageTime(thread):activityTime(thread)));fragment.append(section);
       }
     }
