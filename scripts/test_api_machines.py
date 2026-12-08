@@ -30,16 +30,20 @@ class FakeBridge:
                 pass
 
             def reply(self):
+                status = None
                 bridge.seen.append((self.command, self.path, self.headers.get('X-Voiceide-Bridge-Token')))
                 if self.command == 'POST':
                     bridge.bodies.append(json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or b'null'))
-                if '/events' in self.path:
+                device = self.path.split('/')[2] if self.path.startswith('/relay/') else None
+                if device is not None and device not in [r.get('id') for r in bridge.relays or []]:
+                    body, kind, status = json.dumps({'error': '没有这台内网设备'}).encode(), 'application/json', 404
+                elif '/events' in self.path:
                     body, kind = ('event: ready\ndata: {"bridge": "%s"}\n\n' % bridge.name).encode(), 'text/event-stream'
                 else:
                     # A relay machine lists its internal-network devices with its own projects (not a device's own list).
                     relays = {'relays': bridge.relays} if bridge.relays is not None and not self.path.startswith('/relay/') else {}
                     body, kind = json.dumps({'bridge': bridge.name, 'device': bridge.name, 'projects': [], **relays}).encode(), 'application/json'
-                self.send_response(200)
+                self.send_response(status if device is not None and status else 200)
                 self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
@@ -230,6 +234,15 @@ class MachineRoutingTests(unittest.TestCase):
         self.b217.relays = []
         self.assertEqual(self.call_json('/api/codex/projects')[1]['machines'], listing[:2])
 
+    def test_a_relayed_device_stays_listed_after_a_cloud_restart(self):
+        self.b217.relays = [{'id': '130', 'label': '130', 'online': True}]
+        # A fresh app knows no devices yet; the page asks for the device it was on before its machine listed.
+        status, data = self.call_json('/api/codex/projects?machine=217/130')
+        self.assertEqual((status, data['machine']), (200, '217/130'))
+        self.assertIn({'id': '217/130', 'label': '130'}, data['machines'])
+        status, data = self.call_json('/api/codex/projects?machine=217/999')
+        self.assertNotIn('217/999', [m['id'] for m in data.get('machines', [])], 'a device its machine does not have is not added')
+
     def test_a_relayed_device_is_reached_through_its_machine(self):
         self.b217.relays = [{'id': '130', 'label': '130', 'online': True}]
         self.call_json('/api/codex/projects')
@@ -310,7 +323,8 @@ class MachineRoutingTests(unittest.TestCase):
         notices = '/api/push/notices?endpoint=' + urllib.parse.quote(sub['endpoint'], safe='')
         self.assertEqual(self.call_json(notices, user='someone-else')[0], 401)
         self.assertEqual(self.call_json(notices)[1], {'notices': [{'id': 'n1', 'title': '需要你批准'}]})
-        self.assertEqual(self.call_json(notices)[1], {'notices': []}, 'taken once')
+        self.assertEqual(self.call_json(notices)[1], {'notices': [{'id': 'n1', 'title': '需要你批准'}]},
+                         'a late push gets the last notice again (same id: the phone replaces it)')
         self.assertEqual(self.call_json('/api/push/unsubscribe', {'endpoint': sub['endpoint']}), (200, {'ok': True}))
         self.assertEqual(self.app.Handler.push_store.subscriptions('jontyhuang'), [])
 
