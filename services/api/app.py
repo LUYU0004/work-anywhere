@@ -312,6 +312,11 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
         if path == "/api/codex/models":
             code, data = self.bridge_request("/models")
             return self.send_json(code, data)
+        if path == "/api/codex/project-directories":
+            directory = parse_qs(url.query).get("path", [""])[0]
+            if len(directory) > 4096:
+                return self.send_json(400, {"error": "目录路径过长"})
+            return self.send_json(*self.bridge_request("/project-directories?" + urlencode({"path": directory})))
         if path == "/api/codex/projects":
             code, data = self.bridge_request("/projects", with_machines=True)
             # The archive lives in the cloud, so the page has it even while the computer is offline.
@@ -484,6 +489,23 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
             return
         if path == "/api/codex/archive":
             return self.archive_project()
+        if path == "/api/codex/projects":
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 16384:
+                    raise ValueError()
+                payload = json.loads(self.rfile.read(length))
+                action = payload["action"]
+                key = {"create": "name", "add": "path"}[action]
+                if not isinstance(payload[key], str):
+                    raise ValueError()
+            except (KeyError, ValueError, TypeError):
+                return self.send_json(400, {"error": "请输入项目名称或选择目录"})
+            return self.send_json(*self.bridge_request("/projects", {"action": action, key: payload[key]}))
         fork_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/(fork|rename)", path)
         if fork_match:
             if self.headers.get('Origin') not in (None, ALLOWED_ORIGIN):

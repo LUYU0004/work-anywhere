@@ -140,6 +140,17 @@ class MachineRoutingTests(unittest.TestCase):
                           f'/threads/{THREAD}?limit=3&cursor=8&queue=separate', f'/jobs/{JOB}?after=0'])
         self.assertTrue(all(seen[2] == 'secret-218' for seen in self.b218.seen), 'each bridge gets its own token')
 
+    def test_project_browser_and_creation_follow_selected_machine(self):
+        code, _ = self.call_json('/api/codex/project-directories?machine=218&path=workspace%2Fnew+folder')
+        self.assertEqual(code, 200)
+        self.assertEqual(self.b218.seen[-1][:2], ('GET', '/project-directories?path=workspace%2Fnew+folder'))
+        for body in ({'action': 'create', 'name': 'new folder'}, {'action': 'add', 'path': 'research/folder'}):
+            status, data = self.call_json('/api/codex/projects?machine=218', body)
+            self.assertEqual((status, data['bridge']), (200, '218'))
+            self.assertEqual(self.b218.bodies[-1], body)
+        self.assertEqual(self.b217.seen, [])
+        self.assertEqual(self.call_json('/api/codex/projects?machine=218', {'action': 'other'})[0], 400)
+
     def test_machine_parameter_routes_both_submissions(self):
         task = {'confirmed': True, 'text': 'hello'}
         for path in (f'/api/codex/projects/{THREAD}/threads?machine=218', f'/api/codex/threads/{THREAD}/turns?machine=218'):
