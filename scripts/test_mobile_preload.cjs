@@ -76,7 +76,7 @@ async function switchingBack(browser){
 // const quickProvider declared further down the script. hydrateFromCache runs before that line, so at every reload with a
 // cached list it throws (ReferenceError, swallowed by its catch) after selecting the session but before showing it: the
 // conversation is not shown from the cache and its history is not requested until the list arrives. This scenario fails
-// until the page is fixed.
+// until the page is fixed; so does the reload part of twoMachines.
 async function reopening(browser){
  const {context,page,server,errors}=await start(browser,[thread(1),thread(2)]);
  try{
@@ -252,6 +252,8 @@ async function twoMachines(browser){
   let mark=server.log.length;const releaseLists=server.hold(e=>e.path==='/api/codex/projects');
   try{
    await page.reload();
+   // The known bug above (see reopening): without the cached start the request only came by the next poll, if at all.
+   await page.waitForSelector(`#shell.chat-open [data-message-id="m-${tid(11)}"]`,{timeout:2000}).catch(()=>assert.fail('the reopened conversation on 218 shows from the cache while the list is still loading'));
    await until(()=>server.threadRequests(tid(11),mark).length>0,'the reopened session on 218');
    assert.equal(server.threadRequests(tid(11),mark)[0].machine,'218');
   }finally{releaseLists()}
