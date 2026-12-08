@@ -2855,8 +2855,9 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(calls, [('add', '130', 'bad'), ('add', '130', 'u@h'), ('proxy', 'GET', '/relay/130/projects?x=1'),
                                  ('proxy', 'POST', '/relay/130/threads/abc/turns'), ('remove', '130'), ('remove', '130')])
     # 权限: below full access the CLI asks before acting, the page answers, and the answer goes back to the CLI.
-    def _scripted_process(self, replies):
-        """A CLI process whose stdout is fed by `replies(line)`, called with every line written to its stdin."""
+    def _scripted_process(self, replies, close_ends_output=True):
+        """A CLI process whose stdout is fed by `replies(line)`, called with every line written to its stdin. Without
+        close_ends_output it goes on printing after its stdin is closed, as Claude does, until a reply gives None."""
         import queue as queue_module
         out, written = queue_module.Queue(), []
         class Process:
@@ -2877,7 +2878,8 @@ class BridgeTests(unittest.TestCase):
             def close(self):
                 if not self.closed:
                     self.closed = True
-                    out.put(None)
+                    if close_ends_output:
+                        out.put(None)
             def wait(self, timeout=None): return 0
             def poll(self): return 0 if self.closed else None
         return Process, written
@@ -2999,6 +3001,77 @@ class BridgeTests(unittest.TestCase):
             runner.join(5)
         self.assertEqual(b.STATE['jobs'][new['job_id']]['approvals'][0]['status'], 'expired')
         self.assertIsNone(b.answer_approval(new['thread_id'], 'r1', 'allow'))
+
+    @staticmethod
+    def _ask(request_id, tool, tool_input):
+        return {'type': 'control_request', 'request_id': request_id, 'request': {'subtype': 'can_use_tool', 'tool_name': tool, 'input': tool_input}}
+
+    def test_a_request_claude_makes_after_its_turn_ended_is_not_offered(self):
+        # Claude's input is closed at its first result, yet a message it took meanwhile runs as one more turn: a
+        # request made there can never be answered, so the page gets a note instead of a card.
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def replies(msg):
+            if msg.get('type') == 'user' and not msg.get('uuid'):
+                return [{'type': 'system', 'subtype': 'init'}]
+            if msg.get('type') == 'user':
+                return [{'type': 'user', 'isReplay': True, 'uuid': msg['uuid'], 'message': {'content': msg['message']['content']}},
+                        {'type': 'result', 'is_error': False, 'result': 'first'},
+                        self._ask('late-1', 'Bash', {'command': 'make\nmake install'}),
+                        {'type': 'result', 'is_error': False, 'result': 'I could not build it'}, None]
+            return []
+        Process, written = self._scripted_process(replies, close_ends_output=False)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            self._until(lambda: b.RUNNING.get(new['job_id'], {}).get('steer'))
+            b.post_turn(tid, {'text': 'then build it', 'confirmed': True, 'mode': 'steer'})
+            runner.join(5)
+        job = b.STATE['jobs'][new['job_id']]
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual(job.get('approvals', []), [], 'no card that cannot be answered')
+        self.assertIsNone(b.answer_approval(tid, 'late-1', 'allow'))
+        self.assertEqual([m for m in written if m.get('type') == 'control_response'], [])
+        note = {'id': job['id'] + ':unanswered:late-1', 'role': 'system', 'phase': None,
+                'text': '这一步需要批准，但这一轮已经结束，没有执行：运行命令 make'}
+        self.assertIn(note, b.STATE['threads'][tid]['messages'])
+        # A session file has no such note: the history of a session read from its file shows it all the same.
+        path = Path(self.tmp.name) / 'native.jsonl'
+        rows = [{'uuid': 'u1', 'parentUuid': None, 'type': 'user', 'message': {'content': 'go'}},
+                {'uuid': 'a1', 'parentUuid': 'u1', 'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'first'}]}}]
+        path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+        b.STATE['threads'][tid]['native_path'] = str(path)
+        messages = self._bridge_server()(f'/threads/{tid}')[1]['messages']
+        self.assertEqual([m['id'] for m in messages], ['u1', 'a1', note['id']])
+        self.assertEqual(messages[-1], note)
+
+    def test_an_answer_that_cannot_reach_claude_is_not_reported_as_given(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        Process, written = self._scripted_process(lambda msg: [self._ask('r1', 'Bash', {'command': 'make'})] if msg.get('type') == 'user' else [])
+        procs = []
+        def start(*args, **kwargs):
+            procs.append(Process())
+            return procs[-1]
+        request = self._bridge_server()
+        with patch.object(b.subprocess, 'Popen', side_effect=start):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            self._until(lambda: b.STATE['jobs'][new['job_id']].get('approvals'))
+            def gone(data):
+                raise BrokenPipeError(32, 'Broken pipe')
+            procs[0].write = gone  # Claude has stopped reading
+            with self.assertRaises(urllib.error.HTTPError) as refused:
+                request(f'/threads/{tid}/approvals/r1', {'decision': 'allow'})
+            self.assertEqual(refused.exception.code, 409)
+            self.assertEqual(b.STATE['jobs'][new['job_id']]['approvals'][0]['status'], 'expired')
+            procs[0].close()
+            runner.join(5)
+        self.assertNotIn('decision', b.STATE['jobs'][new['job_id']]['approvals'][0])
 
     def test_codex_asks_and_the_page_answers(self):
         b = self.bridge

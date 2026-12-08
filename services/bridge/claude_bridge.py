@@ -890,7 +890,8 @@ def describe_codex_request(method, params, file_item=None):
 
 
 def add_approval(job, handle, approval, respond):
-    """Hold a request the CLI is waiting on until the page answers it; `respond(decision)` gives the CLI the answer."""
+    """Hold a request the CLI is waiting on until the page answers it; `respond(decision)` gives the CLI the answer
+    and says whether it could (False, OSError or ValueError: the CLI no longer reads its input)."""
     with LOCK:
         approval.update(status='pending', created_at=time.time())
         job.setdefault('approvals', []).append(approval)
@@ -900,7 +901,8 @@ def add_approval(job, handle, approval, respond):
 
 def answer_approval(thread_id, approval_id, decision):
     """The page's answer to a pending request: allow, allow_session (this tool or kind for the rest of the session's run)
-    or deny. None when there is no such pending request (answered meanwhile, or its turn is over)."""
+    or deny. None when there is no such pending request (answered meanwhile, or its turn is over), or when the answer
+    could not reach the CLI: then the request is over unanswered."""
     with LOCK:
         job = next((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id and j['status'] == 'running'), None)
         approval = next((a for a in (job or {}).get('approvals', ()) if a['id'] == approval_id and a['status'] == 'pending'), None)
@@ -908,13 +910,17 @@ def answer_approval(thread_id, approval_id, decision):
         respond = handle.get('answers', {}).pop(approval_id, None) if approval and handle else None
         if respond is None:
             return None
-        approval.update(status='denied' if decision == 'deny' else 'allowed', decision=decision, answered_at=time.time())
-        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     try:
-        respond(decision)  # outside LOCK: it writes to the CLI
+        written = respond(decision)  # outside LOCK: it writes to the CLI
     except (OSError, ValueError):
-        pass
-    return public_approval(approval)
+        written = False
+    with LOCK:
+        if written:
+            approval.update(status='denied' if decision == 'deny' else 'allowed', decision=decision, answered_at=time.time())
+        else:
+            approval['status'] = 'expired'
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+    return public_approval(approval) if written else None
 
 
 def public_approval(approval):
@@ -1113,6 +1119,7 @@ def execute(job):
                             else:
                                 answer = {'decision': {'allow': 'accept', 'allow_session': 'acceptForSession', 'deny': 'decline'}[decision]}
                             send_rpc({'id': rid, 'result': answer})
+                            return True
                         approval = describe_codex_request(rpc_method, rpc_params, codex_files.get(rpc_params.get('itemId')))
                         approval['id'] = f"{job['id'][:12]}-{event['id']}"
                         add_approval(job, handle, approval, respond)
@@ -1320,12 +1327,13 @@ def execute(job):
                     # Answers to Claude's permission requests go in on stdin, like the messages sent into its turn.
                     with steer_lock:
                         if not input_open[0]:
-                            return
+                            return False
                         try:
                             process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
                             process.stdin.flush()
                         except (OSError, ValueError):
-                            pass
+                            return False
+                        return True
                 def steer(text, message_id):
                     # Until its first result Claude takes a message in at its next step (or, when the turn has just
                     # ended, as one more turn before it exits). Then stdin is closed, and the message gets queued.
@@ -1458,15 +1466,27 @@ def execute(job):
                     def reply(decision, request_id=request_id, tool_input=tool_input):
                         body = ({'behavior': 'deny', 'message': '用户在网页上拒绝了这个操作'} if decision == 'deny' else
                                 {'behavior': 'allow', 'updatedInput': tool_input})
-                        write_control({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': request_id, 'response': body}})
+                        return write_control({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': request_id, 'response': body}})
                     if tool in CLAUDE_ALWAYS_ALLOWED or tool in claude_allowed:
                         reply('allow')
+                        continue
+                    asked = describe_claude_request(tool, tool_input)
+                    if not input_open[0]:
+                        # Asked after the first result (in the extra turn for a message taken meanwhile): its input is
+                        # closed, so no answer can reach Claude. A note says so instead of a card nobody can answer.
+                        what = (asked['title'] + ' ' + (asked.get('path') or asked['detail']).split('\n')[0]).strip()[:160]
+                        note = {'id': f"{job['id']}:unanswered:{request_id}", 'role': 'system', 'phase': None,
+                                'text': '这一步需要批准，但这一轮已经结束，没有执行：' + what}
+                        with LOCK:
+                            job.setdefault('notes', []).append(note)
+                            item['messages'].append(dict(note))
+                            save({'history': True, 'jobs': True}, thread_ids={thread_id})
                         continue
                     def respond(decision, tool=tool, reply=reply):
                         if decision == 'allow_session':
                             claude_allowed.add(tool)  # this tool runs without asking for the rest of the turn
-                        reply(decision)
-                    add_approval(job, handle, {'id': request_id, **describe_claude_request(tool, tool_input)}, respond)
+                        return reply(decision)
+                    add_approval(job, handle, {'id': request_id, **asked}, respond)
                     continue
                 if event.get('parent_tool_use_id'):
                     continue  # a subagent's own messages and tool calls, not this conversation's
@@ -1915,6 +1935,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Queued messages dropped by a stop never ran, so the turn that ran last is the one to report on.
                 latest_job = max((dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and not j.get('dropped')),
                                  key=lambda j: j.get('created_at', 0), default=None)
+                notes = [dict(n) for n in (latest_job or {}).get('notes', ())]
             if item is None:
                 return self.send_json(404, {'error': 'Not found'})
             try:
@@ -1950,6 +1971,8 @@ class Handler(BaseHTTPRequestHandler):
             # A session file gets a message sent into the running turn only once the turn takes it (Claude: at its
             # next step); until then it shows here, after what the turn has done so far.
             shown_ids = {m.get('id') for m in messages}
+            # The bridge's own notes on its latest turn (a request it could not put to the user) are in no session file.
+            messages += [n for n in notes if n['id'] not in shown_ids]
             messages += [{'id': s['id'], 'role': 'user', 'text': s['text']} for s in steering if s['id'] not in shown_ids]
             # What the running turn waits on: the page shows each as a card with 允许 / 本会话都允许 / 拒绝.
             messages += [{'id': 'approval:' + a['id'], 'role': 'approval', 'text': a['title'], 'approval': a} for a in approvals]
