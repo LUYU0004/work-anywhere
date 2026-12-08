@@ -2504,11 +2504,12 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       usageRetries=reading?usageRetries+1:0;if(reading&&cliBridge()&&usageRetries<=8)usageRetry=setTimeout(()=>void loadUsage(true),15000);
     }catch(error){if(!error.stale){usageFailure=error.message||'';usageByMachine.set(machine,{data:usageData,failure:usageFailure});if(cliBridge())showUsageFailure();else $('usage').title='额度暂时无法读取，点击刷新重试'}}finally{usageBusy=false}
   }
-  // CLI workspace: a failed read shows where the quota does. With no reading yet the rings' place says 额度读取失败; old rings stay.
+  // CLI workspace: a failed read shows where the quota does. With no reading yet (no quota items and no 周/5H rings in #usage) the
+  // rings' place says 额度读取失败; old rings stay.
   // The model menu says it with the reason in a line (the tooltips too), and opening the menu reads again at once (openModelMenu).
   // The first read starts before the list says which workspace this is: configureProvider shows a failure that came first.
   function showUsageFailure(){
-    if(!$('quota').querySelector('.quota-item')){usageSaid='';quotaPlaceholder('额度读取失败','额度读取失败，打开模型菜单重新读取')}
+    if(!$('quota').querySelector('.quota-item')&&!$('usage').querySelector('.usage-week')){usageSaid='';quotaPlaceholder('额度读取失败','额度读取失败，打开模型菜单重新读取')}
     const box=$('usageDetail'),line=document.createElement('div'),said='额度暂时无法读取'+(usageFailure?'：'+usageFailure:'');line.className='usage-note';
     line.textContent=(box.querySelector('.usage-row')?'（未能刷新）':'')+said;
     for(const note of box.querySelectorAll('.usage-note'))note.remove();box.append(line);
@@ -3774,8 +3775,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   window.addEventListener('pageshow',()=>resumeEvents());
   // Home quick-chat composer: uses the user's own active AI account & models (no code project).
   let quickChatBusy=false;
-  const quickProvider=()=>workspaceProvider==='multi'?activeProvider:workspaceProvider;
-  const quickModelStorageKey=p=>'workanywhere-quick-model:'+(p||'codex');
+  // Declarations, not const arrows: hydrateFromCache (earlier in the script) already refreshes the quick-chat model.
+  function quickProvider(){return workspaceProvider==='multi'?activeProvider:workspaceProvider}
+  function quickModelStorageKey(p){return 'workanywhere-quick-model:'+(p||'codex')}
   function quickChatError(text){$('quickChatError').textContent=text||'';$('quickChatError').classList.toggle('hidden',!text)}
   function quickScopedModels(){
     const provider=quickProvider();
@@ -3792,7 +3794,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     try{if(id)localStorage.setItem(quickModelStorageKey(provider),id)}catch{}
     syncQuickModelUI();
   }
-  const quickModelMenuOpen=()=>!$('quickModelMenu').classList.contains('hidden');
+  function quickModelMenuOpen(){return !$('quickModelMenu').classList.contains('hidden')}
   function renderQuickModelOptions(){
     const list=$('quickModelOptions'),scoped=quickScopedModels(),selected=quickSelectedModel();
     list.replaceChildren();
