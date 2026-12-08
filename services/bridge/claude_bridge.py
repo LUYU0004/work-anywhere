@@ -824,7 +824,8 @@ def requeue_steer(job, message_id):
             break
     queued_id = uuid.uuid4().hex
     STATE['jobs'][queued_id] = {'id': queued_id, 'thread_id': job['thread_id'], 'status': 'waiting', 'input_text': record['text'],
-                                'model': record.get('model') or job['model'], 'created_at': record['at']}
+                                'model': record.get('model') or job['model'], 'created_at': record['at'],
+                                **({'permission': job['permission']} if job.get('permission') else {})}
     record['queued_as'] = queued_id
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={job['thread_id']})
 
@@ -945,7 +946,8 @@ def execute(job):
                                      'text': '原 Gemini 会话记录已不存在，已开新会话继续'})
             save({'history': True}, thread_ids={thread_id})
     cwd = Path(item.get('cwd', str(ROOT)))
-    permission = job.get('permission', 'full') if provider != 'gemini' else 'full'
+    # A job without a mode of its own runs in the session's: never more freely than the user chose.
+    permission = (job.get('permission') or item.get('permission', 'full')) if provider != 'gemini' else 'full'
     result = None
     process = None
     last_assistant_id = None

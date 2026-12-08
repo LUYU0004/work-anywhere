@@ -3022,6 +3022,36 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual((start['approvalPolicy'], start['sandbox'], turn['sandboxPolicy'], turn.get('approvalsReviewer')), expected, permission)
             self.assertEqual(start.get('approvalsReviewer'), expected[3])
 
+    def test_a_requeued_message_keeps_the_permission_it_was_sent_with(self):
+        b = self.bridge
+        tid = self.submit(text='Long job', permission='ask')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            self.submit(tid, text='Also this', mode='steer')
+            out.put({'type': 'result', 'is_error': True, 'result': 'API Error: overloaded'})  # it never took the message
+            out.put(None)
+            worker.join(5)
+        with b.LOCK:
+            queued = b.claim_job()
+        self.assertEqual((queued['input_text'], queued['permission']), ('Also this', 'ask'))
+        commands = []
+        def start(command, **kwargs):
+            commands.append(command)
+            raise OSError('stop here')
+        with patch.object(b.subprocess, 'Popen', side_effect=start):
+            b.execute(queued)
+            # A job saved without its mode (before jobs kept one) runs in the session's mode, never with full access.
+            with b.LOCK:
+                legacy = b.submit(tid, {'text': 'old', 'confirmed': True})
+            del b.STATE['jobs'][legacy['job_id']]['permission']
+            b.execute(b.STATE['jobs'][legacy['job_id']])
+        for command in commands:
+            self.assertEqual(command[command.index('--permission-mode') + 1], 'manual')
+
     def test_gemini_always_runs_with_full_access(self):
         b = self.bridge
         b.GEMINI = True
