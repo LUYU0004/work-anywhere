@@ -3073,6 +3073,61 @@ class BridgeTests(unittest.TestCase):
             runner.join(5)
         self.assertNotIn('decision', b.STATE['jobs'][new['job_id']]['approvals'][0])
 
+    def test_a_request_claude_cancels_leaves_the_page(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def replies(msg):
+            if msg.get('type') == 'user':
+                return [self._ask('r1', 'Bash', {'command': 'sleep 100'}), {'type': 'control_cancel_request', 'request_id': 'r1'},
+                        self._ask('r2', 'Write', {'file_path': '/tmp/x', 'content': 'x'})]
+            if msg.get('type') == 'control_response':
+                return [{'type': 'result', 'is_error': False, 'result': 'done'}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            job = b.STATE['jobs'][new['job_id']]
+            self._until(lambda: len(job.get('approvals', ())) == 2)
+            self.assertEqual([(a['id'], a['status']) for a in job['approvals']], [('r1', 'expired'), ('r2', 'pending')])
+            listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+            self.assertEqual(listed['approvals_pending'], 1)
+            self.assertIsNone(b.answer_approval(tid, 'r1', 'allow'))
+            self.assertEqual(b.answer_approval(tid, 'r2', 'deny')['status'], 'denied')
+            runner.join(5)
+        self.assertEqual([m['response']['request_id'] for m in written if m.get('type') == 'control_response'], ['r2'])
+        self.assertEqual(job['status'], 'completed')
+
+    def test_allowing_a_tool_for_the_session_answers_its_other_waiting_requests(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def replies(msg):
+            if msg.get('type') == 'user':
+                # Calls made side by side (or by subagents) ask at once.
+                return [self._ask('r1', 'Bash', {'command': 'ls'}), self._ask('r2', 'Write', {'file_path': '/tmp/x', 'content': 'x'}),
+                        self._ask('r3', 'Bash', {'command': 'pwd'})]
+            if msg.get('type') == 'control_response' and msg['response']['request_id'] == 'r2':
+                return [{'type': 'result', 'is_error': False, 'result': 'done'}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            job = b.STATE['jobs'][new['job_id']]
+            self._until(lambda: len(job.get('approvals', ())) == 3)
+            self.assertEqual(b.answer_approval(tid, 'r1', 'allow_session')['status'], 'allowed')
+            self.assertEqual([(a['id'], a['status']) for a in job['approvals']], [('r1', 'allowed'), ('r2', 'pending'), ('r3', 'allowed')])
+            self.assertNotIn('tool', b.public_approval(job['approvals'][0]))
+            b.answer_approval(tid, 'r2', 'deny')
+            runner.join(5)
+        answers = [(m['response']['request_id'], m['response']['response']['behavior']) for m in written if m.get('type') == 'control_response']
+        self.assertEqual(answers, [('r1', 'allow'), ('r3', 'allow'), ('r2', 'deny')])
+        self.assertEqual(job['status'], 'completed')
+
     def test_codex_asks_and_the_page_answers(self):
         b = self.bridge
         b.MULTI = True

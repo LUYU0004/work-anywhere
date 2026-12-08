@@ -1482,11 +1482,29 @@ def execute(job):
                             item['messages'].append(dict(note))
                             save({'history': True, 'jobs': True}, thread_ids={thread_id})
                         continue
-                    def respond(decision, tool=tool, reply=reply):
+                    def respond(decision, request_id=request_id, tool=tool, reply=reply):
                         if decision == 'allow_session':
                             claude_allowed.add(tool)  # this tool runs without asking for the rest of the turn
-                        return reply(decision)
-                    add_approval(job, handle, {'id': request_id, **asked}, respond)
+                        written = reply(decision)
+                        if written and decision == 'allow_session':
+                            # Its requests already waiting (calls made side by side, subagents) are allowed as well.
+                            with LOCK:
+                                others = [a['id'] for a in job.get('approvals', ())
+                                          if a['status'] == 'pending' and a.get('tool') == tool and a['id'] != request_id]
+                            for other in others:
+                                answer_approval(thread_id, other, 'allow')
+                        return written
+                    add_approval(job, handle, {'id': request_id, 'tool': tool, **asked}, respond)
+                    continue
+                if event.get('type') == 'control_cancel_request':
+                    # Claude no longer waits for that answer (its call was cancelled): the card goes.
+                    with LOCK:
+                        handle['answers'].pop(event.get('request_id'), None)
+                        cancelled = [a for a in job.get('approvals', ()) if a['id'] == event.get('request_id') and a['status'] == 'pending']
+                        for approval in cancelled:
+                            approval['status'] = 'expired'
+                        if cancelled:
+                            save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
                     continue
                 if event.get('parent_tool_use_id'):
                     continue  # a subagent's own messages and tool calls, not this conversation's
