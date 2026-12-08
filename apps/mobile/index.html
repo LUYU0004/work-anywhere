@@ -2474,6 +2474,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function adoptMachines(list,active){
     // The cloud lists this login's machines on every project answer; an older cloud lists none (one machine).
     const next=Array.isArray(list)?list.filter(m=>m&&typeof m.id==='string'):[];
+    // The machine that just answered stays, though the list may lack it for a moment (a relayed device after the cloud restarts).
+    if(active&&active===currentMachine&&!next.some(m=>m.id===active)){const kept=machines.find(m=>m.id===active);if(kept)next.push(kept)}
     if(JSON.stringify(next)!==JSON.stringify(machines)){
       machines=next;try{localStorage.setItem('workanywhere-machines',JSON.stringify(next))}catch{}
       if($('settingsDialog').open)renderMachineNames();
@@ -2560,11 +2562,14 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     if(projectBusy||(background&&document.hidden))return;
     void loadUsage(!background);
     projectBusy=true;
-    const editRevision=projectEditRevision,namesVersion=machineNamesVersion;
+    const editRevision=projectEditRevision,namesVersion=machineNamesVersion,epoch=machineEpoch;
     try{
       const data=await api('/api/codex/projects');
       if(editRevision!==projectEditRevision){queueSync({projects:true});return}
-      const next=data.projects||[];if(namesVersion===machineNamesVersion)adoptMachines(data.machines,data.machine);configureWorkspace(data);
+      const next=data.projects||[];if(namesVersion===machineNamesVersion)adoptMachines(data.machines,data.machine);
+      // adoptMachines moved to another machine: this answer is the old machine's, so it is dropped and the new one read.
+      if(epoch!==machineEpoch){queueSync({projects:true});return}
+      configureWorkspace(data);
       applyArchived(data.archived_projects);persistWorkspaceSnapshot(data);
       updateActivity(next);
       // The set of archived groups is part of the fingerprint: another device can archive a group, and a task can empty one.
@@ -2594,7 +2599,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       void prefetchRecent();
     }catch(error){
       if(error.stale)return;
-      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(error.status===404){queueSync({projects:true});return}}
+      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(error.status===404||epoch!==machineEpoch){queueSync({projects:true});return}}
       // The cloud answers with the archive even while the computer is offline.
       if(error.data?.providers)configureWorkspace(error.data);
       if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();redrawArchive()}
