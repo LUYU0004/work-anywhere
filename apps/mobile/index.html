@@ -2618,6 +2618,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
           else cached.messages[index]=item;
         }
         cached.updatedAt=listed;cacheThread(id,cached);storeThread(id);renderQuestions();markViewed(id);
+        if(changed&&data.messages.some(item=>item.phase==='turn_completed'||item.phase==='turn_failed'||item.phase==='final_answer'))queueSync({projects:true});
         if(changed&&stickToBottom&&nearBottom)scrollToBottom(false);
         else updateJumpButton();
         return;
@@ -3348,18 +3349,18 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     stream.addEventListener('stream',event=>{if(eventStream!==stream)return;lastEventAt=Date.now();handleStreamEvent(JSON.parse(event.data))});
     stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;retrySync({projects:true,history:true,jobs:true});refreshLoginState();setTimeout(()=>{if(eventStream===stream&&streamNeedCatchup&&Date.now()-lastEventAt>8000)$('threadProject').textContent='连接恢复后会自动更新'},5000)}};
   }
-  // Safety-net poller & SSE watchdog:
-  // - While running or catching up: sync every 4s.
-  // - Even when idle on a visible page: poll projects every 12s (which auto-triggers history if any thread updated).
-  // - Reconnect SSE if closed or silent for >60s.
+  // Lightweight safety-net poller & SSE watchdog:
+  // - /threads/<id> is ~16ms (fast), while /projects spawns RPC (~3.5s, heavy).
+  // - While running: poll ONLY history+jobs every 4s, and projects only every 16s!
+  // - When idle: poll projects every 20s and open-thread history if stale.
   let idlePollTick=0;
   setInterval(()=>{
     if(document.hidden)return;
     idlePollTick++;
     const activeRun=Boolean((selectedThread&&isRunning(selectedThread))||Object.keys(trackedJobs).length||pendingNewJobId||streamNeedCatchup);
     if(activeRun){
-      queueSync({projects:true,history:true,jobs:true});
-    }else if(idlePollTick%3===0){
+      queueSync({history:true,jobs:true,...(idlePollTick%4===0?{projects:true}:{})});
+    }else if(idlePollTick%5===0){
       queueSync({projects:true});
       if(selectedThread&&$('shell').classList.contains('chat-open')&&!cacheFresh(selectedThread.id))queueSync({history:true});
     }
