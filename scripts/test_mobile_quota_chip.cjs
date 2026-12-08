@@ -17,13 +17,13 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  const both=(session,weekly)=>({rateLimitsByLimitId:{0:{limitName:'Claude',primary:session,secondary:weekly}}});
  const today='2026-12-05T09:05:00+08:00',later='2026-12-09T12:00:00+08:00',past='2026-12-05T07:00:00+08:00';
  const idle='11111111-1111-1111-1111-111111111111',busy='22222222-2222-2222-2222-222222222222';
- let usage=both(win(300,15,today),win(10080,50,later));const errors=[];
+ let usage=both(win(300,15,today),win(10080,50,later)),usageFails=false;const errors=[];
  const serve=async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path.endsWith('/models'))return route.fulfill({json:{models:[{id:'claude-opus-5-5',name:'Opus 5.5'}]}});
-  if(path==='/api/codex/usage')return route.fulfill({json:{usageByProvider:{claude:usage}}});
+  if(path==='/api/codex/usage')return route.fulfill(usageFails?{status:500,json:{error:'boom'}}:{json:{usageByProvider:{claude:usage}}});
   if(path==='/api/codex/projects')return route.fulfill({json:{provider:'multi',multi_provider:true,providers:[{id:'claude',ready:true}],projects:[{id:'p',name:'Project',provider:'claude',threads:[
    {id:idle,title:'First',model:'claude-opus-5-5',provider:'claude',status:{type:'idle'}},
    {id:busy,title:'Running',model:'claude-opus-5-5',provider:'claude',status:{type:'active'},runtime_phase:'running'}]}]}});
@@ -159,6 +159,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await narrow.page.waitForFunction(()=>document.querySelector('#usage .weekly-ring'));await frames(narrow.page);
  assert.deepEqual(await layout(narrow.page),{compact:true,fit:'',inside:true,overlaps:[],labelCut:false,page:320},'opened at 320: the compact row, model name whole');
  await narrow.context.close();
+
+ // KNOWN BUG (found 2026-12-09, not fixed here): a failed read after a good one should keep the rings and say so in the menu
+ // only (showUsageFailure). It decides "no reading yet" by #quota having no ring of its own, which since c02a7db it never has
+ // while the admin's rings show, so 额度读取失败 with its hollow ring appears beside the still-shown 周/5H rings until the next
+ // good read.
+ await page.setViewportSize({width:1280,height:900});await open(idle);await setUsage(both(win(300,15,today),win(10080,50,later)));
+ usageFails=true;await page.evaluate(()=>loadUsage(true));await page.waitForFunction(()=>!usageBusy);await frames();
+ assert.equal(await page.locator('#usageDetail .usage-note').textContent(),'（未能刷新）额度暂时无法读取：boom','a later failure is said in the menu');
+ assert.deepEqual(await rings(),{shown:true,items:[item('周','50'),item('5H','85')],dot:false,reason:false},'a later failure keeps the rings and adds no 额度读取失败 beside them');
+ usageFails=false;
 
  assert.deepEqual(errors,[]);
  console.log('PASS: the admin\'s 周/5H rings next to the model in the CLI workspace: what is left of the tool\'s own windows, warning, full reading, open the menu with the used values (待更新, 无此限制), a reason without numbers; the compact row on phones and the rings going last on a tight wide row');
