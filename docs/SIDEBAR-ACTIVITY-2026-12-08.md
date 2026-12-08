@@ -19,6 +19,7 @@
 - `test_mobile_machines.cjs`：机器切换、跨机器未读、待回答提示。
 - `test_mobile_tool_badges.cjs`：各工具运行和未读计数。
 - `test_mobile_approvals.cjs`：批准请求和状态显示。
+- 合入线上同步修复后，侧栏、工具列表、机器切换、工具角标再次通过；`test_mobile_codex_message_sync.cjs` 和 `test_desktop_enter_send.cjs` 也通过。
 
 另外用 Chromium 检查 320 / 390 / 1280px × CLI / 桌面工作区 × 四套主题，共 24 种组合；栏目无横向溢出，行高至少 44px。示例截图和布局记录位于 `artifacts/sidebar-activity/`。未进行 iPhone Safari 真机验收。
 
@@ -28,4 +29,4 @@
 
 只发布 `apps/mobile/index.html`。主工作目录的既有未提交内容未纳入本次变更；API、桥接和任务执行服务不在本次修改范围。
 
-发布前核对线上 HTML 与基线提交一致，使用受限发布通道的预期哈希检查避免覆盖其他发布。具体发布结果及备份位置将在完成后补充。
+发布前发现线上 HTML 已更新为 `74d6d2c`（Codex 消息保留和实时同步修复），已合入该提交。相对于已发布的 `74d6d2c`，HTML 差异只有本次栏目合并。使用受限发布通道的预期哈希检查避免覆盖其他发布。具体发布结果及备份位置将在完成后补充。
