@@ -12,6 +12,7 @@ import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
+import gemini_import
 from claude_account import ClaudeAccount, CodexAccount, GeminiAccount, gemini_signed_out
 import relays
 import subprocess
@@ -305,12 +306,13 @@ def recover_gemini_continuations():
     return changed
 
 
-def latest_gemini_continuation(source):
+def latest_gemini_continuation(source, native_only=False):
     pending = {job['thread_id'] for job in STATE['jobs'].values() if job['status'] in ('running', 'waiting')}
     candidates = [item for item in STATE['threads'].values()
                   if item.get('continued_from') == source['id'] and item.get('provider') == 'gemini'
                   and not item.get('desktop_only') and item.get('cwd') == source.get('cwd') and not thread_gone(item)
-                  and (item.get('resumable') or item['id'] in pending)]
+                  and (not native_only or item.get('native_import_source') or item.get('gemini_import'))
+                  and (item.get('resumable') or item['id'] in pending or item.get('native_import_source'))]
     return max(candidates, key=lambda item: item.get('updated_at', 0), default=None)
 
 
@@ -335,10 +337,14 @@ def snapshot():
             thread['title'] += ' · 已归档'
         if item.get('desktop_only'):
             thread['desktop_only'] = True
+            if provider == 'gemini':
+                thread['native_import_available'] = True
         if item.get('continued_from'):
             thread['continued_from'] = item['continued_from']  # the desktop-app conversation this web session carries on
         if provider == 'gemini':
             thread['history_rev'] = native_sessions.GEMINI_HISTORY_REV
+            if item.get('native_import_source') or item.get('gemini_import'):
+                thread['native_import'] = True
             resume_info = gemini_cli_resume(item)
             if resume_info:
                 thread['cli_resume'] = resume_info
@@ -619,12 +625,11 @@ def submit(thread_id, payload, project=None):
             if source.get('external_active'):
                 raise RuntimeError('桌面端正在运行，等它结束后再在网页继续')  # two agents in one folder at once
             recover_gemini_continuations()
-            continuation = latest_gemini_continuation(source)
+            continuation = latest_gemini_continuation(source, native_only=payload.get('native_import') is True)
             if continuation:
                 # Old pages and simultaneous requests also reuse the established native session.
                 return submit(continuation['id'], {**payload, 'mode': 'queue'})
-            draft = text
-            text = native_sessions.gemini_handoff_context(source) + native_sessions.HANDOFF_SEPARATOR + text
+            # Import in the worker, outside the HTTP/bridge lock. Never replace full context with a summary.
             title = ('接续：' + (source.get('title') or 'Gemini 会话'))[:80]
         if not Path(cwd).is_dir():
             raise ValueError('项目目录已不存在，只能查看历史')
@@ -632,7 +637,7 @@ def submit(thread_id, payload, project=None):
         STATE['threads'][thread_id] = {'id': thread_id, 'title': title,
                                      'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
                                      'permission': permission,
-                                     **({'continued_from': source_id} if source_id is not None else {})}
+                                     **({'continued_from': source_id, 'native_import_source': source_id} if source_id is not None else {})}
     job_id = uuid.uuid4().hex
     STATE['threads'][thread_id]['permission'] = permission  # the page shows the session's mode; the next turn keeps it
     sent_at = STATE['threads'][thread_id]['last_message_at'] = time.time()
@@ -836,7 +841,7 @@ def execute(job):
         # init arrives before the session file is written, so a run stopped at once leaves nothing to resume;
         # and --session-id refuses an id whose file exists. The file decides.
         resume = any((native_sessions.HOME / '.claude/projects').glob(f'*/{native_id}.jsonl'))
-    elif provider == 'gemini' and resume and not (
+    elif provider == 'gemini' and resume and not item.get('gemini_import') and not (
             native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE / 'conversations' / f'{native_id}.db').exists():
         # agy fails every turn on a conversation it no longer has: go on in a new one, and say why the earlier context is gone.
         resume = False
@@ -856,6 +861,36 @@ def execute(job):
             stopped = job.get('cancel_requested')
         if stopped:
             raise RuntimeError('已停止')  # stopped before the CLI started: start nothing
+        if provider == 'gemini' and item.get('native_import_source') and not item.get('gemini_import'):
+            with LOCK:
+                source = dict(STATE['threads'].get(item['native_import_source']) or {})
+                item['messages'].append({'id': job['id'] + ':import', 'role': 'system', 'phase': None,
+                                         'text': '正在完整导入桌面会话的历史和工具记录…'})
+                save({'history': True}, thread_ids={thread_id})
+            def importing(process):
+                handle = {'process': process, 'interrupt': None, 'steer': None}
+                with LOCK:
+                    RUNNING[job['id']] = handle
+                    stopped = job.get('cancel_requested')
+                if stopped:
+                    interrupt_job(handle)
+            with gemini_import.prepare(CONFIG['gemini'], source, native_sessions.HOME, thread_id,
+                                       cancelled=lambda: bool(job.get('cancel_requested')), on_process=importing) as prepared:
+                with LOCK:
+                    if job.get('cancel_requested'):
+                        raise RuntimeError('已停止导入')
+                    item.update(prepared.publish(native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE))
+                    native_id, resume = item['native_id'], True
+                    item['messages'].append({'id': job['id'] + ':imported', 'role': 'system', 'phase': None,
+                                             'text': '已完整导入原会话的 %d 个历史步骤，正在继续。' % prepared.steps})
+                    save({'projects': True, 'history': True}, thread_ids={thread_id})
+            with LOCK:
+                RUNNING.pop(job['id'], None)
+        if provider == 'gemini' and item.get('gemini_import') and (not resume or not (
+                native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE / 'conversations' / (native_id + '.db')).is_file()):
+            raise RuntimeError('已导入的 Gemini 原生记录缺失，请重新完整导入；没有新开空白会话')
+        if job.get('cancel_requested'):
+            raise RuntimeError('已停止')
         if provider == 'codex':
             command = [native_sessions.codex_binary(), 'app-server', '--stdio']
         elif provider == 'gemini':

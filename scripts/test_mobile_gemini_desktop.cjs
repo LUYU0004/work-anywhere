@@ -17,11 +17,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  const terminalCommand="cd -- '/home/u/my project' && /home/u/.gemini/bin/agy --conversation native-gemini-id";
  const listing={provider:'multi',device:'217',providers:[{id:'claude',name:'Claude Code',ready:true},{id:'gemini',name:'Gemini',ready:true}],projects:[
   {id:project,name:'mat_llm',provider:'gemini',root:'/home/u/mat_llm',threads:[
-   {id:running,title:'Desktop run that is still going on in the app',provider:'gemini',status:{type:'active'},desktop_only:true,external_active:true,updated_at:now-20},
+   {id:running,title:'Desktop run that is still going on in the app',provider:'gemini',status:{type:'active'},desktop_only:true,native_import_available:true,external_active:true,updated_at:now-20},
    {id:newer,cli_resume:{session_id:'native-gemini-id',command:terminalCommand},title:'接续：Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},continued_from:desk,updated_at:now-2*3600},
-   {id:desk,title:'Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},desktop_only:true,updated_at:now-3*day},
+   {id:desk,title:'Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},desktop_only:true,native_import_available:true,updated_at:now-3*day},
    {id:older,title:'接续：Creating MATARIA-GYM Environment Ideas',provider:'gemini',status:{type:'idle'},continued_from:desk,updated_at:now-4*day},
-   {id:fresh,title:'Fresh desktop chat',provider:'gemini',status:{type:'idle'},desktop_only:true,updated_at:now-9*day},
+   {id:fresh,title:'Fresh desktop chat',provider:'gemini',status:{type:'idle'},desktop_only:true,native_import_available:true,updated_at:now-9*day},
    {id:cli,title:'目标为 AGI',provider:'gemini',status:{type:'idle'},updated_at:now-10*day}]}]};
  await page.route('**/*',async route=>{
   const request=route.request(),path=new URL(request.url()).pathname;
@@ -29,7 +29,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
   if(path==='/api/codex/projects')return route.fulfill({json:listing});
   if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'Gemini 默认',provider:'gemini'}]}});
-  if(request.method()==='POST'){posts.push({path,body:JSON.parse(request.postData())});return route.fulfill({status:202,json:{job_id:'b'.repeat(32),thread_id:JSON.parse(request.postData()).continue_from===desk?newer:'new-thread',status:'waiting'}})}
+  if(request.method()==='POST'){posts.push({path,body:JSON.parse(request.postData())});return route.fulfill({status:202,json:{job_id:'b'.repeat(32),thread_id:JSON.parse(request.postData()).native_import?'full-thread':JSON.parse(request.postData()).continue_from===desk?newer:'new-thread',status:'waiting'}})}
   if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[{id:'m-'+path.split('/')[4],role:'assistant',text:'MatTools 准确率 61%'}],next_cursor:null}});
   if(path.startsWith('/api/codex/jobs/'))return route.fulfill({json:{status:'waiting'}});
   return route.fulfill({json:{}});
@@ -142,6 +142,22 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.click('#back');await page.waitForSelector('.sidebar',{state:'visible'});await frames();
  await checkTags(390);
  await page.screenshot({path:shots+'/list-phone.png'});
+
+ await open(desk);
+ assert.equal(await visible('#importFullContinuation'),true,'legacy continuation offers complete native import');
+ await page.click('#importFullContinuation');
+ assert.equal(posts.length,1,'import needs the next instruction');
+ await page.fill('#reply','从原始完整历史继续');
+ await page.click('#importFullContinuation');
+ await page.waitForFunction(()=>document.querySelector('#threadTitle').textContent==='正在接续会话…');
+ assert.equal(posts.length,2);
+ assert.equal(posts[1].body.native_import,true);
+ assert.equal(posts[1].body.continue_from,desk);
+ assert.equal(posts[1].body.text,'从原始完整历史继续');
+ listing.projects[0].threads.find(t=>t.id===newer).native_import=true;
+ await page.evaluate(()=>loadProjects(true));await open(desk);
+ assert.equal(await visible('#importFullContinuation'),false,'complete imports are reused, not offered again');
+ assert.match(await page.locator('#handoffText').innerText(),/完整历史已导入/);
 
  assert.deepEqual(dialogs,[]);
  assert.deepEqual(errors,[]);
