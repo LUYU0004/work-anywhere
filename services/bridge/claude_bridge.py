@@ -1540,9 +1540,11 @@ class Handler(BaseHTTPRequestHandler):
             # next step); until then it shows here, after what the turn has done so far.
             shown_ids = {m.get('id') for m in messages}
             messages += [{'id': s['id'], 'role': 'user', 'text': s['text']} for s in steering if s['id'] not in shown_ids]
-            for job in waiting_jobs:
-                messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
-                             {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
+            separate_queue = item.get('provider') == 'codex' and query.get('queue') == ['separate']
+            if not separate_queue:
+                for job in waiting_jobs:
+                    messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': job.get('draft_text') or job['input_text']},
+                                 {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
             # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
             note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
                     else ('turn_failed', latest_job.get('error') or '执行失败') if latest_job and latest_job['status'] == 'failed' else None)
@@ -1550,7 +1552,12 @@ class Handler(BaseHTTPRequestHandler):
                 messages.append({'id': latest_job['id'] + ':end', 'role': 'system', 'phase': note[0], 'text': note[1]})
             end = min(len(messages), cursor) if cursor is not None else len(messages)
             start = max(0, end - limit * 10)
-            return self.send_json(200, {'messages': messages[start:end], 'next_cursor': str(start) if start else None})
+            page = {'messages': messages[start:end], 'next_cursor': str(start) if start else None}
+            if item.get('provider') == 'codex':
+                # The composer shows the whole pending queue even when the history page cuts through it.
+                page['queued_instructions'] = [{'id': j['id'], 'preview': (j.get('draft_text') or j['input_text'])[:240]}
+                                               for j in sorted(waiting_jobs, key=lambda j: j.get('created_at', 0))]
+            return self.send_json(200, page)
         data = None
         with LOCK:
             if url.path == '/projects':

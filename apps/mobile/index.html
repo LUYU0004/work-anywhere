@@ -650,6 +650,10 @@ html[data-theme="orange"] .model-button-icon svg{color:inherit}
 .queued-instruction+.queued-instruction{margin-top:-6px;padding-top:5px}
 .queued-instruction:not(:last-child){padding-bottom:11px}
 #queuedInstructions:not(.hidden)+.composer{border-top-left-radius:0;border-top-right-radius:0}
+.cli-mode:not(.desktop-multi) .queued-instructions{border:1px solid var(--line);border-bottom:0;border-radius:16px 16px 0 0;background:var(--composer-bg)}
+.cli-mode:not(.desktop-multi) .queued-instruction{min-height:34px;margin:0;padding:6px 12px;gap:10px;border:0;border-radius:0;background:transparent}
+.cli-mode:not(.desktop-multi) .queued-instruction+.queued-instruction{border-top:1px solid var(--line)}
+.cli-mode:not(.desktop-multi) .queued-instruction-label{border-radius:6px;padding:2px 6px;background:var(--accent-soft);color:var(--on-accent-soft);font-weight:600}
 .queue-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
 .queue-actions button{display:grid;place-items:center;width:24px;height:24px;min-height:0;padding:3px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);box-shadow:none}
 :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .queue-actions button:hover{background:var(--surface-hover);color:var(--accent)}
@@ -837,11 +841,12 @@ dialog:focus,dialog:focus-visible{outline:none}
   function prefetchThread(id,refresh=false){
     if(!id||prefetchCache.has(id)||document.hidden||(refresh?id===selectedThread?.id||cacheFresh(id):threadCache.has(id)))return null;
     const listed=listedTime(id);
-    const req=api('/api/codex/threads/'+id+'?limit='+initialHistoryLimit)
+    const req=api(historyPath(id,'?limit='+initialHistoryLimit))
       .then(data=>{
         if(data&&Array.isArray(data.messages)&&(refresh?selectedThread?.id!==id:!threadCache.has(id))){
-          reconcilePending(id,data.messages);const localPending=(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
-          cacheThread(id,{messages:[...data.messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed,rev:listedRev(id)});storeThread(id);
+          const messages=usesCodexQueue(id)?withoutWaitingCopies(data.messages,codexWaiting(data)):data.messages;
+          reconcilePending(id,messages);const localPending=(threadCache.get(id)?.messages||[]).filter(item=>item.pending);
+          cacheThread(id,{messages:[...messages,...localPending],nextCursor:data.next_cursor,updatedAt:listed,rev:listedRev(id)});storeThread(id);
         }
         return data})
       .catch(()=>null)
@@ -2088,7 +2093,7 @@ dialog:focus,dialog:focus-visible{outline:none}
         $('shell').classList.add('chat-open');$('threadTitle').textContent=found.thread.title;
         $('threadProject').textContent=(found.project?.name||agentName)+' · 同步中…';
         $('empty').classList.add('hidden');$('composerWrap').classList.remove('hidden');
-        const cached=threadCache.get(found.thread.id);
+        const cached=cachedConversation(found.thread.id);
         if(cached){
           historyCursor=cached.nextCursor||null;$('older').classList.toggle('hidden',!historyCursor);
           const frag=document.createDocumentFragment();
@@ -2224,7 +2229,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     if(listFailureThread===selectedThread.id)showListFailure(null,'');
     $('messages').replaceChildren();$('live').replaceChildren();
     dirtyStreamNodes.clear();stickToBottom=true;updateJumpButton();
-    const cached=threadCache.get(selectedThread.id);
+    const cached=cachedConversation(selectedThread.id);
     historyCursor=cached?.nextCursor||null;
     $('older').classList.toggle('hidden',!historyCursor);
     if(cached){
@@ -2247,14 +2252,23 @@ dialog:focus,dialog:focus-visible{outline:none}
     try{
       const query=automatic?'?limit=3':older?'?limit='+initialHistoryLimit+'&cursor='+encodeURIComponent(historyCursor):'?limit='+initialHistoryLimit;
       const prefetched=(!older&&!automatic)?prefetchCache.get(id):null;
-      const data=(prefetched&&(await prefetched))||await api('/api/codex/threads/'+id+query);
+      const data=(prefetched&&(await prefetched))||await api(historyPath(id,query));
       if(version!==historyVersion||selectedThread?.id!==id)return;
-      if(!cliBridge()){
+      if(!cliBridge()||usesCodexQueue(id)){
         const waitingJobs=new Set();
+        if(usesCodexQueue(id)){
+          const waiting=codexWaiting(data);
+          if(!older||Array.isArray(data.queued_instructions)){
+            codexQueueSnapshot={threadId:id,epoch:machineEpoch,items:waiting};
+            renderQueuedInstructions();
+          }
+          for(const job of waiting)waitingJobs.add(job.id);
+        }
         for(const item of data.messages)if(item.id?.endsWith(':waiting'))waitingJobs.add(item.id.slice(0,-8));
         for(const [jid,job] of Object.entries(trackedJobs))if(job.status==='waiting'&&job.threadId===id&&job.machine===currentMachine)waitingJobs.add(jid);
         if(waitingJobs.size){
-          const hide=mid=>!!mid&&/:(user|waiting)$/.test(mid)&&waitingJobs.has(mid.replace(/:(user|waiting)$/,''));
+          const hide=mid=>mid&&(mid.startsWith('local:')?waitingJobs.has(mid.slice(6)):
+            /:(user|waiting)$/.test(mid)&&waitingJobs.has(mid.replace(/:(user|waiting)$/,'')));
           data.messages=data.messages.filter(item=>!hide(item.id));
           for(const node of [...$('messages').children])if(hide(node.dataset.messageId))node.remove();
           const cached=threadCache.get(id);if(cached)cached.messages=cached.messages.filter(item=>!hide(item.id));
@@ -2601,9 +2615,30 @@ dialog:focus,dialog:focus-visible{outline:none}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
   function submitBody(mode,request=pending){return JSON.stringify({text:request.text,confirmed:true,...(request.model?{model:request.model}:{}),...(request.continueFrom?{continue_from:request.continueFrom}:{}),mode})}
   // Shows an accepted submission in the conversation and starts tracking its job.
-  // His page keeps a queued message in the queue above the box (renderQueuedInstructions) and tracks every job;
-  // the CLI bridges list it in the conversation, so their page shows it there as 任务已收到，等待执行.
-  async function afterSubmit(data,request=pending){const inQueue=!cliBridge()&&data.status==='waiting';if(!cliBridge())trackJob(data.job_id,{threadId:data.thread_id||request.threadId,status:data.status,text:request.text,queuedAt:Date.now()});jobId=data.job_id;jobCursor=0;jobIsNew=request.kind==='new';jobThreadId=data.thread_id||request.threadId||null;jobProjectId=request.projectId||selectedProject?.id;sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');if(request.continueFrom){$('reply').value='';resizeReply()}if(jobIsNew){selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));$('threadTitle').textContent='新任务执行中';$('threadProject').textContent=request.projectName;$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open')}else{$('reply').value='';resizeReply();$('send').disabled=true}const live=$('live');live.replaceChildren();stickToBottom=true;if(jobIsNew)bubble('user',request.text,live,null,null,false,true);else if(!inQueue)rememberSent(jobThreadId,request.text,jobId);if(!inQueue){const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);statusNode.dataset.liveStatus='1';scrollToBottom(false);}if(!cliMode())$('jobStatus').textContent=agentName+' 正在执行…';pending=null;await pollJob();if(jobId)queueSync({jobs:true})}
+  // Desktop and Codex keep waiting replies at the composer until dispatch.
+  async function afterSubmit(data,request=pending){
+    const inQueue=data.status==='waiting'&&(!cliBridge()||usesCodexQueue(request.threadId));
+    jobId=data.job_id;jobCursor=0;jobIsNew=request.kind==='new';
+    jobThreadId=data.thread_id||request.threadId||null;jobProjectId=request.projectId||selectedProject?.id;
+    if(!cliBridge()||inQueue)trackJob(jobId,{threadId:jobThreadId,status:data.status,text:request.text,queuedAt:Date.now()});
+    sessionStorage.setItem('working996-job',jobId);sessionStorage.setItem('working996-job-new',String(jobIsNew));
+    sessionStorage.setItem('working996-job-thread',jobThreadId||'');sessionStorage.setItem('working996-job-project',jobProjectId||'');
+    if(request.continueFrom||!jobIsNew){$('reply').value='';resizeReply()}
+    if(jobIsNew){
+      selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));
+      $('threadTitle').textContent='新任务执行中';$('threadProject').textContent=request.projectName;
+      $('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open');
+    }else $('send').disabled=true;
+    const live=$('live');live.replaceChildren();stickToBottom=true;
+    if(jobIsNew)bubble('user',request.text,live,null,null,false,true);
+    else if(!inQueue)rememberSent(jobThreadId,request.text,jobId);
+    if(!inQueue){
+      const statusNode=bubble('system',data.status==='waiting'?'任务已收到，等待执行':'正在送达 '+agentName+'…',live,null,null,false,true);
+      statusNode.dataset.liveStatus='1';scrollToBottom(false);
+    }
+    if(!cliMode())$('jobStatus').textContent=agentName+' 正在执行…';
+    pending=null;await pollJob();if(jobId)queueSync({jobs:true});
+  }
   // CLI workspaces submit straight away: the box the user typed in is the review step, and errors show inline.
   // The request is taken out of pending before the POST, so a later submission cannot change or reuse it.
   // A reply belongs to the session it was written in; the new-task dialog is modal and belongs to none.
@@ -2644,8 +2679,8 @@ dialog:focus,dialog:focus-visible{outline:none}
     const threadId=data.thread_id||request.threadId||null;
     if(data.status==='steered'){if(threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,'steer:'+data.message_id,false);queueSync({projects:true});return}
     trackJob(data.job_id,{threadId,status:data.status,text:request.text,queuedAt:Date.now(),isNew:request.kind==='new',projectId:request.projectId||findThread(threadId)?.project.id});
-    // His page shows a queued message only in the queue above the box; the CLI bridges list it in the conversation.
-    if((cliBridge()||data.status!=='waiting')&&threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
+    // A waiting reply shown at the composer enters history when dispatched.
+    if((data.status!=='waiting'||(cliBridge()&&!usesCodexQueue(threadId)))&&threadId&&threadCache.has(threadId))rememberSent(threadId,request.text,data.job_id,false);
     queueSync({jobs:true,projects:true});
   }
   // A reply that failed after the user left its session: its text goes back into that session's box when it is opened again.
@@ -2669,23 +2704,72 @@ dialog:focus,dialog:focus-visible{outline:none}
   let trackedJobs={};try{trackedJobs=JSON.parse(sessionStorage.getItem('workanywhere-tracked-jobs')||'{}')}catch{}
   function saveTrackedJobs(){sessionStorage.setItem('workanywhere-tracked-jobs',JSON.stringify(trackedJobs));renderQueuedInstructions()}
   function trackJob(id,info){trackedJobs[id]={...trackedJobs[id],...info,machine:currentMachine};saveTrackedJobs()}
+  function usesCodexQueue(id){
+    if(!id||!cliBridge())return false;
+    if(selectedThread?.id===id)return (selectedThread.provider||selectedProject?.provider)==='codex';
+    const found=findThread(id);
+    return (found?.thread.provider||found?.project.provider)==='codex';
+  }
+  function historyPath(id,query){
+    return '/api/codex/threads/'+id+query+(usesCodexQueue(id)?'&queue=separate':'');
+  }
+  function codexWaiting(data){
+    if(Array.isArray(data.queued_instructions))return data.queued_instructions.map(j=>({id:j.id,text:j.preview}));
+    // Older bridges append one user row and one waiting marker per queued instruction.
+    const texts=new Map(data.messages.filter(m=>m.role==='user').map(m=>[m.id,m.text]));
+    return data.messages.filter(m=>m.role==='system'&&m.id?.endsWith(':waiting')).map(m=>{
+      const id=m.id.slice(0,-8);return {id,text:texts.get(id+':user')||''};
+    });
+  }
+  function withoutWaitingCopies(messages,items){
+    if(!items.length)return messages;
+    const ids=new Set(items.flatMap(({id})=>[id+':user',id+':waiting','local:'+id]));
+    return messages.filter(m=>!ids.has(m.id));
+  }
+  function cachedConversation(id){
+    const entry=threadCache.get(id);
+    // Saved history from earlier versions can still contain the bridge's waiting placeholders.
+    if(entry&&usesCodexQueue(id))entry.messages=withoutWaitingCopies(entry.messages,codexWaiting(entry));
+    return entry;
+  }
+  // Other browsers' queued replies come from the session's history response. Only this tab's sends need job polling.
+  let codexQueueSnapshot=null;
+  function composerQueue(codex){
+    const own=Object.entries(trackedJobs).filter(([,j])=>j.status==='waiting'&&j.threadId===selectedThread?.id&&j.machine===currentMachine)
+      .sort((a,b)=>(a[1].queuedAt||0)-(b[1].queuedAt||0));
+    if(!codex||codexQueueSnapshot?.epoch!==machineEpoch||codexQueueSnapshot.threadId!==selectedThread.id)return own;
+    const pending=new Map(own),items=[];
+    for(const {id,text} of codexQueueSnapshot.items){
+      const tracked=trackedJobs[id];
+      if(tracked&&tracked.threadId===selectedThread.id&&tracked.machine===currentMachine&&tracked.status&&tracked.status!=='waiting')continue;
+      items.push([id,pending.get(id)||{threadId:selectedThread.id,text}]);pending.delete(id);
+    }
+    return [...items,...pending];
+  }
   function renderQueuedInstructions(){
     const wrap=$('queuedInstructions');if(!wrap)return;
-    // The CLI bridges list queued messages in the conversation (任务已收到，等待执行) and have no /jobs/<id>/cancel or /run;
-    // ■ 停止 takes them back into the box there.
-    const items=cliBridge()?[]:Object.entries(trackedJobs).filter(([,job])=>job.status==='waiting'&&job.threadId===selectedThread?.id&&job.machine===currentMachine).sort((a,b)=>(a[1].queuedAt||0)-(b[1].queuedAt||0));
+    const codex=usesCodexQueue(selectedThread?.id);
+    const items=cliBridge()&&!codex?[]:composerQueue(codex);
+    // Repeated syncs of the same waiting jobs should not re-announce the live region.
+    if(codex){
+      const key=JSON.stringify(items.map(([id,job])=>[id,job.text]));
+      if(key===wrap.dataset.queueKey)return;
+      wrap.dataset.queueKey=key;
+    }else if(wrap.dataset)delete wrap.dataset.queueKey;
     wrap.replaceChildren();wrap.classList.toggle('hidden',!items.length);
     items.forEach(([id,job],index)=>{
       const card=document.createElement('div');card.className='queued-instruction';
-      const label=document.createElement('span');label.className='queued-instruction-label';label.textContent='排队 '+(index+1);
+      const label=document.createElement('span');label.className='queued-instruction-label';label.textContent=codex&&items.length===1?'排队中':'排队 '+(index+1);
       const text=document.createElement('div');text.className='queued-instruction-text';text.textContent=job.text||threadCache.get(job.threadId)?.messages.find(item=>item.id==='local:'+id)?.text||'等待执行';
+      card.append(label,text);wrap.append(card);
+      if(codex){text.title=text.textContent;return}
       const actions=document.createElement('span');actions.className='queue-actions';
       for(const [action,title,path] of [['run','立即执行','M5 12h14M13 6l6 6-6 6'],['cancel','取消排队','M6 6l12 12M18 6L6 18']]){
         const button=document.createElement('button');button.type='button';button.title=title;button.setAttribute('aria-label',title);button.disabled=Boolean(job.actionPending);
         button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>';
         button.onclick=()=>void actOnQueuedJob(id,action);actions.append(button);
       }
-      card.append(label,text,actions);wrap.append(card);
+      card.append(actions);
     });
   }
   async function actOnQueuedJob(id,action){
@@ -2727,7 +2811,12 @@ dialog:focus,dialog:focus-visible{outline:none}
         else if(pendingNewJobId===id&&!selectedThread&&data.status!=='failed'){queueSync({projects:true,jobs:true});continue;}
       }
       // Queued text stays only in the queue; load its real message after dispatch.
-      if(info.status==='waiting'&&data.status!=='waiting'&&info.machine===currentMachine&&selectedThread?.id===info.threadId)queueSync({history:true});
+      if(info.status==='waiting'&&data.status!=='waiting'&&info.machine===currentMachine&&selectedThread?.id===info.threadId){
+        if(codexQueueSnapshot?.threadId===info.threadId&&codexQueueSnapshot.epoch===machineEpoch)
+          codexQueueSnapshot.items=codexQueueSnapshot.items.filter(job=>job.id!==id);
+        queueSync({history:true});
+      }
+      if(data.status==='waiting'&&!info.text&&info.machine===currentMachine&&usesCodexQueue(info.threadId))info.text=data.draft_text||data.input_text;
       info.status=data.status;saveTrackedJobs();
       if(!['delivered','completed','failed','cancelled'].includes(data.status))continue;
       delete trackedJobs[id];saveTrackedJobs();
@@ -2837,7 +2926,7 @@ dialog:focus,dialog:focus-visible{outline:none}
     };
     stream.onopen=syncOnConnect;
     stream.addEventListener('ready',syncOnConnect);
-    stream.addEventListener('changes',event=>{if(eventStream!==stream)return;const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}queueSync(changes)});
+    stream.addEventListener('changes',event=>{if(eventStream!==stream)return;const changes=JSON.parse(event.data);if(changes.offline){streamNeedCatchup=true;$('threadProject').textContent='暂时未同步，等待重新连接';return}if(changes.jobs&&usesCodexQueue(id))changes.history=true;queueSync(changes)});
     stream.addEventListener('stream',event=>{if(eventStream!==stream)return;handleStreamEvent(JSON.parse(event.data))});
     stream.onerror=()=>{if(eventStream===stream){streamNeedCatchup=true;$('threadProject').textContent='连接恢复后会自动更新';refreshLoginState()}};
   }
