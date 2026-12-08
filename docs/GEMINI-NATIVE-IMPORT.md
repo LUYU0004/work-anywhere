@@ -24,6 +24,7 @@
 ## 验证
 
 - 实际桌面记录：27 步与 2,339 步原生导入校验通过，分别约 2.1 秒和 24.2 秒；只做隔离准备，没有创建用户可见会话。
+- 218 的实际桌面记录也通过原生导入校验，20 步、1.6 秒，同样没有发布测试会话。
 - `scripts/probe_gemini_native_import.py --run`：在临时 HOME 内进行四次真实模型调用。先读随机口令文件并删除文件，再完整导入，网页仍能回忆原工具结果；CLI 续聊后回网页，两种口令均保留，历史工具调用可见，原桌面数据库不变。通过，用时 33.7 秒。探针会消耗模型额度，默认不运行。
 - 合并当前线上权限审批与通知版本后，181 项后端测试通过；后续两处边界修正的定向测试也通过。自动测试覆盖 WAL、原始上下文一致性、目标冲突与索引失败回滚、停止/缺失源、旧接续保留、失败不降级、第一次提示使用导入原生 ID，以及日志重写后的工具历史。
 - 浏览器回归已通过，包括现有权限审批与手机通知。覆盖手机和电脑上普通复用、显式完整导入、空输入保护、运行中的桌面记录禁止接续，以及原有发送流程。
@@ -33,5 +34,13 @@
 必须一并安装 `services/bridge/gemini_import.py`、`claude_bridge.py`、`native_sessions.py`。仅在桥接运行及排队任务全部结束后重启。页面仅发布 `apps/mobile/index.html`；云端 API 不在本次修改范围。
 
 本次基于发布前核实的线上版本合并，保留权限审批、手机通知等已上线功能。主工作目录其他未提交修改保持原样。
+
+### 本次部署记录
+
+- 线上基线为 `bcdd2ce`，已核对手机 HTML 与两台机器桥接文件的哈希。代码提交为 `3a6c801`、`6332f9a`，独立分支 `fix-gemini-native-import`；主目录未合并，后续发布应包含此分支。
+- 云端页面已发布，SHA256 `8e4868bd9749c91484f041f7382d761ac42bf4fa3e4a02e5a149e0b0fd09d513`。备份 `/opt/voice-ide-backups/jonty-20261208T125338-06236a`；发布前后 `/login` 均为 200，只发布 HTML。
+- 218 于 12:54 完成更新并通过鉴权接口检查，6 条桌面 Gemini 记录已显示完整导入能力。代码和状态备份：`~/.local/share/workanywhere/backup-20261208-125402-gemini-6332f9a/`。
+- 217 当前还有本轮任务，尚未重启。`workanywhere-native-import-6332f9a.service` 已启动，连续两次空闲检查后部署，最多等待三小时；若期间线上代码被其他发布改变则中止覆盖。日志：`journalctl --user -u workanywhere-native-import-6332f9a.service --no-pager`。
+- 两台机器的暂存文件及部署脚本位于 `~/.local/share/workanywhere/deploy-native-import-6332f9a/`；会备份三个变动模块和状态，健康检查失败恢复原代码。217 的通用空闲部署助手增加了对新模块的条件安装，原助手备份在上述目录的 `deploy-bridge-when-idle.sh.before`。
 
 来源：[官方恢复与导入说明](https://antigravity.google/docs/cli/commands/resume/#importing-from-the-antigravity-app)、[官方更新日志中的 ACP session/fork](https://antigravity.google/docs/changelog/)。
