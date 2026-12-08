@@ -116,6 +116,14 @@ class MachineRoutingTests(unittest.TestCase):
         status, text = self.call(path, payload, user)
         return status, json.loads(text)
 
+    def test_a_body_that_is_not_an_object_is_400(self):
+        project = '0f6c7d9e-1a2b-4c3d-8e9f-0a1b2c3d4e5f'
+        for path in (f'/api/codex/threads/{THREAD}/turns', f'/api/codex/projects/{project}/threads', '/api/codex/quick-chat',
+                     f'/api/codex/threads/{THREAD}/approvals/a1', '/api/codex/relays', '/api/codex/archive'):
+            for body in ([1], 'text', 3):
+                self.assertEqual(self.call(path, body)[0], 400, (path, body))
+        self.assertEqual(self.b217.bodies, [], 'nothing reached the machine')
+
     def test_old_format_is_one_machine_called_default(self):
         self.use({'solo': {'bridge_port': self.b217.port, 'bridge_token_file': str(self.token217)}})
         status, data = self.call_json('/api/codex/projects', user='solo')

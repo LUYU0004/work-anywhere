@@ -644,7 +644,7 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
                 if length < 1 or length > 34000:
                     raise ValueError("Invalid length")
                 payload = json.loads(self.rfile.read(length))
-                if payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
+                if not isinstance(payload, dict) or payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
                     raise ValueError("Confirmation required")
             except (ValueError, TypeError):
                 return self.send_json(400, {"error": "Invalid task"})
