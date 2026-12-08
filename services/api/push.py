@@ -244,25 +244,27 @@ class Notifier:
     """Every POLL_SECONDS, for each login with a subscription: read its machines (and the devices they relay), turn
     changes into notices, queue them for each device and ping it."""
 
-    def __init__(self, store, vapid, machines_for, fetch, urlopen=urllib.request.urlopen, sleep=time.sleep):
+    def __init__(self, store, vapid, machines_for, fetch, urlopen=urllib.request.urlopen, sleep=time.sleep, *, names_for=None):
         self.store, self.vapid, self.machines_for, self.fetch = store, vapid, machines_for, fetch
         self.urlopen, self.sleep = urlopen, sleep
+        self.names_for = names_for
         self.seen = {}  # login -> {session key: info}
 
     def look(self, login):
         found = {}
+        names = self.names_for(login) if self.names_for else {}
         for machine in self.machines_for(login):
             code, listing = self.fetch(machine, "/projects")
             if code != 200 or not isinstance(listing, dict):
                 return None  # a machine that did not answer: compare again once all have
-            found.update(sessions(listing, machine["id"], machine["label"]))
+            found.update(sessions(listing, machine["id"], names.get(machine["id"], machine["label"])))
             for relay in listing.get("relays") or []:
                 if isinstance(relay, dict) and isinstance(relay.get("id"), str):
                     relayed = {**machine, "id": machine["id"] + "/" + relay["id"], "label": str(relay.get("label") or relay["id"]),
                                "base": machine["base"] + "/relay/" + relay["id"]}
                     code, inner = self.fetch(relayed, "/projects")
                     if code == 200 and isinstance(inner, dict):
-                        found.update(sessions(inner, relayed["id"], relayed["label"]))
+                        found.update(sessions(inner, relayed["id"], names.get(relayed["id"], relayed["label"])))
         return found
 
     def poll(self):
