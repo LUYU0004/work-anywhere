@@ -253,6 +253,10 @@ def prepare(binary, item, home, web_thread_id, cancelled=lambda: False, on_proce
                 client.close()
             (store / 'antigravity-oauth-token').unlink(missing_ok=True)
         check()
+        with closing(read_db(source / 'conversation_summaries.db')) as current_index:
+            current = current_index.execute('SELECT status,not_fully_idle FROM conversation_summaries WHERE conversation_id=?', (native_id,)).fetchone()
+            if not current or current[0] != 'CASCADE_RUN_STATUS_IDLE' or current[1]:
+                raise RuntimeError('桌面会话在导入期间开始运行，请等待结束后重试')
         if stamp(source_db) != before:
             # SQLite checkpoints can change file stamps without changing a single turn.
             # Compare committed records, rather than rejecting an unchanged WAL snapshot.

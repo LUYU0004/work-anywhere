@@ -634,6 +634,15 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(command[command.index('--conversation') + 1], native_id)
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
         self.assertEqual(b.STATE['threads'][new['thread_id']]['native_id'], native_id)
+        Path(b.STATE['threads'][new['thread_id']]['native_path']).unlink()
+        with patch.object(b.subprocess, 'Popen') as launch:
+            retry = b.post_turn(new['thread_id'], {'text': 'try missing record', 'confirmed': True})
+            b.execute(b.STATE['jobs'][retry['job_id']])
+            launch.assert_not_called()
+        self.assertIn('回到桌面原会话', b.STATE['jobs'][retry['job_id']]['error'])
+        fresh = b.post_turn(None, {'text': 'reimport', 'confirmed': True, 'continue_from': 'desk-1'},
+                            {'provider': 'gemini', 'root': str(b.ROOT)})
+        self.assertNotEqual(fresh['thread_id'], new['thread_id'], 'missing imports can be replaced from the original')
 
     def test_a_desktop_gemini_conversation_running_in_the_app_is_not_continued_on_the_web(self):
         # Two agents must not work in the same folder at once.

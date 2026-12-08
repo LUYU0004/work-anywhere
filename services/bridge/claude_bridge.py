@@ -312,6 +312,7 @@ def latest_gemini_continuation(source, native_only=False):
                   if item.get('continued_from') == source['id'] and item.get('provider') == 'gemini'
                   and not item.get('desktop_only') and item.get('cwd') == source.get('cwd') and not thread_gone(item)
                   and (not native_only or item.get('native_import_source') or item.get('gemini_import'))
+                  and (not item.get('gemini_import') or item['id'] in pending or Path(item.get('native_path', '')).is_file())
                   and (item.get('resumable') or item['id'] in pending or item.get('native_import_source'))]
     return max(candidates, key=lambda item: item.get('updated_at', 0), default=None)
 
@@ -888,7 +889,7 @@ def execute(job):
                 RUNNING.pop(job['id'], None)
         if provider == 'gemini' and item.get('gemini_import') and (not resume or not (
                 native_sessions.HOME / '.gemini' / native_sessions.GEMINI_CLI_STORE / 'conversations' / (native_id + '.db')).is_file()):
-            raise RuntimeError('已导入的 Gemini 原生记录缺失，请重新完整导入；没有新开空白会话')
+            raise RuntimeError('已导入的 Gemini 原生记录缺失，请回到桌面原会话重新发送以完整导入')
         if job.get('cancel_requested'):
             raise RuntimeError('已停止')
         if provider == 'codex':
