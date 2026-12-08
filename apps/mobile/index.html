@@ -739,27 +739,39 @@ dialog:focus,dialog:focus-visible{outline:none}
 #cliResumeDialog{width:min(92vw,520px)}#cliResumeDialog p{line-height:1.6}
 #cliResumeCommand{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:16px;line-height:1.5;min-height:120px;resize:vertical}
 #cliResumeStatus:empty{display:none}
-/* Home quick-chat composer (own account, no project binding). */
-.quick-chat-wrap{flex:none;padding:6px 12px 2px;background:transparent}
-.quick-chat-wrap .compose-error{margin:0 0 6px;padding:8px 12px;border-radius:14px}
-.quick-composer{border-radius:22px}
-#quickReply{flex:none;min-width:0;width:100%;height:68px;min-height:68px;max-height:120px;resize:none;border:0;border-radius:22px 22px 0 0;background:transparent;padding:10px 14px 4px;line-height:20px;font-size:14px;overflow-y:auto}
-.quick-compose-actions{justify-content:flex-start!important;gap:6px!important;padding:2px 6px 6px 10px!important}
-.quick-compose-actions .model-picker{height:36px;align-items:center}
-.quick-compose-actions #quickModelButton{display:inline-flex;align-items:center;gap:5px;height:36px;min-height:36px;max-width:132px;padding:0 4px 0 0!important;font-size:12px;line-height:20px}
-.quick-compose-actions #quickUsage{height:36px;align-items:center;gap:4px;margin:0}
-.quick-compose-actions #quickUsage .weekly-ring{width:26px;height:26px}
-.quick-compose-actions #quickUsage .weekly-ring:before{inset:3px}
-.quick-compose-actions #quickUsage .weekly-ring span{font-size:10px}
-.quick-compose-actions #quickClear{display:inline-flex;align-items:center;justify-content:center;height:36px;min-height:36px;padding:0 4px;border:0;font-size:12px;flex:none;white-space:nowrap}
+/* Home quick-chat composer: identical look & geometry to the chat .composer. */
+.quick-chat-wrap{flex:none;padding:6px 16px 4px;background:transparent}
+.quick-chat-wrap .compose-error{margin:0 0 8px;padding:10px 14px;border-radius:16px}
+.quick-composer{border-radius:28px}
+#quickReply{flex:none;min-width:0;width:100%;height:44px;min-height:44px;max-height:132px;resize:none;border:0;border-radius:28px 28px 0 0;background:transparent;padding:12px 22px 8px;line-height:24px;font-size:16px;overflow-y:auto}
+.quick-compose-actions{justify-content:flex-start!important;gap:8px!important;padding:2px 8px 8px 14px!important}
+.quick-compose-actions .model-picker{height:40px;align-items:center}
+.quick-compose-actions #quickModelButton{display:inline-flex;align-items:center;gap:5px;height:40px;min-height:40px;max-width:128px;padding:0!important;font-size:13px;line-height:20px}
+.quick-compose-actions #quickUsage{height:40px;align-items:center;gap:6px;margin:0}
+.quick-compose-actions #quickClear{display:inline-flex;align-items:center;justify-content:center;height:40px;min-height:40px;padding:0;border:0;font-size:13px;flex:none;white-space:nowrap}
 .quick-compose-actions #quickClear:hover,.quick-compose-actions #quickClear:active{background:transparent;transform:none;color:var(--accent)}
-.quick-compose-actions #quickSend{display:inline-flex;align-items:center;justify-content:center;height:36px;min-height:36px;padding:0 14px;font-size:13px;flex:none;white-space:nowrap}
+.quick-compose-actions #quickSend{display:inline-flex;align-items:center;justify-content:center;height:40px;min-height:40px;padding:0 16px;font-size:13px;flex:none;white-space:nowrap}
 .quick-compose-actions .compose-spacer{display:block!important;flex:1 1 0;min-width:0}
 .quick-compose-actions .model-caret{width:8px;height:8px}
 html[data-theme="orange"] .quick-compose-actions #quickSend{background:#3d3531;color:#fff8ef;border-color:#3d3531;box-shadow:0 2px 5px #30271f18}
 html[data-theme="orange"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="orange"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{background:#51443c;border-color:#51443c}
 html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#302925}
-@media(max-width:700px){#quickReply{font-size:16px}.quick-compose-actions #quickModelButton{max-width:160px}}
+@media(max-width:700px){.quick-chat-wrap{padding:6px 10px 4px}.quick-compose-actions #quickModelButton{max-width:160px}}
+/* Homepage recent sessions section (#recentTasks), matching #completedTasks. */
+#recentTasks{margin:0 4px var(--section-gap);padding:7px 6px 5px;border:0;border-radius:14px;box-shadow:none;background:color-mix(in srgb,var(--ink) 5%,var(--sidebar-bg))}
+#recentTasks .activity-heading{display:flex;align-items:center;gap:7px;padding:0 6px 4px;margin:0;font-size:12px;font-weight:600;color:var(--ink-2);line-height:18px}
+#recentTasks .activity-heading:before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--muted)}
+#recentTasks .thread{margin:0;padding:5px 8px;min-height:44px;border-radius:11px;line-height:1.3;background:transparent;border-color:transparent;box-shadow:none}
+:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #recentTasks .thread:hover{background:var(--surface-hover)}
+#recentTasks .thread.active{background:var(--surface-strong);border-color:transparent}
+#recentTasks .thread-name{row-gap:1px}
+#recentTasks .thread-project{font-size:10px;line-height:14px}
+#recentTasks .done-dot{display:none}
+html[data-theme="classic"] #recentTasks{background:#e6e9e2}
+html[data-theme="classic"] #recentTasks .activity-heading{color:#505e49}
+html[data-theme="orange"] #recentTasks{background:#e3ddd3;box-shadow:none}
+html[data-theme="orange"] #recentTasks .activity-heading{color:#686056}
+html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#753f2e}
 </style>
 </head>
 <body>
@@ -778,7 +790,7 @@ html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#3
     <div id="quickChatWrap" class="quick-chat-wrap">
       <div id="quickChatError" class="compose-error hidden" role="alert"></div>
       <div class="composer quick-composer">
-        <textarea id="quickReply" rows="3" aria-label="纯对话（不走项目）" placeholder="随便聊聊（不走项目）…"></textarea>
+        <textarea id="quickReply" rows="1" aria-label="纯对话（不走项目）" placeholder="随便聊聊（不走项目）…"></textarea>
         <div class="compose-actions quick-compose-actions">
           <div class="model-picker">
             <button id="quickModelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="quickModelOptions" title="切换模型"><span id="quickModelIcon" class="model-button-icon" aria-hidden="true"></span><span id="quickModelLabel" class="model-button-label">读取模型…</span><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -1940,9 +1952,13 @@ html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#3
     $('runningSummary').setAttribute('aria-label','最近会话'+(running.length?'，'+running.length+' 个任务正在运行':'')+(notices.length?'，'+notices.length+' 个会话有新消息':''));
     $('notificationCount').textContent=notices.length>99?'99+':String(notices.length);$('notificationCount').classList.toggle('hidden',!notices.length);$('runningSummary').classList.toggle('has-unread',notices.length>0);
     if(query)renderSearchResults(fragment,query);
-    else for(const [title,items,id] of [['正在运行',running,'runningTasks'],['未读消息',done,'completedTasks']]){
-      if(!items.length&&id!=='runningTasks')continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=(id==='runningTasks'?'运行中':title)+' · '+items.length;section.append(head);
-      for(const {project,thread} of items)section.append(threadButton(project,thread,true));fragment.append(section);
+    else{
+      const listedIds=new Set([...running,...done].map(({thread})=>thread.id));
+      const recent=[...new Map(entries.filter(({thread})=>!listedIds.has(thread.id)).map(e=>[e.thread.id,e])).values()].sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread)).slice(0,5);
+      for(const [title,items,id] of [['正在运行',running,'runningTasks'],['未读消息',done,'completedTasks'],['近期会话',recent,'recentTasks']]){
+        if(!items.length&&id!=='runningTasks')continue;const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id=id;head.className='activity-heading';head.textContent=(id==='runningTasks'?'运行中':title)+' · '+items.length;section.append(head);
+        for(const {project,thread} of items)section.append(threadButton(project,thread,true,false,id==='recentTasks'?lastMessageTime(thread):activityTime(thread)));fragment.append(section);
+      }
     }
     const {listed,archived}=query?{listed:[],archived:[]}:splitProjects(cliMode()?folderProjects(visibleProjects()):visibleProjects());
     fragment.append(...listed.map(projectGroup));
@@ -2462,7 +2478,7 @@ html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#3
   }
   let recentTimes='';
   function renderActivityPopup(onlyTimes=false){
-    const entries=[...new Map(visibleThreadEntries().map(entry=>[entry.thread.id,entry])).values()];
+    const entries=[...new Map(visibleThreadEntries().filter(({project,thread})=>!thread.plain_chat&&!project?.plain_chat).map(entry=>[entry.thread.id,entry])).values()];
     entries.sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread));
     const items=entries.filter(({thread},index)=>index<10||isRunning(thread)||hasThreadNotice(thread.id)||formNotices[machineKey('form:'+thread.id)]);
     const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread)]));
@@ -3213,7 +3229,7 @@ html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#3
     try{
       const body={text,confirmed:true,mode:'immediate',provider,...(model?{model}:{})};
       const data=await api('/api/codex/quick-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-      $('quickReply').value='';
+      $('quickReply').value='';resizeQuickReply();
       await afterSubmit(data,{kind:'new',projectName:'普通对话',text,model});
     }catch(error){
       if(error.status===404)quickChatError('本机桥接尚未重启生效，请重启一次桥接后再发无项目纯对话。');
@@ -3231,9 +3247,10 @@ html[data-theme="orange"] .quick-compose-actions #quickSend:active{background:#3
   });
   $('quickModelMenu').addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeQuickModelMenu(true)}});
   document.addEventListener('pointerdown',event=>{if(quickModelMenuOpen()&&!event.target.closest('#quickChatWrap .model-picker,#quickUsage'))closeQuickModelMenu(false)});
-  $('quickClear').onclick=()=>{quickChatError('');$('quickReply').value='';$('quickReply').focus()};
+  function resizeQuickReply(){const box=$('quickReply');box.style.height='44px';box.style.height=Math.min(132,Math.max(44,box.scrollHeight))+'px'}
+  $('quickClear').onclick=()=>{quickChatError('');$('quickReply').value='';resizeQuickReply();$('quickReply').focus()};
   $('quickSend').onclick=()=>void sendQuickChat();
-  $('quickReply').addEventListener('input',()=>quickChatError(''));
+  $('quickReply').addEventListener('input',()=>{quickChatError('');resizeQuickReply()});
   $('quickReply').addEventListener('keydown',event=>{if(isSendKey(event)){event.preventDefault();if($('quickReply').value.trim())void sendQuickChat()}});
   syncQuickModelUI();
   void loadModels();
