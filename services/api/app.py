@@ -5,6 +5,7 @@ import json
 import html
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -14,6 +15,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from machine_names import MachineNames
 from project_archive import ArchiveFull, ArchiveStore
 from push import Notifier, PushMixin, PushStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
@@ -111,6 +113,7 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
     archive_store = ArchiveStore(PREFERENCES)
+    machine_names = MachineNames(PREFERENCES)
     # Phone notifications: each login's devices, and the key the push services check (made on first use).
     push_store = PushStore(PREFERENCES / "push")
     push_key_path = PREFERENCES / "push" / "vapid.json"
@@ -165,8 +168,46 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
     def machine_list(self, machines):
         """The configured machines, then the devices they relay."""
         login = self.workspace()[0]
-        return machine_listing(machines) + [{"id": m["id"] + "/" + r["id"], "label": r["label"]}
+        listed = machine_listing(machines) + [{"id": m["id"] + "/" + r["id"], "label": r["label"]}
                                             for m in machines for r in RELAYED.get((login, m["id"]), [])]
+
+        names = self.machine_names.get(login)
+        for machine in listed:
+            if machine["id"] in names:
+                machine["default_label"] = machine["label"]
+                machine["label"] = names[machine["id"]]
+        return listed
+
+    def rename_machine(self):
+        if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+            return self.send_json(403, {"error": "Invalid origin"})
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.send_json(415, {"error": "JSON required"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 2048:
+                raise ValueError()
+            label = json.loads(self.rfile.read(length))["label"]
+            if not isinstance(label, str):
+                raise ValueError()
+            label = label.strip()
+            if len(label) > 32 or (label and not label.isprintable()):
+                raise ValueError()
+        except (KeyError, ValueError, TypeError):
+            return self.send_json(400, {"error": "名称最多 32 个字符，请使用单行文字"})
+
+        machine, machines, error = self.machine_target()
+        if error:
+            return self.send_json(*error)
+        login = self.workspace()[0]
+        item = next((m for m in self.machine_list(machines) if m["id"] == machine["id"]), None)
+        if item is None:
+            return self.send_json(404, {"error": "设备列表已更新，请刷新后重新选择"})
+        try:
+            self.machine_names.set(login, item["id"], "" if label == item.get("default_label", item["label"]) else label)
+        except (OSError, sqlite3.Error):
+            return self.send_json(503, {"error": "名称暂时无法保存，请重试"})
+        return self.send_json(200, {"machines": self.machine_list(machines)})
 
     def bridge_request(self, path, payload=None, *, with_machines=False):
         machine, machines, error = self.machine_target()
@@ -487,6 +528,8 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
             return
         if self.meeting_post(path, self.dispatch_meeting):
             return
+        if path == "/api/codex/machine-name":
+            return self.rename_machine()
         if path == "/api/codex/archive":
             return self.archive_project()
         if path == "/api/codex/projects":
@@ -685,7 +728,7 @@ def push_fetch(machine, path):
 
 if __name__ == "__main__":
     try:
-        notifier = Notifier(Handler.push_store, Handler.push_vapid(), push_machines, push_fetch)
+        notifier = Notifier(Handler.push_store, Handler.push_vapid(), push_machines, push_fetch, names_for=Handler.machine_names.get)
         threading.Thread(target=notifier.run, daemon=True).start()
     except OSError as error:  # the API works on without phone notifications
         print("push notifications off:", error, file=sys.stderr)
