@@ -643,7 +643,7 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
                     if not isinstance(title, str) or len(title.strip()) > 80 or re.search(r"[\x00-\x1f\x7f]", title):
                         return self.send_json(400, {"error": "会话名称最多 80 字，且只能一行"})
                     payload = {"title": title.strip(), **{key: payload[key] for key in ("model", "permission") if key in payload}}
-                elif payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
+                elif not isinstance(payload, dict) or payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
                     raise ValueError("Confirmation required")
             except (ValueError, TypeError):
                 return self.send_json(400, {"error": "Invalid task"})

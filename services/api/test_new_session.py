@@ -110,7 +110,7 @@ class NewSessionTests(unittest.TestCase):
     def test_tasks_and_other_routes_keep_their_checks(self):
         # With text a create is a task, confirmed as before; a reply and a quick chat always need their text.
         path = f"/api/codex/projects/{PROJECT}/threads"
-        for target, payload in ((path, {"text": "first task"}), (path, {"title": "名称", "text": 7, "confirmed": True}), (path, {}),
+        for target, payload in ((path, {"text": "first task"}), (path, {"title": "名称", "text": 7, "confirmed": True}), (path, {}), (path, []),
                                 (f"/api/codex/threads/{THREAD}/turns", {"title": "名称"}), ("/api/codex/quick-chat", {"title": "名称"})):
             self.assertEqual(self.post(target, payload), (400, {"error": "Invalid task"}), (target, payload))
         self.assertEqual(FakeBridge.seen, [])
