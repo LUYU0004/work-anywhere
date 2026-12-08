@@ -35,4 +35,14 @@
 
 云端仅发布已提交的 `apps/mobile/index.html`。217/218 只替换 `claude_bridge.py`，另外两份 Gemini 模块哈希已与运行版本核对一致。`scripts/deploy_bridge_patch_when_idle.py` 在独立用户服务中运行，等待连续两次没有网页运行/排队任务后备份并更新；如果运行代码被其他发布改变则停止覆盖。健康检查失败恢复代码，保留最新任务状态。
 
-发布结果、备份路径与 217 的空闲更新状态在实际发布后补记。
+### 2026-12-08 17:45 发布记录
+
+- 功能提交：`14397b3`；发布集成版：`c03b6a6`，已推送 `main` 和 `improve-cli-mobile-controls`。集成版包含管理员随后提交的 `e70616f`（去掉运行状态的 15 秒延迟），没有覆盖该更新。
+- 云端只更新 HTML，SHA256 `68491fe97dc6811226e511106135d884990535bb47637123de538ebdeeb99662`，发布后再次读取哈希与提交文件一致。API 哈希仍为 `6b85e62960645ba535aaad5a744fb70549d13fb679ecb36bbdf349ede47e38b1`。`/login` 发布前后均返回 200。
+- 云端备份：`/opt/voice-ide-backups/jonty-20261208T174500-45a128/`。
+- 218 已于 17:43:16 更新并通过鉴权健康检查，30 条会话均报告重命名、取消排队能力，6 条 Gemini 桌面记录仍报告完整导入能力。桥接 SHA256 为 `b91018be25d1296454304151fe9647c6fbd887433a0cc9ae1cf0252c882b160a`。
+- 218 代码及状态备份：`~/.local/share/workanywhere/backup-20261208-174315-cli-controls-14397b38/`。
+- 217 在 17:45 的检查中仍有 1 条网页任务运行、没有排队任务；桥接尚未替换，新能力暂未启用。`workanywhere-cli-controls-14397b3.service` 正在等待空闲，连续两次空闲检查后才更新，最多等待三小时；运行代码若发生其他变化会停止覆盖。
+- 两台机器的暂存目录：`~/.local/share/workanywhere/deploy-cli-controls-14397b3/`。完成后写入 `result.json`，包含实际备份路径；查看日志用 `journalctl --user -u workanywhere-cli-controls-14397b3.service --no-pager`。
+- 回滚只恢复备份中的代码并在空闲时重启桥接；不要用旧 `state.json` 覆盖已有的新任务。云端使用上述备份中的 HTML 通过发布通道恢复。
+
