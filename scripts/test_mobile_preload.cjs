@@ -72,6 +72,11 @@ async function switchingBack(browser){
  }finally{await context.close()}
 }
 
+// KNOWN BUG (found 2026-12-09, not fixed here): since 489c948 refreshModelPicker calls syncQuickModelUI, which reads the
+// const quickProvider declared further down the script. hydrateFromCache runs before that line, so at every reload with a
+// cached list it throws (ReferenceError, swallowed by its catch) after selecting the session but before showing it: the
+// conversation is not shown from the cache and its history is not requested until the list arrives. This scenario fails
+// until the page is fixed.
 async function reopening(browser){
  const {context,page,server,errors}=await start(browser,[thread(1),thread(2)]);
  try{
@@ -80,6 +85,8 @@ async function reopening(browser){
   const release=server.hold(e=>e.path==='/api/codex/projects'),from=server.log.length;
   try{
    await page.reload();
+   // The reopened conversation shows from the page's cache at once (the admin's SWR start, 1601584), the list still loading.
+   await page.waitForSelector(`#shell.chat-open [data-message-id="m-${tid(1)}"]`,{timeout:2000}).catch(()=>assert.fail('the reopened conversation shows from the cache while the list is still loading'));
    await until(()=>server.threadRequests(tid(1),from).length>0,'the session request while the list is still loading');
    assert(server.log.slice(from).some(e=>e.path==='/api/codex/projects'),'the list was requested too');
   }finally{release()}
@@ -348,15 +355,14 @@ async function withoutIndexedDb(browser){
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
-  await switchingBack(browser);
-  await reopening(browser);
-  await localCache(browser);
-  await withoutIndexedDb(browser);
-  await hangingIndexedDb(browser);
-  await backgroundPrefetch(browser);
-  await twoMachines(browser);
-  await staleCacheGap(browser,'codex');
-  await staleCacheGap(browser,'multi');
+  // Every scenario runs, so a failing one (reopening: the known bug above) does not hide the others.
+  const failures=[];
+  for(const [name,run] of [['switching back',switchingBack],['reopening',reopening],['local cache',localCache],['without IndexedDB',withoutIndexedDb],
+   ['hanging IndexedDB',hangingIndexedDb],['background prefetch',backgroundPrefetch],['two machines',twoMachines],
+   ['stale cache gap (codex)',b=>staleCacheGap(b,'codex')],['stale cache gap (multi)',b=>staleCacheGap(b,'multi')]]){
+   try{await run(browser)}catch(error){failures.push(name+': '+(error.stack||error));console.error('FAIL '+name+': '+error.message)}
+  }
+  if(failures.length)throw new Error(failures.length+' scenario(s) failed:\n'+failures.join('\n'));
   console.log('PASS: switching back syncs before the stream reconnects and again after; a reload requests the open session with the list, once; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out; running, unread and recent sessions are prefetched 8 per round, 2 at a time, only while visible; with two machines prefetches follow the machine on screen and stop at a switch; an out-of-date copy never shows with turns missing');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
