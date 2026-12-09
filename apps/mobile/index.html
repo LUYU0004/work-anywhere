@@ -974,6 +974,7 @@ html[data-theme="orange"] #recentTasks .thread.active{background:#f0d8c8;color:#
 /* Forward button beside copy button & homepage inbox alert / dialogs. */
 .bubble.assistant:has(.copy-message) .role{padding-right:66px}
 .forward-message{position:absolute;top:0;right:32px;bottom:auto;display:grid;place-items:center;margin:0;width:28px;height:24px;min-height:24px;padding:3px 5px;border:0;border-radius:50%;background:transparent;color:var(--muted)}
+.bubble.turn-end .forward-message{position:absolute;top:auto;bottom:0;right:32px;width:28px;height:28px;min-height:28px;padding:5px}
 .forward-message svg{width:17px;height:17px}
 :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .forward-message:hover{background:var(--surface-hover);color:var(--ink)}
 html[data-theme="orange"] .forward-message{color:#8c8175}
@@ -1779,7 +1780,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       body._tailText=tail;
     }
   }
-  const forwardIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>';
+  const forwardIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>';
   function attachCopyButton(item){
     if(item.querySelector('.copy-message'))return;
     const fwd=document.createElement('button');fwd.type='button';fwd.className='forward-message';fwd.innerHTML=forwardIcon;fwd.title='转发给其他用户';fwd.setAttribute('aria-label','转发给其他用户');
