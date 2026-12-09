@@ -37,7 +37,9 @@ def main(stage):
         for name, expected in manifest['expected'].items():
             if Path(name).name != name:
                 raise ValueError('Invalid dependency path')
-            if hashlib.sha256((destination / name).read_bytes()).hexdigest() != expected:
+            path = destination / name
+            actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+            if actual != expected:
                 raise RuntimeError('Live code changed; refusing to overwrite: ' + name)
 
     def pending_jobs():
@@ -66,6 +68,14 @@ def main(stage):
             details['codex_fast_models'] = sum(m.get('provider') == 'codex' and bool(m.get('fast_tier')) for m in models)
             if not details['codex_fast_models']:
                 raise RuntimeError('The bridge did not report Codex Fast support')
+        if manifest.get('account_providers'):
+            request.full_url = 'http://127.0.0.1:%s/usage' % config.get('port', 18998)
+            with urllib.request.urlopen(request, timeout=10) as response:
+                accounts = json.load(response).get('accounts', {}).get('providers', {})
+            expected = manifest['account_providers']
+            if any(accounts.get(p, {}).get('state') not in ('ready', 'unknown', 'signed_out') for p in expected):
+                raise RuntimeError('Account readers are not ready')
+            details['account_states'] = {p: accounts[p]['state'] for p in expected}
         return details
 
     verify_base()
@@ -88,7 +98,8 @@ def main(stage):
     backup = destination / ('backup-' + stamp + '-' + label + '-' + manifest['release'][:8])
     backup.mkdir(mode=0o700)
     for name in names:
-        shutil.copy2(destination / name, backup / name)
+        if (destination / name).exists():
+            shutil.copy2(destination / name, backup / name)
     shutil.copy2(state_path, backup / 'state.json')
     (backup / 'state.json').chmod(0o600)
     # A last check after copying the backup avoids restarting over a newly queued request.
@@ -110,7 +121,10 @@ def main(stage):
                 time.sleep(1)
     except Exception:
         for name in names:
-            install(backup / name, destination / name)
+            if (backup / name).exists():
+                install(backup / name, destination / name)
+            else:
+                (destination / name).unlink(missing_ok=True)
         subprocess.run(['systemctl', '--user', 'restart', 'workanywhere-claude.service'], check=True, timeout=30)
         print('Restored original code; current state retained.', flush=True)
         raise

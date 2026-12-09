@@ -359,6 +359,17 @@
     #signOut{width:100%;min-height:44px;margin-top:16px;background:var(--surface)}#signOut[hidden]{display:none}
     #settingsAuthStatus:empty{display:none}
     #settingsDialog{width:min(92vw,440px)}
+    #accountSettings{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;padding:12px 14px;margin:0 0 20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);text-align:left;gap:10px}
+    #accountSettings strong{font-size:14px;font-weight:600}#accountSettings small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
+    #accountsDialog{width:min(92vw,480px)}#accountsDialog .settings-head{margin-bottom:8px}
+    .account-experiment{font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 5px;vertical-align:middle}
+    .account-device{display:flex;align-items:center;gap:10px;margin:18px 0 6px}.account-device label{flex:none;font-size:13px;color:var(--ink-2)}
+    #accountMachine{min-width:0;flex:1;width:auto;margin:0;min-height:44px;font-size:16px}#accountsRefresh{flex:none;min-height:44px}
+    .account-row{padding:16px 0;border-bottom:1px solid var(--line)}.account-row:last-child{border:0}
+    .account-row-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.account-row h3{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
+    .account-plan{font-size:13px;font-weight:600;color:var(--ink-2);text-align:right;overflow-wrap:anywhere}.account-row[data-state="loading"] .account-plan,.account-row[data-state="unknown"] .account-plan{color:var(--muted);font-weight:400}
+    .account-identity{margin:6px 0 0;font-size:14px;color:var(--ink);overflow-wrap:anywhere;user-select:text}.account-note{margin:5px 0 0;font-size:12px;line-height:1.5;color:var(--muted)}
+    #accountsClose{min-width:44px;min-height:44px}#accountsStatus{min-height:18px;margin-top:10px}
     .settings-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
     .settings-head h2{margin:0}
     .theme-options{border:0;margin:0;padding:0;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -1031,7 +1042,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   </main>
 </div>
 <div id="projectMenu" class="project-menu hidden" role="menu" aria-label="项目操作"><button id="projectMenuItem" type="button" role="menuitem"></button></div>
-<dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>晴空极光</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>霓虹暗夜</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>林间青雾</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>琥珀暖橙</span></label></fieldset><fieldset id="sendModeOptions" class="running-send-options cli-only"><legend>发送模式</legend><div class="delivery-modes"><label><input type="radio" name="sendMode" value="fast"><span>快速模式<small>点击发送直接执行</small></span></label><label><input type="radio" name="sendMode" value="confirm"><span>确认模式<small>发送前弹窗核对并选择执行方式</small></span></label></div><div id="fastDeliveryOptions" class="fast-sub-options desktop-only hidden"><div class="fast-sub-label">运行中发送方式</div><div class="delivery-modes"><label><input type="radio" name="fastDelivery" value="queue"><span>排队<small>本轮结束后执行</small></span></label><label><input type="radio" name="fastDelivery" value="immediate"><span>立即执行<small>直接发给会话</small></span></label></div></div></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label><label><input type="radio" name="runningSend" value="steer"><span>直接插入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label></div></fieldset><p class="settings-note">上方偏好只保存在这台设备上。</p><section id="machineNames" class="relay-settings hidden" aria-labelledby="machineNamesTitle">
+<dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><button id="accountSettings" type="button" aria-haspopup="dialog" aria-controls="accountsDialog"><span><strong>账号与订阅 <span class="account-experiment">实验</span></strong><small>查看各工具的登录账号和订阅级别</small></span><span aria-hidden="true">›</span></button><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>晴空极光</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>霓虹暗夜</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>林间青雾</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>琥珀暖橙</span></label></fieldset><fieldset id="sendModeOptions" class="running-send-options cli-only"><legend>发送模式</legend><div class="delivery-modes"><label><input type="radio" name="sendMode" value="fast"><span>快速模式<small>点击发送直接执行</small></span></label><label><input type="radio" name="sendMode" value="confirm"><span>确认模式<small>发送前弹窗核对并选择执行方式</small></span></label></div><div id="fastDeliveryOptions" class="fast-sub-options desktop-only hidden"><div class="fast-sub-label">运行中发送方式</div><div class="delivery-modes"><label><input type="radio" name="fastDelivery" value="queue"><span>排队<small>本轮结束后执行</small></span></label><label><input type="radio" name="fastDelivery" value="immediate"><span>立即执行<small>直接发给会话</small></span></label></div></div></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label><label><input type="radio" name="runningSend" value="steer"><span>直接插入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label></div></fieldset><p class="settings-note">上方偏好只保存在这台设备上。</p><section id="machineNames" class="relay-settings hidden" aria-labelledby="machineNamesTitle">
   <h3 id="machineNamesTitle">服务器名称</h3>
   <form id="machineNameForm">
     <label for="machineNameTarget">选择服务器</label><select id="machineNameTarget"></select>
@@ -1040,6 +1051,14 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     <div class="machine-name-note"><span id="machineNameStatus" role="status">名称会同步到你的其他设备。</span><button id="machineNameReset" type="button" class="secondary hidden">恢复默认名称</button></div>
   </form>
 </section><section id="pushSettings" class="relay-settings cli-only" aria-labelledby="pushTitle"><h3 id="pushTitle">手机通知</h3><p class="relay-hint">AI 等你批准、任务跑完时，这台设备会收到通知，点一下就打开那条会话。</p><div class="push-row"><span id="pushStatus" class="push-status" role="status">未开启</span><button id="pushToggle" class="primary" type="button">开启通知</button></div></section><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
+<dialog id="accountsDialog" tabindex="-1" aria-labelledby="accountsTitle">
+  <div class="settings-head"><h2 id="accountsTitle">账号与订阅 <span class="account-experiment">实验</span></h2><button id="accountsClose" class="secondary" type="button" aria-label="关闭账号与订阅">关闭</button></div>
+  <p class="account-note">查看这台机器上各编程工具的默认登录账号和订阅。</p>
+  <div class="account-device"><label for="accountMachine">机器</label><select id="accountMachine"></select><button id="accountsRefresh" class="secondary" type="button">刷新</button></div>
+  <div id="accountRows" aria-label="编程工具账号"></div>
+  <p id="accountsStatus" class="account-note" role="status" aria-live="polite"></p>
+  <p class="account-note">信息最多缓存 1 分钟。「未知」表示工具未提供订阅级别。</p>
+</dialog>
 <dialog id="cliResumeDialog" aria-labelledby="cliResumeTitle"><div class="settings-head"><h2 id="cliResumeTitle">在终端继续</h2><button id="cliResumeClose" class="secondary" type="button" aria-label="关闭终端续聊">关闭</button></div><p id="cliResumeMachine"></p><textarea id="cliResumeCommand" readonly rows="4" aria-label="继续当前会话的终端命令" spellcheck="false"></textarea><p class="settings-note">等当前这一轮结束后再切换。终端已打开时，先退出当前 CLI，再运行这条命令加载网页上的最新消息。终端的后续回复会同步回网页。</p><p id="cliResumeStatus" class="settings-note" role="status"></p><div class="dialog-actions"><button id="cliResumeCopy" class="primary" type="button">复制命令</button></div></dialog>
 <dialog id="activityDialog" tabindex="-1" aria-labelledby="activityTitle"><div class="activity-dialog-head"><h2 id="activityTitle"></h2><button id="activityClose" type="button" aria-label="关闭任务列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="activityItems"></div></dialog>
 <dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><div class="project-field-head"><label class="field" for="newProject">项目</label><div id="manageProjects" class="hidden"><button id="createProject" type="button">新建项目</button><button id="addProject" type="button">添加已有项目</button></div></div><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="codex-speed hidden"><span>Codex 速度</span><select id="newSpeed"></select><small class="speed-hint">Fast 加快输出，会增加额度消耗；从下一条消息生效。</small></label><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newClear" class="secondary" type="button">清空</button><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
@@ -2988,6 +3007,53 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       location.replace('/login');
     }catch(error){$('settingsAuthStatus').textContent='退出失败：'+error.message;button.disabled=false}
   };
+  let accountReadSequence=0,accountReadTimer=0;
+  function accountRows(data,state='loading'){
+    const available=data?.providers;
+    $('accountRows').replaceChildren(...['codex','claude','gemini'].map(provider=>{
+      const info=available?.[provider]||{state:available?'unavailable':state};
+      const row=document.createElement('section'),head=document.createElement('div'),name=document.createElement('h3'),plan=document.createElement('span');
+      row.className='account-row';row.dataset.provider=provider;row.dataset.state=info.state;head.className='account-row-head';name.textContent=providerNames[provider];plan.className='account-plan';
+      const labels={loading:'读取中…',signed_out:'未登录',unknown:'未知',unavailable:'未接入',unsupported:'暂不支持',offline:'无法读取'};
+      plan.textContent=info.state==='ready'?(info.plan||'订阅未知'):(labels[info.state]||'未知');head.append(name,plan);row.append(head);
+      if(info.state==='ready'){
+        const identity=document.createElement('p');identity.className='account-identity';identity.textContent=info.identity||'工具未提供账号邮箱';row.append(identity);
+      }
+      const details=[];
+      if(info.note)details.push(info.note);
+      if(info.source)details.push(info.source);
+      if(Number.isFinite(info.checkedAt))details.push('读取于 '+new Date(info.checkedAt*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}));
+      if(details.length){const note=document.createElement('p');note.className='account-note';note.textContent=details.join(' · ');row.append(note)}
+      return row;
+    }));
+  }
+  async function loadAccountDetails(attempt=0){
+    clearTimeout(accountReadTimer);const sequence=++accountReadSequence,machine=$('accountMachine').value;
+    if(!attempt)accountRows(null);
+    $('accountsRefresh').disabled=true;$('accountsStatus').textContent='正在读取账号信息…';
+    try{
+      const payload=await api('/api/codex/usage',{machine});
+      if(sequence!==accountReadSequence||!$('accountsDialog').open)return;
+      const data=payload.accounts;
+      if(!data||typeof data.providers!=='object'||!data.providers){accountRows(null,'unsupported');$('accountsStatus').textContent='这台机器尚未提供账号信息，请更新它的 Work Anywhere 桥接。';return}
+      accountRows(data);
+      const loading=Object.values(data.providers).some(info=>info?.state==='loading');
+      $('accountsStatus').textContent=loading?'正在读取账号信息…':'已读取所选机器的账号信息';
+      if(loading&&attempt<8)accountReadTimer=setTimeout(()=>void loadAccountDetails(attempt+1),1500);
+      else if(loading)$('accountsStatus').textContent='读取时间较长，请稍后刷新。';
+    }catch(error){
+      if(sequence!==accountReadSequence||!$('accountsDialog').open)return;
+      accountRows(null,'offline');$('accountsStatus').textContent='读取失败：'+(error.message||'请检查机器连接');
+    }finally{if(sequence===accountReadSequence)$('accountsRefresh').disabled=false}
+  }
+  $('accountSettings').onclick=()=>{
+    const choices=machines.length?machines:[{id:currentMachine||'',label:machineLabel()}];
+    $('accountMachine').replaceChildren(...choices.map(m=>new Option(m.label,m.id)));$('accountMachine').value=currentMachine||choices[0].id;
+    $('accountsDialog').showModal();$('accountsDialog').focus({preventScroll:true});void loadAccountDetails();
+  };
+  $('accountMachine').onchange=()=>void loadAccountDetails();$('accountsRefresh').onclick=()=>void loadAccountDetails();
+  $('accountsClose').onclick=()=>$('accountsDialog').close();
+  $('accountsDialog').addEventListener('close',()=>{++accountReadSequence;clearTimeout(accountReadTimer);$('accountSettings').focus({preventScroll:true})});
   $('settingsClose').onclick=()=>$('settingsDialog').close();
   // 手机通知: a Web Push subscription for this browser; the cloud pings it when a session waits for approval or a task
   // ends. Safari offers push only to pages added to the Home Screen, so an iPhone is told how to get there first.
