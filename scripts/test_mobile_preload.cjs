@@ -123,6 +123,44 @@ async function reopeningWithLargeList(browser){
  }finally{await context.close()}
 }
 
+// Many long replies can exceed the last-session storage budget. Keep the newest
+// ones visible offline and take pagination from the server when it responds.
+async function reopeningLongHistory(browser){
+ const id=tid(1),{context,page,server,errors}=await start(browser,[thread(1)]);
+ const messages=Array.from({length:25},(_,i)=>({id:'long-'+i,role:'assistant',text:'Reply '+i+' '+('abcd"\\').repeat(1400)}));
+ server.reply=(_id,_machine,query)=>{
+  const end=query.has('cursor')?Number(query.get('cursor')):messages.length;
+  const start=Math.max(0,end-4*Number(query.get('limit')));
+  return {messages:messages.slice(start,end),next_cursor:start?String(start):null};
+ };
+ const shown=()=>page.locator('#messages [data-message-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.messageId));
+ try{
+  await page.goto('http://workanywhere.test/');await page.waitForFunction(()=>projects.length===1);
+  await openSession(page,id);await page.waitForSelector('[data-message-id="long-24"]');
+  const release=server.hold(e=>e.path==='/api/codex/threads/'+id);
+  try{
+   await page.reload();await page.waitForSelector('#shell.chat-open [data-message-id="long-24"]');
+   const ids=await shown();
+   assert.deepEqual(ids,messages.slice(-ids.length).map(m=>m.id),'the offline preview is the latest consecutive stretch');
+   assert(await page.locator('#older').isHidden(),'a shortened preview cannot use the cursor of a different page');
+   assert(await page.evaluate(()=>localStorage.getItem(machineKey('workanywhere-swr-thread')).length<=65536));
+  }finally{release()}
+  await page.waitForFunction(()=>!historyBusy&&historyCursor==='5'&&document.querySelector('[data-message-id="long-5"]'));
+  assert.deepEqual(await shown(),messages.slice(5).map(m=>m.id),'the server restores the whole first page');
+  assert.equal(await page.locator('[data-message-id="long-24"]').evaluate(n=>n._rawText),messages[24].text);
+  await page.click('#older');await page.waitForSelector('[data-message-id="long-0"]');
+  assert.deepEqual(await shown(),messages.map(m=>m.id),'older messages join without a gap or duplicates');
+
+  // The previous app stored a cropped tail with its original cursor and no
+  // indication that anything was missing.
+  await page.evaluate(({id,tail})=>localStorage.setItem(machineKey('workanywhere-swr-thread'),JSON.stringify({id,messages:tail,nextCursor:null})),
+   {id,tail:messages.slice(-12).map(m=>({...m,text:m.text.slice(0,60)}))});
+  await page.reload();await page.waitForSelector('[data-message-id="long-5"]');
+  assert.deepEqual(await shown(),messages.slice(5).map(m=>m.id),'old snapshots get a complete, pageable history too');
+  assert.deepEqual(errors,[]);
+ }finally{await context.close()}
+}
+
 // The page's IndexedDB records, without creating the database when the page has not.
 const readDb=page=>page.evaluate(async()=>{
  if(!(await indexedDB.databases()).some(db=>db.name==='workanywhere'))return null;
@@ -380,6 +418,7 @@ async function withoutIndexedDb(browser){
   await switchingBack(browser);
   await reopening(browser);
   await reopeningWithLargeList(browser);
+  await reopeningLongHistory(browser);
   await localCache(browser);
   await withoutIndexedDb(browser);
   await hangingIndexedDb(browser);
