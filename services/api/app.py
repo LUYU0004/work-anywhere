@@ -785,6 +785,14 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
             return self.send_file(ROOT / "apps" / "mobile" / "assets" / "capybara-lie.png",
                                   "image/png",
                                   cache_control="public, max-age=604800")
+        if path == "/assets/owl-corner.png":
+            return self.send_file(ROOT / "apps" / "mobile" / "assets" / "owl-corner.png",
+                                  "image/png",
+                                  cache_control="public, max-age=604800")
+        if path == "/assets/owl-perch.png":
+            return self.send_file(ROOT / "apps" / "mobile" / "assets" / "owl-perch.png",
+                                  "image/png",
+                                  cache_control="public, max-age=604800")
         if path == "/" and not self.machines():
             name = html.escape(self.workspace()[0])
             body = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'

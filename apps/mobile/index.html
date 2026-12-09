@@ -42,13 +42,13 @@
       --accent:#2d6a4f;--accent-hover:#22533d;--on-accent:#f9faf5;--accent-soft:#dcebe1;--on-accent-soft:#1b4935;--ring:#2d6a4f26;
       --primary-bg:#2d6a4f;--primary-hover:#22533d;--user-bubble:#273e33;--on-user-bubble:#f5f4ec;--user-bubble-shadow:0 2px 6px #1b2a2116;--user-selection:#d8b06859;
       --composer-bg:#fcfcf9;--composer-border:#d2d6c8;--search-bg:#f7f8f3;--search-border:#d2d6c8;--seg-track:#dfe2d6;--seg-on:#fcfcf9;--dialog-border:#d2d6c8;
-      --code-bg:#f1eadc;--code-ink:#7a5425;--pre-bg:#232b26;--pre-ink:#edece3;--pre-line:#39443d;--quote-line:#b58542;--quote-bg:#f4efe4;
-      --cmd-bg:#202723;--cmd-ink:#e2e4da;--cmd-muted:#a3a89b;
-      --ok:#2d6a4f;--ok-soft:#dcebe1;--ok-dot:#3b8c68;--warn:#9e5c24;--warn-soft:#f6ebd7;--warn-line:#e3c99e;
-      --prov-gemini:#3d6b8e;--prov-claude:#a6603b;--table-head:#e8ebe0;--table-stripe:#f2f4ec;--skeleton-a:#e5e8dd;--skeleton-b:#f1f3ea;--scrollbar:#bfc4b4;
-      --backdrop:#1a221c66;--backdrop-soft:#242e2622;
-      --shadow-sm:0 1px 2px #242b220a;--shadow-md:0 6px 20px #242b220e;--shadow-lg:0 18px 60px #1a241c26;
-      --text-gradient:linear-gradient(100deg,#286449,#9e7738);--theme-color:#eaece3}
+      --code-bg:#f4ebdd;--code-ink:#7f4e24;--pre-bg:#29241e;--pre-ink:#f2ede4;--pre-line:#463c31;--quote-line:#df822a;--quote-bg:#f7efe1;
+      --cmd-bg:#27221d;--cmd-ink:#ebe4d8;--cmd-muted:#aea292;
+      --ok:#2d6a4f;--ok-soft:#dcebe1;--ok-dot:#3b8c68;--warn:#c86a1f;--warn-soft:#fae9d3;--warn-line:#e8be86;
+      --prov-gemini:#3d6b8e;--prov-claude:#c86f2c;--table-head:#ebe7dc;--table-stripe:#f5f2ea;--skeleton-a:#e9e6dc;--skeleton-b:#f4f1e9;--scrollbar:#c2b7a6;
+      --backdrop:#241d1666;--backdrop-soft:#2c231a22;
+      --shadow-sm:0 1px 2px #2b22190a;--shadow-md:0 6px 20px #2b22190e;--shadow-lg:0 18px 60px #241b1326;
+      --text-gradient:linear-gradient(100deg,#2d6a4f 0%,#8c5a33 56%,#e5872b 100%);--theme-color:#eaece3}
     *{box-sizing:border-box}
     body{margin:0;background:var(--bg);color:var(--ink)}
     button,select,textarea{font:inherit;touch-action:manipulation}
@@ -403,8 +403,8 @@
     .theme-swatch:before{content:"";position:absolute;inset:0 auto 0 0;width:30%;background:var(--sw-side)}
     .theme-swatch:after{content:"";position:absolute;right:12px;bottom:11px;width:44%;height:14px;border-radius:999px;background:var(--sw-accent)}
     .theme-swatch[data-swatch="gemini-light"]{--sw-main:#ffffff;--sw-side:#eaf1fb;--sw-bubble:#e7f0ff;--sw-accent:#2962e8;background:radial-gradient(circle at 86% 18%,#dbe7ff 0,transparent 52%),radial-gradient(circle at 20% 84%,#f0e4ff 0,transparent 50%),linear-gradient(135deg,#ffffff,#eef4fc)}
-    .theme-swatch[data-swatch="gemini-dark"]{--sw-main:#0b0d14;--sw-side:#111626;--sw-bubble:#183254;--sw-accent:#38e8ff;background:radial-gradient(circle at 82% 20%,rgba(0,229,255,.35) 0,transparent 52%),radial-gradient(circle at 18% 82%,rgba(192,38,211,.35) 0,transparent 52%),linear-gradient(135deg,#0b0d14,#141a2e)}
-    .theme-swatch[data-swatch="classic"]{--sw-main:#f3f7f2;--sw-side:#e4eee5;--sw-bubble:#d6ecde;--sw-accent:#2d7053;background:radial-gradient(circle at 82% 20%,#d2eadb 0,transparent 56%),radial-gradient(circle at 18% 85%,#efe6d2 0,transparent 55%),linear-gradient(135deg,#f4f8f3,#e5eee6)}
+    .theme-swatch[data-swatch="gemini-dark"]{--sw-main:#0b1120;--sw-side:#111a2e;--sw-bubble:#182b47;--sw-accent:#f5df9c;background:radial-gradient(circle at 78% 24%,#f8e6b0 0 11%,transparent 12%),radial-gradient(circle at 78% 24%,rgba(248,230,176,.28) 0,transparent 42%),linear-gradient(180deg,#091020 0 62%,#112238 78%,#09131f 100%)}
+    .theme-swatch[data-swatch="classic"]{--sw-main:#f4f6ef;--sw-side:#e7ede4;--sw-bubble:#d8e9d9;--sw-accent:#e5872b;background:radial-gradient(circle at 78% 24%,#f49d37 0 11%,transparent 12%),radial-gradient(circle at 82% 22%,rgba(244,157,55,.32) 0,transparent 46%),radial-gradient(circle at 18% 86%,rgba(148,101,60,.36) 0,transparent 52%),linear-gradient(135deg,#eef5eb 0 58%,#dce9da 58% 80%,#b88a5e 100%)}
     .theme-swatch[data-swatch="auto"]{background:linear-gradient(90deg,#ffffff 0 50%,#131314 50% 100%)}
     .theme-swatch[data-swatch="auto"]:before,.theme-swatch[data-swatch="auto"]:after{inset:auto auto 11px 9%;width:32%;height:14px;border-radius:999px;background:#0b57d0}
     .theme-swatch[data-swatch="auto"]:after{left:59%;background:#a8c7fa}
@@ -557,32 +557,32 @@
 #runningTasks .thread-name,#completedTasks .thread-name{row-gap:1px}
 #runningTasks .thread-project,#completedTasks .thread-project{font-size:10px;line-height:14px}
 .capy-backdrop{display:none}
-html[data-theme="classic"] .capy-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 86% 10%,rgba(202,232,213,.42) 0,transparent 46%),radial-gradient(circle at 12% 88%,rgba(236,223,196,.34) 0,transparent 44%),radial-gradient(rgba(45,106,79,.075) 1px,transparent 1px),#f4f7f2;background-size:100% 100%,100% 100%,22px 22px,100% 100%}
-html[data-theme="classic"] .capy-leaves{position:absolute;top:-10px;right:-10px;width:clamp(150px,22vw,250px);height:auto;opacity:.16}
-html[data-theme="classic"] .capy-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(102px,12.5vw,152px);height:auto;opacity:.45;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 8px 18px rgba(45,96,68,.12))}
+html[data-theme="classic"] .capy-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 86% 10%,rgba(202,232,213,.42) 0,transparent 46%),radial-gradient(circle at 90% 18%,rgba(244,162,74,.14) 0,transparent 30%),radial-gradient(circle at 12% 88%,rgba(196,154,108,.22) 0,transparent 44%),radial-gradient(rgba(104,76,48,.065) 1px,transparent 1px),#f5f6f0;background-size:100% 100%,100% 100%,100% 100%,22px 22px,100% 100%}
+html[data-theme="classic"] .capy-leaves{position:absolute;top:-10px;right:-10px;width:clamp(160px,23vw,260px);height:auto;opacity:.26}
+html[data-theme="classic"] .capy-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(102px,12.5vw,152px);height:auto;opacity:.45;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 8px 18px rgba(102,68,38,.14))}
 html[data-theme="classic"] .shell{position:relative}
-html[data-theme="classic"] .sidebar{background:radial-gradient(circle at 12% 6%,rgba(196,228,207,.42) 0,transparent 48%),radial-gradient(circle at 92% 88%,rgba(232,216,184,.34) 0,transparent 46%),linear-gradient(168deg,rgba(231,239,231,.86) 0%,rgba(237,242,234,.86) 55%,rgba(236,238,227,.86) 100%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-right:1px solid rgba(45,106,79,.12)}
+html[data-theme="classic"] .sidebar{background:radial-gradient(circle at 12% 6%,rgba(196,228,207,.42) 0,transparent 46%),radial-gradient(circle at 88% 12%,rgba(244,162,74,.14) 0,transparent 34%),radial-gradient(circle at 90% 88%,rgba(194,148,102,.24) 0,transparent 46%),linear-gradient(168deg,rgba(232,240,231,.86) 0%,rgba(240,242,232,.86) 58%,rgba(238,232,220,.86) 100%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-right:1px solid rgba(132,96,60,.16)}
 html[data-theme="classic"] .chat{background:transparent}
-html[data-theme="classic"] .chat-head{background:rgba(244,247,242,.68);-webkit-backdrop-filter:blur(16px) saturate(135%);backdrop-filter:blur(16px) saturate(135%);border-bottom:1px solid rgba(45,106,79,.09)}
+html[data-theme="classic"] .chat-head{background:rgba(245,246,240,.72);-webkit-backdrop-filter:blur(16px) saturate(135%);backdrop-filter:blur(16px) saturate(135%);border-bottom:1px solid rgba(132,96,60,.12)}
 html[data-theme="classic"] .composer-wrap{background:transparent}
-html[data-theme="classic"] .brand{color:#23332a}
-html[data-theme="classic"] .brand:before{background:linear-gradient(135deg,#2d7053,#a67a3a)}
-html[data-theme="classic"] .provider-switch{background:rgba(255,255,255,.45);border:1px solid rgba(45,106,79,.12);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
-html[data-theme="classic"] .provider-switch button[aria-pressed="true"]{background:rgba(252,253,249,.88);color:#1f382b;box-shadow:0 2px 8px rgba(34,72,52,.09),inset 0 1px 0 rgba(255,255,255,.9)}
-html[data-theme="classic"] #sessionSearch{background:rgba(252,253,249,.65);border:1px solid rgba(45,106,79,.14);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
-html[data-theme="classic"] #runningTasks{background:linear-gradient(135deg,rgba(255,255,255,.72),rgba(218,238,224,.56));-webkit-backdrop-filter:blur(14px) saturate(135%);backdrop-filter:blur(14px) saturate(135%);border:1px solid rgba(45,106,79,.22);border-left:3px solid #2d7053;box-shadow:0 4px 18px rgba(34,72,52,.06),inset 0 1px 0 rgba(255,255,255,.82);color:#1f3328}
-html[data-theme="classic"] #runningTasks .activity-heading{color:#236146}
-html[data-theme="classic"] #runningTasks .activity-heading:before{background:#349368;box-shadow:0 0 0 3px rgba(52,147,104,.22)}
-html[data-theme="classic"] #runningTasks .thread.active{background:rgba(45,112,83,.13);color:#174230}
-html[data-theme="classic"] #completedTasks,html[data-theme="classic"] #recentTasks{background:rgba(252,252,248,.56);-webkit-backdrop-filter:blur(12px) saturate(125%);backdrop-filter:blur(12px) saturate(125%);border:1px solid rgba(118,136,116,.18);box-shadow:0 2px 12px rgba(34,62,46,.04),inset 0 1px 0 rgba(255,255,255,.75)}
-html[data-theme="classic"] #completedTasks .activity-heading,html[data-theme="classic"] #recentTasks .activity-heading{color:#665e4e}
-html[data-theme="classic"] .project .thread.active,html[data-theme="classic"] #completedTasks .thread.active,html[data-theme="classic"] #recentTasks .thread.active{background:rgba(210,235,219,.78);color:#184a34;box-shadow:inset 0 0 0 1px rgba(45,106,79,.16)}
-html[data-theme="classic"] .bubble.user{background:linear-gradient(135deg,rgba(214,236,222,.9),rgba(233,241,226,.88));color:#193627;border:1px solid rgba(45,106,79,.18);box-shadow:0 3px 12px rgba(30,68,48,.07),inset 0 1px 0 rgba(255,255,255,.78)}
-html[data-theme="classic"] .composer{position:relative;background:rgba(252,253,249,.74);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border:1px solid rgba(45,106,79,.18);box-shadow:0 8px 26px rgba(30,62,46,.07),inset 0 1px 0 rgba(255,255,255,.88)}
+html[data-theme="classic"] .brand{color:#3c2d21}
+html[data-theme="classic"] .brand:before{background:linear-gradient(135deg,#2d7053 0%,#8c5a33 56%,#e6882c 100%)}
+html[data-theme="classic"] .provider-switch{background:rgba(248,243,234,.55);border:1px solid rgba(138,98,60,.15);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+html[data-theme="classic"] .provider-switch button[aria-pressed="true"]{background:rgba(255,253,248,.92);color:#3b2d20;box-shadow:0 2px 8px rgba(102,68,38,.1),inset 0 1px 0 rgba(255,255,255,.92)}
+html[data-theme="classic"] #sessionSearch{background:rgba(255,253,248,.72);border:1px solid rgba(138,98,60,.18);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+html[data-theme="classic"] #runningTasks{background:linear-gradient(135deg,rgba(255,252,246,.82),rgba(232,242,230,.64) 68%,rgba(250,232,208,.56));-webkit-backdrop-filter:blur(14px) saturate(135%);backdrop-filter:blur(14px) saturate(135%);border:1px solid rgba(148,104,62,.24);border-left:3px solid #e6882c;box-shadow:0 4px 18px rgba(96,64,34,.07),inset 0 1px 0 rgba(255,255,255,.85);color:#2c2a22}
+html[data-theme="classic"] #runningTasks .activity-heading{color:#8c5223}
+html[data-theme="classic"] #runningTasks .activity-heading:before{background:#e6882c;box-shadow:0 0 0 3px rgba(230,136,44,.24)}
+html[data-theme="classic"] #runningTasks .thread.active{background:rgba(230,136,44,.14);color:#6e3f18}
+html[data-theme="classic"] #completedTasks,html[data-theme="classic"] #recentTasks{background:rgba(252,249,243,.62);-webkit-backdrop-filter:blur(12px) saturate(125%);backdrop-filter:blur(12px) saturate(125%);border:1px solid rgba(142,108,74,.18);box-shadow:0 2px 12px rgba(74,54,34,.05),inset 0 1px 0 rgba(255,255,255,.78)}
+html[data-theme="classic"] #completedTasks .activity-heading,html[data-theme="classic"] #recentTasks .activity-heading{color:#785538}
+html[data-theme="classic"] .project .thread.active,html[data-theme="classic"] #completedTasks .thread.active,html[data-theme="classic"] #recentTasks .thread.active{background:linear-gradient(90deg,rgba(214,236,220,.82),rgba(248,233,212,.72));color:#2a452f;box-shadow:inset 0 0 0 1px rgba(154,106,60,.18)}
+html[data-theme="classic"] .bubble.user{background:linear-gradient(135deg,rgba(218,238,222,.92),rgba(246,236,219,.88));color:#2c2b21;border:1px solid rgba(146,104,64,.22);box-shadow:0 3px 12px rgba(84,58,34,.08),inset 0 1px 0 rgba(255,255,255,.82)}
+html[data-theme="classic"] .composer{position:relative;background:rgba(255,253,248,.82);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border:1px solid rgba(148,108,68,.24);box-shadow:0 8px 26px rgba(86,60,34,.08),inset 0 1px 0 rgba(255,255,255,.9)}
 html[data-theme="classic"] .composer::before{content:"";position:absolute;left:18px;bottom:calc(100% - 4px);width:84px;height:56px;background:url('/assets/capybara-lie.png') center bottom/contain no-repeat;pointer-events:none;z-index:2;filter:drop-shadow(0 3px 6px rgba(45,96,68,.12))}
 html[data-theme="classic"] #queuedInstructions:not(.hidden)+.composer::before{display:none}
 @media(max-width:700px){html[data-theme="classic"] .capy-corner{opacity:.38;width:96px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom))}html[data-theme="classic"] .composer::before{left:14px;width:72px;height:48px;bottom:calc(100% - 4px)}}
-html[data-theme="classic"] .composer:focus-within{border-color:rgba(45,106,79,.42);box-shadow:0 10px 30px rgba(45,106,79,.11),0 0 0 3px rgba(45,106,79,.10),inset 0 1px 0 rgba(255,255,255,.94)}
+html[data-theme="classic"] .composer:focus-within{border-color:rgba(214,126,44,.52);box-shadow:0 10px 30px rgba(132,84,42,.12),0 0 0 3px rgba(230,136,44,.14),inset 0 1px 0 rgba(255,255,255,.95)}
 html[data-theme="classic"] .compose-actions #send,html[data-theme="classic"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#2d7053,#3d8a68);color:#f7fbf8;border:0;box-shadow:0 4px 12px rgba(45,112,83,.22),inset 0 1px 0 rgba(255,255,255,.26)}
 html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="classic"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="classic"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{background:linear-gradient(135deg,#256147,#347a5b)}
 html[data-theme="classic"] .compose-actions #send:active,html[data-theme="classic"] .quick-compose-actions #quickSend:active{background:#21563f}
@@ -748,9 +748,15 @@ html[data-theme="gemini-light"] .composer{background:#ffffff;border:1px solid rg
 html[data-theme="gemini-light"] .composer:focus-within{border-color:rgba(66,133,244,.45);box-shadow:0 8px 26px rgba(66,133,244,.13),0 0 0 3px rgba(66,133,244,.12)}
 html[data-theme="gemini-light"] .compose-actions #send,html[data-theme="gemini-light"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#1a68e0,#5b5fe6);box-shadow:0 3px 10px rgba(45,98,232,.24)}
 html[data-theme="gemini-light"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="gemini-light"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="gemini-light"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="gemini-light"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{background:linear-gradient(135deg,#1456bf,#4d51d4)}
-/* Gemini Dark: Cyber Neon Night (obsidian grid, cyan/violet neon halos, glowing borders). */
-html[data-theme="gemini-dark"] .sidebar{background:radial-gradient(circle at 12% 4%,rgba(0,229,255,.11) 0,transparent 42%),radial-gradient(circle at 88% 92%,rgba(192,38,211,.11) 0,transparent 44%),#10131e;border-right:1px solid rgba(56,189,248,.16)}
-html[data-theme="gemini-dark"] .chat{background:radial-gradient(circle at 86% 10%,rgba(0,229,255,.09) 0,transparent 42%),radial-gradient(circle at 14% 88%,rgba(192,38,211,.09) 0,transparent 42%),linear-gradient(rgba(56,189,248,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,.04) 1px,transparent 1px),#0b0d14;background-size:100% 100%,100% 100%,36px 36px,36px 36px,100% 100%}
+/* Gemini Dark: Tranquil Moonlit Forest Night with Owl. */
+.owl-backdrop{display:none}
+html[data-theme="gemini-dark"] .owl-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 86% 14%,rgba(248,230,176,.16) 0,rgba(148,186,238,.08) 26%,transparent 52%),radial-gradient(circle at 18% 82%,rgba(56,110,168,.14) 0,transparent 46%),linear-gradient(180deg,#080d1a 0%,#0d1629 54%,#122238 86%,#0c1727 100%)}
+html[data-theme="gemini-dark"] .owl-sky{position:absolute;inset:0;width:100%;height:55%;opacity:.92}
+html[data-theme="gemini-dark"] .owl-forest{position:absolute;left:0;right:0;bottom:0;width:100%;height:clamp(180px,30vh,310px);opacity:.95}
+html[data-theme="gemini-dark"] .owl-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(104px,12.5vw,152px);height:auto;opacity:.58;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 6px 18px rgba(176,208,255,.16))}
+html[data-theme="gemini-dark"] .shell{position:relative}
+html[data-theme="gemini-dark"] .sidebar{background:radial-gradient(circle at 12% 4%,rgba(125,180,240,.1) 0,transparent 44%),radial-gradient(circle at 88% 92%,rgba(248,226,166,.07) 0,transparent 44%),rgba(12,18,32,.84);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-right:1px solid rgba(140,180,230,.15)}
+html[data-theme="gemini-dark"] .chat{background:transparent}
 html[data-theme="gemini-dark"] .chat-head{background:rgba(11,13,20,.72);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid rgba(56,189,248,.12)}
 html[data-theme="gemini-dark"] .composer-wrap{background:transparent}
 html[data-theme="gemini-dark"] .provider-switch{background:rgba(13,16,27,.86);border:1px solid rgba(56,189,248,.18)}
@@ -764,7 +770,10 @@ html[data-theme="gemini-dark"] #completedTasks,html[data-theme="gemini-dark"] #r
 html[data-theme="gemini-dark"] #completedTasks .activity-heading,html[data-theme="gemini-dark"] #recentTasks .activity-heading{color:#c4a7f5}
 html[data-theme="gemini-dark"] .thread.active{background:linear-gradient(135deg,rgba(0,229,255,.16),rgba(139,92,246,.18));color:#e6fbff;box-shadow:inset 0 0 0 1px rgba(56,232,255,.32),0 0 12px rgba(0,229,255,.1)}
 html[data-theme="gemini-dark"] .bubble.user{border:1px solid rgba(56,232,255,.28)}
-html[data-theme="gemini-dark"] .composer{background:rgba(16,21,36,.82);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid rgba(56,189,248,.24);box-shadow:0 8px 28px rgba(0,0,0,.45),0 0 14px rgba(0,229,255,.07)}
+html[data-theme="gemini-dark"] .composer{position:relative;background:rgba(15,22,38,.84);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid rgba(148,188,238,.24);box-shadow:0 8px 28px rgba(0,0,0,.45),0 0 14px rgba(152,196,255,.08)}
+html[data-theme="gemini-dark"] .composer::before{content:"";position:absolute;left:18px;bottom:calc(100% - 4px);width:86px;height:54px;background:url('/assets/owl-perch.png') center bottom/contain no-repeat;pointer-events:none;z-index:2;filter:drop-shadow(0 4px 10px rgba(176,208,255,.18))}
+html[data-theme="gemini-dark"] #queuedInstructions:not(.hidden)+.composer::before{display:none}
+@media(max-width:700px){html[data-theme="gemini-dark"] .owl-corner{opacity:.48;width:96px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom))}html[data-theme="gemini-dark"] .composer::before{left:14px;width:74px;height:47px;bottom:calc(100% - 4px)}}
 html[data-theme="gemini-dark"] .composer:focus-within{border-color:rgba(56,232,255,.68);box-shadow:0 0 24px rgba(0,229,255,.2),0 0 0 2px rgba(168,85,247,.24)}
 html[data-theme="gemini-dark"] .compose-actions #send,html[data-theme="gemini-dark"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#00c8ff,#8b5cf6);color:#06111e;font-weight:700;border:0;box-shadow:0 0 16px rgba(0,200,255,.32)}
 html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{box-shadow:0 0 22px rgba(56,232,255,.48)}
@@ -1113,14 +1122,56 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
 </div>
 <div class="capy-backdrop" aria-hidden="true">
   <svg class="capy-leaves" viewBox="0 0 240 200" fill="none">
-    <path d="M232 -6C198 34 166 72 126 116" stroke="#3c7a5c" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M234 -6C198 34 166 72 122 118" stroke="#7d5434" stroke-width="4" stroke-linecap="round"/>
     <path d="M190 40C160 32 132 40 112 58C140 59 170 54 190 40Z" fill="#4f8f6f"/>
     <path d="M168 66C144 71 124 88 110 110C137 101 159 86 168 66Z" fill="#3a7457"/>
     <path d="M204 24C214 52 212 80 200 104C191 77 192 48 204 24Z" fill="#5da07e"/>
     <path d="M150 88C116 86 86 98 62 116C94 116 126 107 150 88Z" fill="#4f8f6f"/>
     <path d="M216 6C186 2 156 12 136 28C166 28 194 20 216 6Z" fill="#6aac89"/>
+    <circle cx="176" cy="54" r="15" fill="#f29933" stroke="#7d4a22" stroke-width="2.6"/>
+    <circle cx="171" cy="49" r="3.4" fill="#ffd28a"/>
+    <circle cx="136" cy="108" r="11.5" fill="#ea8a28" stroke="#7d4a22" stroke-width="2.4"/>
+    <circle cx="132" cy="104" r="2.6" fill="#ffd28a"/>
   </svg>
   <img class="capy-corner" src="/assets/capybara-corner.png" alt="" loading="lazy" decoding="async">
+</div>
+<div class="owl-backdrop" aria-hidden="true">
+  <svg class="owl-sky" viewBox="0 0 1200 500" preserveAspectRatio="xMaxYMin slice" fill="none">
+    <defs>
+      <radialGradient id="owlMoonGlow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#fff4cc" stop-opacity=".46"/>
+        <stop offset="45%" stop-color="#f5df9c" stop-opacity=".14"/>
+        <stop offset="100%" stop-color="#f5df9c" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="owlMoonDisc" cx="38%" cy="34%" r="65%">
+        <stop offset="0%" stop-color="#fffbe6"/>
+        <stop offset="72%" stop-color="#f5df9c"/>
+        <stop offset="100%" stop-color="#d8be7c"/>
+      </radialGradient>
+    </defs>
+    <circle cx="1048" cy="112" r="142" fill="url(#owlMoonGlow)"/>
+    <circle cx="1048" cy="112" r="44" fill="url(#owlMoonDisc)"/>
+    <circle cx="1034" cy="100" r="8" fill="#dfc482" opacity=".38"/>
+    <circle cx="1062" cy="126" r="11" fill="#d5b874" opacity=".32"/>
+    <circle cx="1064" cy="96" r="5" fill="#dfc482" opacity=".3"/>
+    <g fill="#e8f1ff">
+      <circle cx="140" cy="72" r="1.4" opacity=".55"/><circle cx="248" cy="128" r="1.1" opacity=".4"/>
+      <circle cx="380" cy="58" r="1.6" opacity=".6"/><circle cx="496" cy="144" r="1.2" opacity=".45"/>
+      <circle cx="622" cy="82" r="1.5" opacity=".55"/><circle cx="744" cy="166" r="1.1" opacity=".4"/>
+      <circle cx="836" cy="64" r="1.7" opacity=".68"/><circle cx="918" cy="148" r="1.2" opacity=".48"/>
+      <circle cx="956" cy="54" r="1.3" opacity=".52"/><circle cx="1144" cy="74" r="1.4" opacity=".56"/>
+      <circle cx="1128" cy="212" r="1.2" opacity=".42"/><circle cx="786" cy="224" r="1" opacity=".35"/>
+      <circle cx="564" cy="210" r="1.1" opacity=".36"/><circle cx="312" cy="196" r="1.2" opacity=".38"/>
+      <path d="M884 86l2.4 6.2 6.2 2.4-6.2 2.4-2.4 6.2-2.4-6.2-6.2-2.4 6.2-2.4Z" fill="#fff4cf" opacity=".62"/>
+      <path d="M446 92l1.8 4.6 4.6 1.8-4.6 1.8-1.8 4.6-1.8-4.6-4.6-1.8 4.6-1.8Z" fill="#d8ecff" opacity=".48"/>
+    </g>
+  </svg>
+  <svg class="owl-forest" viewBox="0 0 1440 320" preserveAspectRatio="xMidYMax slice" fill="none">
+    <path d="M0 226Q180 164 360 196T760 178T1140 162T1440 190V320H0Z" fill="#13243b" opacity=".55"/>
+    <path d="M0 248L24 216L42 240L72 186L96 234L126 202L152 244L194 172L224 234L254 198L282 240L326 162L360 232L394 190L424 238L468 176L500 234L536 204L566 244L612 168L648 232L682 194L714 238L762 174L796 234L834 198L868 242L918 164L954 230L990 186L1024 236L1072 158L1110 228L1148 188L1182 234L1228 166L1266 230L1304 192L1338 236L1386 174L1420 226L1440 208V320H0Z" fill="#0d1b2f" opacity=".78"/>
+    <path d="M0 278L36 232L60 264L104 202L134 256L174 218L204 268L252 194L288 260L330 222L366 270L416 206L454 264L498 228L534 274L586 198L624 262L670 226L708 272L760 204L800 266L846 228L884 274L938 192L980 262L1024 220L1064 268L1120 188L1164 258L1210 218L1248 266L1302 196L1346 260L1392 224L1440 258V320H0Z" fill="#08111f" opacity=".94"/>
+  </svg>
+  <img class="owl-corner" src="/assets/owl-corner.png" alt="" loading="lazy" decoding="async">
 </div>
 <div class="shell" id="shell">
   <aside class="sidebar">
@@ -1185,7 +1236,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   </main>
 </div>
 <div id="projectMenu" class="project-menu hidden" role="menu" aria-label="项目操作"><button id="projectMenuItem" type="button" role="menuitem"></button></div>
-<dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><button id="accountSettings" type="button" aria-haspopup="dialog" aria-controls="accountsDialog"><span><strong>账号与订阅 <span class="account-experiment">实验</span></strong><small>查看各工具的登录账号和订阅级别</small></span><span aria-hidden="true">›</span></button><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>晴空极光</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>霓虹暗夜</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>卡皮巴拉</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>小熊猫</span></label></fieldset><fieldset id="sendModeOptions" class="running-send-options cli-only"><legend>发送模式</legend><div class="delivery-modes"><label><input type="radio" name="sendMode" value="fast"><span>快速模式<small>点击发送直接执行</small></span></label><label><input type="radio" name="sendMode" value="confirm"><span>确认模式<small>发送前弹窗核对并选择执行方式</small></span></label></div><div id="fastDeliveryOptions" class="fast-sub-options desktop-only hidden"><div class="fast-sub-label">运行中发送方式</div><div class="delivery-modes"><label><input type="radio" name="fastDelivery" value="queue"><span>排队<small>本轮结束后执行</small></span></label><label><input type="radio" name="fastDelivery" value="immediate"><span>立即执行<small>直接发给会话</small></span></label></div></div></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label><label><input type="radio" name="runningSend" value="steer"><span>直接插入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label></div></fieldset><p class="settings-note">上方偏好只保存在这台设备上。</p><section id="machineNames" class="relay-settings hidden" aria-labelledby="machineNamesTitle">
+<dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><button id="accountSettings" type="button" aria-haspopup="dialog" aria-controls="accountsDialog"><span><strong>账号与订阅 <span class="account-experiment">实验</span></strong><small>查看各工具的登录账号和订阅级别</small></span><span aria-hidden="true">›</span></button><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>晴空极光</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>猫头鹰</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>卡皮巴拉</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>小熊猫</span></label></fieldset><fieldset id="sendModeOptions" class="running-send-options cli-only"><legend>发送模式</legend><div class="delivery-modes"><label><input type="radio" name="sendMode" value="fast"><span>快速模式<small>点击发送直接执行</small></span></label><label><input type="radio" name="sendMode" value="confirm"><span>确认模式<small>发送前弹窗核对并选择执行方式</small></span></label></div><div id="fastDeliveryOptions" class="fast-sub-options desktop-only hidden"><div class="fast-sub-label">运行中发送方式</div><div class="delivery-modes"><label><input type="radio" name="fastDelivery" value="queue"><span>排队<small>本轮结束后执行</small></span></label><label><input type="radio" name="fastDelivery" value="immediate"><span>立即执行<small>直接发给会话</small></span></label></div></div></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label><label><input type="radio" name="runningSend" value="steer"><span>直接插入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label></div></fieldset><p class="settings-note">上方偏好只保存在这台设备上。</p><section id="machineNames" class="relay-settings hidden" aria-labelledby="machineNamesTitle">
   <h3 id="machineNamesTitle">服务器名称</h3>
   <form id="machineNameForm">
     <label for="machineNameTarget">选择服务器</label><select id="machineNameTarget"></select>
