@@ -95,7 +95,7 @@ const lists={
  assert.ok(screenRequests('217').length&&screenRequests('217').every(r=>r.machine==='218'),JSON.stringify(codexRequests()));
  assert.ok((await page.evaluate(()=>window.eventUrls.at(-1))).includes('machine=218'));
  await page.locator('#newButton').click();
- assert.equal(await page.locator('#newDialog h2').innerText(),'新建任务 · 218');
+ assert.equal(await page.locator('#newDialog h2').innerText(),'新建会话 · 218');
  await page.locator('#newCancel').click();
  // Each machine keeps its own snapshot; the first machine keeps the old key names.
  const keys=await page.evaluate(()=>Object.keys(localStorage));
@@ -110,7 +110,7 @@ const lists={
  await page.click('#settingsClose');
  assert.equal(await switchText(page,'218'),'训练服务器');
  assert.equal(await pressed(page),'218');
- await page.click('#newButton');assert.equal(await page.innerText('#newDialog h2'),'新建任务 · 训练服务器');await page.click('#newCancel');
+ await page.click('#newButton');assert.equal(await page.innerText('#newDialog h2'),'新建会话 · 训练服务器');await page.click('#newCancel');
  await page.reload();await page.waitForSelector('.project summary');
  assert.equal(await switchText(page,'218'),'训练服务器');
  await page.click('#settingsButton');await page.click('#machineNameReset');

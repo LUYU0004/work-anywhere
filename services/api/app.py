@@ -707,7 +707,13 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
                 if length < 1 or length > 34000:
                     raise ValueError("Invalid length")
                 payload = json.loads(self.rfile.read(length))
-                if not isinstance(payload, dict) or payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
+                # 新建会话 (CLI workspace): a name and no text creates an empty session; its first message starts the CLI.
+                if new_match and isinstance(payload, dict) and "text" not in payload and "title" in payload:
+                    title = payload["title"]
+                    if not isinstance(title, str) or len(title.strip()) > 80 or re.search(r"[\x00-\x1f\x7f]", title):
+                        return self.send_json(400, {"error": "会话名称最多 80 字，且只能一行"})
+                    payload = {"title": title.strip(), **{key: payload[key] for key in ("model", "permission") if key in payload}}
+                elif not isinstance(payload, dict) or payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
                     raise ValueError("Confirmation required")
             except (ValueError, TypeError):
                 return self.send_json(400, {"error": "Invalid task"})
