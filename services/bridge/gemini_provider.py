@@ -313,8 +313,18 @@ class GeminiProvider:
                     fields = ["native_path", "cwd", "archived", "external_active"]
                     if item.get("imported") and not active and not item.get("custom_title"):
                         fields.extend(["updated_at", "title"])
+                    stale_ext = (time.time() - src["updated_at"]) > 180
+                    last_finished = max(
+                        (j.get("finished_at") or 0 for j in self.state["jobs"].values() if j.get("thread_id") == item["id"]),
+                        default=0,
+                    )
+                    if last_finished >= src["updated_at"] - 5:
+                        stale_ext = True
                     for field in fields:
-                        val = False if field == "external_active" and active else src[field]
+                        if field == "external_active":
+                            val = False if (active or stale_ext) else src[field]
+                        else:
+                            val = src[field]
                         if item.get(field) != val:
                             item[field] = val
                             changed = True
@@ -658,13 +668,19 @@ class GeminiProvider:
     def stop_thread(self, thread_id: str) -> bool:
         with self.lock:
             proc = self.processes.get(thread_id)
-            if not proc or proc.poll() is not None:
-                return False
-            try:
-                proc.terminate()
-            except OSError:
-                return False
-            return True
+            stopped = False
+            if proc and proc.poll() is None:
+                try:
+                    proc.terminate()
+                    stopped = True
+                except OSError:
+                    pass
+            item = self.state["threads"].get(thread_id)
+            if item and item.get("external_active"):
+                item["external_active"] = False
+                self._save(force=True)
+                stopped = True
+            return stopped
 
     def delete_thread(self, thread_id: str) -> dict:
         with self.lock:
