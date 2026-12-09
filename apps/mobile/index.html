@@ -1120,10 +1120,27 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function persistLastThread(id,entry){
     if(!id||!entry||selectedThread?.id!==id)return;
     try{
-      const tail=entry.messages.slice(-12).map(m=>({id:m.id,role:m.role,phase:m.phase,text:m.pending?m.text:(m.text||'').slice(0,8000),...(m.pending?{pending:true}:{})}));
+      const recent=entry.messages.slice(-12);
+      let partial=Boolean(entry.partial)||recent.length<entry.messages.length;
+      const tail=recent.map(m=>{
+        const text=m.text||'';
+        if(!m.pending&&text.length>8000)partial=true;
+        return {id:m.id,role:m.role,phase:m.phase,text:m.pending?text:text.slice(0,8000),...(m.pending?{pending:true}:{})};
+      });
       const project=selectedProject&&{id:selectedProject.id,name:selectedProject.name,root:selectedProject.root,provider:selectedProject.provider};
-      const payload=JSON.stringify({id,project,thread:selectedThread,nextCursor:entry.nextCursor,messages:tail});
-      if(payload.length<=65536)localStorage.setItem(machineKey('workanywhere-swr-thread'),payload);
+      const snapshot={id,project,thread:selectedThread,nextCursor:entry.nextCursor,rev:entry.rev||0,partial,messages:tail};
+      const limit=65536;
+      let payload=JSON.stringify(snapshot);
+      if(payload.length>limit){
+        snapshot.partial=true;
+        let size=payload.length;
+        while(tail.length&&size>limit){
+          const oldest=tail.shift();
+          size-=JSON.stringify(oldest).length+(tail.length?1:0);
+        }
+        payload=JSON.stringify(snapshot);
+      }
+      if(payload.length<=limit)localStorage.setItem(machineKey('workanywhere-swr-thread'),payload);
     }catch{}
   }
   // The workspace type is kept on its own: a large CLI list is skipped by the cache, but the page still has to start in CLI mode.
@@ -1177,7 +1194,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     prefetchCache.set(id,req);return req;
   }
   // A copy saved under another history_rev was read in a format the bridge no longer uses, however recent it is.
-  function cacheFresh(id){const entry=threadCache.get(id);return entry?.updatedAt>=listedTime(id)&&(entry.rev||0)===listedRev(id)}
+  function cacheFresh(id){const entry=threadCache.get(id);return !entry?.partial&&entry?.updatedAt>=listedTime(id)&&(entry.rev||0)===listedRev(id)}
   // After each list refresh: running, then unread, then the five most recent sessions, two requests at a time and none while hidden.
   let prefetchQueue=[],prefetchActive=0;
   async function prefetchRecent(){
@@ -1211,7 +1228,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     });
   }
   function storeThread(id){
-    const entry=threadCache.get(id);if(!entry)return;
+    const entry=threadCache.get(id);if(!entry||entry.partial)return;
     const record={id,messages:entry.messages.filter(item=>!item.pending),nextCursor:entry.nextCursor??null,updatedAt:entry.updatedAt||0,rev:entry.rev||0,usedAt:lastUsedAt=Math.max(Date.now(),lastUsedAt+1)};
     let size=Infinity;try{size=JSON.stringify(record).length}catch{}
     void threadDb().then(db=>{
@@ -2538,7 +2555,11 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     try{
       const savedProj=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-projects'))||'null');
       const savedThread=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-thread'))||'null');
-      if(savedThread?.id&&Array.isArray(savedThread.messages))threadCache.set(savedThread.id,{messages:savedThread.messages,nextCursor:savedThread.nextCursor||null});
+      if(savedThread?.id&&Array.isArray(savedThread.messages)){
+        // Older snapshots did not record truncation. Only a complete snapshot owns its paging cursor.
+        const partial=savedThread.partial!==false;
+        threadCache.set(savedThread.id,{messages:savedThread.messages,partial,rev:savedThread.rev||0,nextCursor:partial?null:savedThread.nextCursor||null});
+      }
       if(Array.isArray(savedProj?.projects)){
         projects=savedProj.projects;applyArchived(savedProj.archived_projects);configureWorkspace(savedProj);
       }
@@ -2734,8 +2755,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   async function loadHistory(older=false,automatic=false){
     if(!selectedThread||(older&&!historyCursor)||(automatic&&(document.hidden||jobId||historyBusy)))return;
-    // What is on screen was read in another history format: replace it with a whole first page instead of merging.
-    if(automatic&&(threadCache.get(selectedThread.id)?.rev||0)!==listedRev(selectedThread.id))automatic=false;
+    // A shortened preview or an older history format needs a whole first page and its matching cursor.
+    const cachedEntry=threadCache.get(selectedThread.id);
+    if(automatic&&(cachedEntry?.partial||(cachedEntry?.rev||0)!==listedRev(selectedThread.id)))automatic=false;
     historyBusy++;
     const id=selectedThread.id,version=++historyVersion,listed=listedTime(id);
     try{
