@@ -15,6 +15,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from project_archive import ArchiveFull, ArchiveStore
+from user_preferences import PreferenceMixin, PreferenceStore
 from push import Notifier, PushMixin, PushStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
@@ -107,10 +108,11 @@ def known_task(task_id: str) -> bool:
     )
 
 
-class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
+class Handler(PreferenceMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
     archive_store = ArchiveStore(PREFERENCES)
+    preference_store = PreferenceStore(PREFERENCES / "settings")
     # Phone notifications: each login's devices, and the key the push services check (made on first use).
     push_store = PushStore(PREFERENCES / "push")
     push_key_path = PREFERENCES / "push" / "vapid.json"
@@ -258,6 +260,8 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
         if self.auth_get(path):
             return
         if not self.allow_request(path):
+            return
+        if self.preferences_request(path):
             return
         if self.push_get(path):
             return
@@ -474,6 +478,8 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
         if not self.allow_request(urlsplit(self.path).path):
             return
         path = urlsplit(self.path).path
+        if self.preferences_request(path, post=True):
+            return
         if self.push_post(path):
             return
         if path == "/api/draft/rewrite":
@@ -551,7 +557,9 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
                 return self.send_json(415, {"error": "JSON required"})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if length < 1 or length > 34000:
+                if length > 32 * 1024 * 1024:
+                    return self.send_json(413, {"error": "请求过大（上限 32 MiB）"})
+                if length < 1:
                     raise ValueError("Invalid length")
                 payload = json.loads(self.rfile.read(length))
                 if payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):

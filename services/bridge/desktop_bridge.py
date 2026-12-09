@@ -20,6 +20,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from image_attachments import attachment_prompt, MAX_REQUEST_BYTES
+from file_preview import PreviewError, preview_file, normalize_message_links
 from change_monitor import ChangeMonitor, codex_last_message_ms
 
 HOME = Path.home()
@@ -59,6 +61,34 @@ def job_revisions():
 MONITOR = ChangeMonitor(CODEX_HOME, watched_thread_ids, job_revisions)
 
 
+def cancel_waiting_job(job_id):
+    """Cancel only bridge-owned waiting work, atomically against dispatch."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return 404, {'error': '排队指令不存在或跟踪记录已失效'}
+        if job['status'] == 'cancelled':
+            return 200, {'job_id': job_id, 'thread_id': job['thread_id'], 'status': 'cancelled'}
+        if job['status'] != 'waiting':
+            return 409, {'error': '指令已开始投递或执行，未取消'}
+        # Remove persistence first: failure must not hide a job that can run after restart.
+        (QUEUE_DIR / (job_id + '.json')).unlink(missing_ok=True)
+        job.update(status='cancelled', finished_at=time.time())
+        return 200, {'job_id': job_id, 'thread_id': job['thread_id'], 'status': 'cancelled'}
+
+
+def claim_waiting_job(job_id):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job or job['status'] != 'waiting':
+            return None
+        pending = QUEUE_DIR / (job_id + '.json')
+        sending = QUEUE_DIR / (job_id + '.sending.json')
+        pending.replace(sending)
+        job['status'] = 'queued'
+        return sending
+
+
 def queue_worker(thread_id):
     with JOBS_LOCK:
         if thread_id in QUEUE_WORKERS:
@@ -88,9 +118,9 @@ def queue_worker(thread_id):
                     if state in (None, 'notLoaded') and signature:
                         state = recorded_runtime(signature[1], signature[2])
                     if state in ('idle', 'notLoaded'):
-                        pending_file = QUEUE_DIR / (job['id'] + '.json')
-                        sending_file = QUEUE_DIR / (job['id'] + '.sending.json')
-                        pending_file.replace(sending_file)
+                        sending_file = claim_waiting_job(job['id'])
+                        if sending_file is None:
+                            continue
                         run_turn(job['id'], thread_id, job['cwd'], job['input_text'])
                         sending_file.unlink(missing_ok=True)
                         previous_signature = None
@@ -290,10 +320,10 @@ def threads_snapshot(include_cwd: bool = False) -> dict:
             if not project:
                 continue
             title = thread.get("name") or thread.get("preview") or "未命名任务"
-            if "## My request:" in title:
+            if not thread.get("name") and "## My request:" in title:
                 title = title.split("## My request:")[-1].strip()
             entry = {
-                "id": thread["id"], "title": title.strip()[:140],
+                "id": thread["id"], "title": title.strip() if thread.get("name") else title.strip()[:140],
                 "updated_at": thread.get("updatedAt"), "status": thread.get("status"),
                 "can_accept_input": thread.get("canAcceptDirectInput", True),
                 "model": thread.get("model"),
@@ -335,7 +365,8 @@ def threads_snapshot(include_cwd: bool = False) -> dict:
         for project in public:
             for entry in project['threads']:
                 entry['queued_count'] = sum(j['thread_id'] == entry['id'] and j['status'] == 'waiting' for j in JOBS.values())
-    return {"projects": public, "online": True}
+                entry['can_cancel_queued'] = True
+    return {"projects": public, "online": True, "image_paste": True, "file_attachments": True}
 
 
 def visible_thread(thread_id: str) -> dict | None:
@@ -431,7 +462,7 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(expected, supplied)
 
     def send_json(self, code: int, data: dict) -> None:
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(normalize_message_links(data), ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -479,13 +510,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, model_catalog())
             if url.path == "/projects":
                 return self.send_json(200, threads_snapshot())
+            file_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/file", url.path)
+            if file_match:
+                thread = visible_thread(file_match[1])
+                if not thread:
+                    return self.send_json(404, {"error": "会话不存在"})
+                try:
+                    if not thread.get('cwd') or not Path(thread['cwd']).is_dir():
+                        raise PreviewError(409, '会话缺少有效的项目工作目录')
+                    project = match_project(thread['cwd'], project_roots())
+                    if not project:
+                        return self.send_json(403, {"error": "会话项目不可用"})
+                    return self.send_json(200, preview_file(parse_qs(url.query).get('path', [''])[0], thread['cwd'], project['root']))
+                except PreviewError as exc:
+                    return self.send_json(exc.status, {"error": str(exc)})
             match = re.fullmatch(r"/threads/([0-9a-f-]{36})", url.path)
             if match and visible_thread(match.group(1)):
                 cursor = parse_qs(url.query).get("cursor", [None])[0]
                 requested = parse_qs(url.query).get("limit", ["20"])[0]
                 if not requested.isdecimal() or not 1 <= int(requested) <= 20:
                     return self.send_json(400, {"error": "Invalid limit"})
-                return self.send_json(200, history(match.group(1), cursor, int(requested)))
+                data = history(match.group(1), cursor, int(requested))
+                with JOBS_LOCK:
+                    data['queued_instructions'] = [
+                        {'id': job['id'], 'preview': job['input_text']}
+                        for job in sorted(JOBS.values(), key=lambda job: job.get('started_at', 0))
+                        if job['thread_id'] == match[1] and job['status'] == 'waiting']
+                return self.send_json(200, data)
             match = re.fullmatch(r"/jobs/([0-9a-f]{32})", url.path)
             if match:
                 after = parse_qs(url.query).get("after", ["0"])[0]
@@ -497,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(404, {"error": "Job not found"})
                     offset = min(int(after), len(job["events"]))
                     data = {k: job.get(k) for k in ("id", "thread_id", "status", "final_message", "error")}
-                    if job["status"] == "failed":
+                    if job["status"] in ("waiting", "failed"):
                         data["input_text"] = job.get("input_text", "")
                     data["events"] = job["events"][offset:offset + 100]
                     data["next"] = offset + len(data["events"])
@@ -509,6 +560,53 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self.authorized():
             return self.send_json(403, {"error": "Forbidden"})
+        cancel_match = re.fullmatch(r"/jobs/([0-9a-f]{32})/cancel", self.path)
+        if cancel_match:
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 1024 or not isinstance(json.loads(self.rfile.read(length)), dict):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                return self.send_json(400, {"error": "无效取消请求"})
+            try:
+                code, data = cancel_waiting_job(cancel_match[1])
+                return self.send_json(code, data)
+            except OSError:
+                return self.send_json(503, {"error": "无法移除排队记录，指令尚未取消，请重试"})
+        rename_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/rename", self.path)
+        if rename_match:
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 4096:
+                    raise ValueError()
+                payload = json.loads(self.rfile.read(length))
+                title = payload.get("title")
+                if (not isinstance(title, str) or not title.strip() or len(title) > 200
+                        or re.search(r"[\x00-\x1f\x7f]", title)):
+                    raise ValueError()
+                title = title.strip()
+            except (ValueError, TypeError, AttributeError):
+                return self.send_json(400, {"error": "请输入 1 至 200 字的单行会话名称"})
+            try:
+                thread_id = rename_match.group(1)
+                if not visible_thread(thread_id):
+                    return self.send_json(404, {"error": "Thread unavailable"})
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("desktop_send.py"))],
+                    input=json.dumps({"action": "rename", "thread_id": thread_id, "title": title}).encode("utf-8"),
+                    capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+                response = json.loads(result.stdout)
+                if result.returncode or response.get("renamed") is not True:
+                    raise RuntimeError(response.get("error") or "桌面未确认保存名称，请稍后重试")
+            except subprocess.TimeoutExpired:
+                return self.send_json(503, {"error": "保存名称超时，请刷新核对后重试"})
+            except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+                return self.send_json(503, {"error": str(exc)[:300] or "无法保存名称，请稍后重试"})
+            return self.send_json(200, {"ok": True, "title": title})
         quick_chat = self.path == "/quick-chat"
         new_match = re.fullmatch(r"/projects/([0-9a-f-]{36})/threads", self.path)
         continue_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/turns", self.path)
@@ -518,7 +616,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(415, {"error": "JSON required"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length < 1 or length > 34000:
+            if length > MAX_REQUEST_BYTES:
+                return self.send_json(413, {"error": "请求过大（上限 32 MiB）"})
+            if length < 1:
                 raise ValueError("Invalid length")
             payload = json.loads(self.rfile.read(length))
             prompt = payload["text"]
@@ -530,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Invalid delivery mode')
             if payload.get("confirmed") is not True or not isinstance(prompt, str):
                 raise ValueError("Confirmation required")
-            if not prompt.strip() or len(prompt.encode("utf-8")) > 32000:
+            if (not prompt.strip() and not payload.get("images") and not payload.get("files")) or len(prompt.encode("utf-8")) > 32000:
                 raise ValueError("Invalid text")
             if quick_chat:
                 CHAT_ROOT.mkdir(parents=True, exist_ok=True)
@@ -559,6 +659,12 @@ class Handler(BaseHTTPRequestHandler):
         with JOBS_LOCK:
             if thread_id is None and any(job['thread_id'] is None and job["status"] in ("queued", "running") for job in JOBS.values()):
                 return self.send_json(409, {"error": "Another local Codex task is running"})
+            try:
+                prompt = attachment_prompt(prompt, payload.get("images"), HOME / ".config" / "voice-ide" / "images", payload.get("files"))
+            except ValueError as exc:
+                return self.send_json(400, {"error": str(exc)})
+            except OSError:
+                return self.send_json(503, {"error": "图片保存失败，请稍后重试"})
             job_id = uuid.uuid4().hex
             JOBS[job_id] = {"id": job_id, "thread_id": thread_id,
                             "status": 'waiting' if mode == 'queue' and thread_id else 'queued',
