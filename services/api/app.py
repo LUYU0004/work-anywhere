@@ -777,6 +777,10 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
             return self.send_file(ROOT / "apps" / "mobile" / "assets" / "redpanda-lie.png",
                                   "image/png",
                                   cache_control="public, max-age=604800")
+        if path == "/assets/redpanda-dusk.jpg":
+            return self.send_file(ROOT / "apps" / "mobile" / "assets" / "redpanda-dusk.jpg",
+                                  "image/jpeg",
+                                  cache_control="public, max-age=604800")
         if path == "/assets/capybara-corner.png":
             return self.send_file(ROOT / "apps" / "mobile" / "assets" / "capybara-corner.png",
                                   "image/png",

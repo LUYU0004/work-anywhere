@@ -736,10 +736,7 @@ html[data-theme="orange"]{color-scheme:light;--bg:#faf8f4;--sidebar-bg:#eeeae3;-
 /* Red Panda: Golden-Hour Sunset Windowsill & Afterglow Clouds. */
 .rp-backdrop{display:none}
 html[data-theme="orange"] body{background:#faf5ee}
-html[data-theme="orange"] .rp-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 82% 20%,rgba(246,166,102,.28) 0,rgba(248,200,144,.14) 28%,transparent 54%),radial-gradient(circle at 20% 76%,rgba(222,146,108,.12) 0,transparent 48%),linear-gradient(180deg,#f7efe8 0%,#fbf3ea 44%,#fbe7d2 78%,#f4d6b8 100%)}
-html[data-theme="orange"] .rp-sky{position:absolute;inset:0;width:100%;height:58%;opacity:.92}
-html[data-theme="orange"] .rp-horizon{position:absolute;left:0;right:0;bottom:0;width:100%;height:clamp(170px,30vh,300px);opacity:.9}
-html[data-theme="orange"] .rp-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(112px,13.5vw,168px);height:auto;opacity:.52;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 8px 18px rgba(130,68,42,.15))}
+html[data-theme="orange"] .rp-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:linear-gradient(180deg,rgba(250,245,238,.36) 0%,rgba(250,245,238,.16) 55%,rgba(250,245,238,.08) 100%),url('/assets/redpanda-dusk.jpg') right bottom/cover no-repeat,#faf5ee}
 html[data-theme="orange"] .shell{position:relative}
 html[data-theme="orange"] .sidebar{background:radial-gradient(circle at 88% 12%,rgba(244,166,104,.16) 0,transparent 42%),linear-gradient(180deg,rgba(244,236,227,.86) 0%,rgba(242,232,220,.86) 100%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 html[data-theme="orange"] .chat{background:transparent}
@@ -748,7 +745,7 @@ html[data-theme="orange"] .composer-wrap{background:transparent}
 html[data-theme="orange"] .composer{position:relative;border-radius:20px}
 html[data-theme="orange"] .composer::before{content:"";position:absolute;left:18px;bottom:calc(100% - 4px);width:104px;height:50px;background:url('/assets/redpanda-lie.png') center bottom/contain no-repeat;pointer-events:none;z-index:2;filter:drop-shadow(0 3px 6px rgba(130,68,42,.12))}
 html[data-theme="orange"] #queuedInstructions:not(.hidden)+.composer::before{display:none}
-@media(max-width:700px){html[data-theme="orange"] .rp-corner{opacity:.38;width:104px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom))}html[data-theme="orange"] .composer::before{left:14px;width:88px;height:42px;bottom:calc(100% - 4px)}}
+@media(max-width:700px){html[data-theme="orange"] .composer::before{left:14px;width:88px;height:42px;bottom:calc(100% - 4px)}}
 /* Gemini Light: Airy Aurora Minimal (crisp daylight studio with iridescent blue-violet wash). */
 html[data-theme="gemini-light"] .sidebar{background:radial-gradient(circle at 10% 4%,rgba(66,133,244,.11) 0,transparent 46%),linear-gradient(180deg,#eaf1fb 0%,#f1f5fa 55%,#f5f7fb 100%);border-right:1px solid rgba(66,133,244,.09)}
 html[data-theme="gemini-light"] .chat{background:radial-gradient(circle at 88% 8%,rgba(66,133,244,.08) 0,transparent 42%),radial-gradient(circle at 72% 16%,rgba(155,114,203,.07) 0,transparent 38%),radial-gradient(circle at 14% 90%,rgba(217,101,112,.045) 0,transparent 40%),#ffffff}
@@ -1114,55 +1111,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
 </style>
 </head>
 <body>
-<div class="rp-backdrop" aria-hidden="true">
-  <svg class="rp-sky" viewBox="0 0 1200 500" preserveAspectRatio="xMaxYMin slice" fill="none">
-    <defs>
-      <radialGradient id="rpSunGlow" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stop-color="#ffca84" stop-opacity=".55"/>
-        <stop offset="48%" stop-color="#f5a66c" stop-opacity=".18"/>
-        <stop offset="100%" stop-color="#f5a66c" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="rpSunDisc" cx="42%" cy="38%" r="65%">
-        <stop offset="0%" stop-color="#fff2d2"/>
-        <stop offset="68%" stop-color="#f8b774"/>
-        <stop offset="100%" stop-color="#e58c58"/>
-      </radialGradient>
-      <linearGradient id="rpCloudWarm" x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stop-color="#e9a17e" stop-opacity="0"/>
-        <stop offset="28%" stop-color="#eeb088" stop-opacity=".36"/>
-        <stop offset="72%" stop-color="#f7cca2" stop-opacity=".42"/>
-        <stop offset="100%" stop-color="#f7cca2" stop-opacity="0"/>
-      </linearGradient>
-      <linearGradient id="rpCloudSoft" x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stop-color="#e49a7c" stop-opacity="0"/>
-        <stop offset="35%" stop-color="#e6a082" stop-opacity=".28"/>
-        <stop offset="78%" stop-color="#f5c59c" stop-opacity=".32"/>
-        <stop offset="100%" stop-color="#f5c59c" stop-opacity="0"/>
-      </linearGradient>
-    </defs>
-    <circle cx="1012" cy="148" r="168" fill="url(#rpSunGlow)"/>
-    <circle cx="1012" cy="148" r="46" fill="url(#rpSunDisc)" opacity=".88"/>
-    <path d="M520 112C600 94 690 92 786 106C846 115 918 112 996 100C1062 90 1134 96 1196 114C1124 132 1030 134 940 128C832 121 710 132 588 128C554 127 532 120 520 112Z" fill="url(#rpCloudWarm)"/>
-    <path d="M120 168C220 144 334 146 444 162C536 175 642 168 746 156C826 147 908 154 966 172C880 188 760 190 648 184C510 177 368 192 224 186C174 184 140 178 120 168Z" fill="url(#rpCloudSoft)"/>
-    <path d="M680 214C768 196 868 198 968 210C1042 219 1122 214 1192 204C1130 228 1034 234 934 230C842 226 752 232 680 214Z" fill="url(#rpCloudWarm)" opacity=".82"/>
-    <g stroke="#8e5e46" stroke-width="1.6" stroke-linecap="round" opacity=".34">
-      <path d="M846 112q6-6 12 0q6-6 12 0"/>
-      <path d="M884 134q5-5 10 0q5-5 10 0"/>
-      <path d="M812 138q4-4 8 0q4-4 8 0"/>
-    </g>
-  </svg>
-  <svg class="rp-horizon" viewBox="0 0 1440 320" preserveAspectRatio="xMidYMax slice" fill="none">
-    <path d="M0 218Q210 154 440 194T900 172T1300 156L1440 176V320H0Z" fill="#dfb99f" opacity=".32"/>
-    <path d="M0 248Q170 202 360 228T780 214T1180 204T1440 228V320H0Z" fill="#ce9c7e" opacity=".3"/>
-    <path d="M0 248L188 196L212 212L174 218V320H0Z" fill="#9c6c52" opacity=".2"/>
-    <path d="M1440 232L1236 184L1214 200L1254 206V320H1440Z" fill="#9c6c52" opacity=".22"/>
-    <path d="M1236 184L1440 232" stroke="#7d503a" stroke-width="3" opacity=".26"/>
-    <path d="M188 196L0 248" stroke="#7d503a" stroke-width="3" opacity=".24"/>
-    <rect x="0" y="294" width="1440" height="26" fill="#b48364" opacity=".22"/>
-    <line x1="0" y1="294" x2="1440" y2="294" stroke="#8f5d42" stroke-width="2" opacity=".24"/>
-  </svg>
-  <img class="rp-corner" src="/assets/redpanda.png?v=2" alt="" loading="lazy" decoding="async">
-</div>
+<div class="rp-backdrop" aria-hidden="true"></div>
 <div class="capy-backdrop" aria-hidden="true">
   <svg class="capy-leaves" viewBox="0 0 240 200" fill="none">
     <path d="M234 -6C198 34 166 72 122 118" stroke="#7d5434" stroke-width="4" stroke-linecap="round"/>
