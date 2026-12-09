@@ -403,7 +403,7 @@
     .theme-swatch:before{content:"";position:absolute;inset:0 auto 0 0;width:30%;background:var(--sw-side)}
     .theme-swatch:after{content:"";position:absolute;right:12px;bottom:11px;width:44%;height:14px;border-radius:999px;background:var(--sw-accent)}
     .theme-swatch[data-swatch="gemini-light"]{--sw-main:#ffffff;--sw-side:#eaf1fb;--sw-bubble:#e7f0ff;--sw-accent:#2962e8;background:radial-gradient(circle at 86% 18%,#dbe7ff 0,transparent 52%),radial-gradient(circle at 20% 84%,#f0e4ff 0,transparent 50%),linear-gradient(135deg,#ffffff,#eef4fc)}
-    .theme-swatch[data-swatch="gemini-dark"]{--sw-main:#0b0d14;--sw-side:#111626;--sw-bubble:#183254;--sw-accent:#38e8ff;background:radial-gradient(circle at 82% 20%,rgba(0,229,255,.35) 0,transparent 52%),radial-gradient(circle at 18% 82%,rgba(192,38,211,.35) 0,transparent 52%),linear-gradient(135deg,#0b0d14,#141a2e)}
+    .theme-swatch[data-swatch="gemini-dark"]{--sw-main:#0b1120;--sw-side:#111a2e;--sw-bubble:#182b47;--sw-accent:#f5df9c;background:radial-gradient(circle at 78% 24%,#f8e6b0 0 11%,transparent 12%),radial-gradient(circle at 78% 24%,rgba(248,230,176,.28) 0,transparent 42%),linear-gradient(180deg,#091020 0 62%,#112238 78%,#09131f 100%)}
     .theme-swatch[data-swatch="classic"]{--sw-main:#f4f6ef;--sw-side:#e7ede4;--sw-bubble:#d8e9d9;--sw-accent:#e5872b;background:radial-gradient(circle at 78% 24%,#f49d37 0 11%,transparent 12%),radial-gradient(circle at 82% 22%,rgba(244,157,55,.32) 0,transparent 46%),radial-gradient(circle at 18% 86%,rgba(148,101,60,.36) 0,transparent 52%),linear-gradient(135deg,#eef5eb 0 58%,#dce9da 58% 80%,#b88a5e 100%)}
     .theme-swatch[data-swatch="auto"]{background:linear-gradient(90deg,#ffffff 0 50%,#131314 50% 100%)}
     .theme-swatch[data-swatch="auto"]:before,.theme-swatch[data-swatch="auto"]:after{inset:auto auto 11px 9%;width:32%;height:14px;border-radius:999px;background:#0b57d0}
@@ -748,9 +748,15 @@ html[data-theme="gemini-light"] .composer{background:#ffffff;border:1px solid rg
 html[data-theme="gemini-light"] .composer:focus-within{border-color:rgba(66,133,244,.45);box-shadow:0 8px 26px rgba(66,133,244,.13),0 0 0 3px rgba(66,133,244,.12)}
 html[data-theme="gemini-light"] .compose-actions #send,html[data-theme="gemini-light"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#1a68e0,#5b5fe6);box-shadow:0 3px 10px rgba(45,98,232,.24)}
 html[data-theme="gemini-light"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="gemini-light"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="gemini-light"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="gemini-light"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{background:linear-gradient(135deg,#1456bf,#4d51d4)}
-/* Gemini Dark: Cyber Neon Night (obsidian grid, cyan/violet neon halos, glowing borders). */
-html[data-theme="gemini-dark"] .sidebar{background:radial-gradient(circle at 12% 4%,rgba(0,229,255,.11) 0,transparent 42%),radial-gradient(circle at 88% 92%,rgba(192,38,211,.11) 0,transparent 44%),#10131e;border-right:1px solid rgba(56,189,248,.16)}
-html[data-theme="gemini-dark"] .chat{background:radial-gradient(circle at 86% 10%,rgba(0,229,255,.09) 0,transparent 42%),radial-gradient(circle at 14% 88%,rgba(192,38,211,.09) 0,transparent 42%),linear-gradient(rgba(56,189,248,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,.04) 1px,transparent 1px),#0b0d14;background-size:100% 100%,100% 100%,36px 36px,36px 36px,100% 100%}
+/* Gemini Dark: Tranquil Moonlit Forest Night with Owl. */
+.owl-backdrop{display:none}
+html[data-theme="gemini-dark"] .owl-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 86% 14%,rgba(248,230,176,.16) 0,rgba(148,186,238,.08) 26%,transparent 52%),radial-gradient(circle at 18% 82%,rgba(56,110,168,.14) 0,transparent 46%),linear-gradient(180deg,#080d1a 0%,#0d1629 54%,#122238 86%,#0c1727 100%)}
+html[data-theme="gemini-dark"] .owl-sky{position:absolute;inset:0;width:100%;height:55%;opacity:.92}
+html[data-theme="gemini-dark"] .owl-forest{position:absolute;left:0;right:0;bottom:0;width:100%;height:clamp(180px,30vh,310px);opacity:.95}
+html[data-theme="gemini-dark"] .owl-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(104px,12.5vw,152px);height:auto;opacity:.58;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 6px 18px rgba(176,208,255,.16))}
+html[data-theme="gemini-dark"] .shell{position:relative}
+html[data-theme="gemini-dark"] .sidebar{background:radial-gradient(circle at 12% 4%,rgba(125,180,240,.1) 0,transparent 44%),radial-gradient(circle at 88% 92%,rgba(248,226,166,.07) 0,transparent 44%),rgba(12,18,32,.84);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-right:1px solid rgba(140,180,230,.15)}
+html[data-theme="gemini-dark"] .chat{background:transparent}
 html[data-theme="gemini-dark"] .chat-head{background:rgba(11,13,20,.72);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid rgba(56,189,248,.12)}
 html[data-theme="gemini-dark"] .composer-wrap{background:transparent}
 html[data-theme="gemini-dark"] .provider-switch{background:rgba(13,16,27,.86);border:1px solid rgba(56,189,248,.18)}
@@ -764,7 +770,10 @@ html[data-theme="gemini-dark"] #completedTasks,html[data-theme="gemini-dark"] #r
 html[data-theme="gemini-dark"] #completedTasks .activity-heading,html[data-theme="gemini-dark"] #recentTasks .activity-heading{color:#c4a7f5}
 html[data-theme="gemini-dark"] .thread.active{background:linear-gradient(135deg,rgba(0,229,255,.16),rgba(139,92,246,.18));color:#e6fbff;box-shadow:inset 0 0 0 1px rgba(56,232,255,.32),0 0 12px rgba(0,229,255,.1)}
 html[data-theme="gemini-dark"] .bubble.user{border:1px solid rgba(56,232,255,.28)}
-html[data-theme="gemini-dark"] .composer{background:rgba(16,21,36,.82);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid rgba(56,189,248,.24);box-shadow:0 8px 28px rgba(0,0,0,.45),0 0 14px rgba(0,229,255,.07)}
+html[data-theme="gemini-dark"] .composer{position:relative;background:rgba(15,22,38,.84);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid rgba(148,188,238,.24);box-shadow:0 8px 28px rgba(0,0,0,.45),0 0 14px rgba(152,196,255,.08)}
+html[data-theme="gemini-dark"] .composer::before{content:"";position:absolute;left:18px;bottom:calc(100% - 4px);width:86px;height:54px;background:url('/assets/owl-perch.png') center bottom/contain no-repeat;pointer-events:none;z-index:2;filter:drop-shadow(0 4px 10px rgba(176,208,255,.18))}
+html[data-theme="gemini-dark"] #queuedInstructions:not(.hidden)+.composer::before{display:none}
+@media(max-width:700px){html[data-theme="gemini-dark"] .owl-corner{opacity:.48;width:96px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom))}html[data-theme="gemini-dark"] .composer::before{left:14px;width:74px;height:47px;bottom:calc(100% - 4px)}}
 html[data-theme="gemini-dark"] .composer:focus-within{border-color:rgba(56,232,255,.68);box-shadow:0 0 24px rgba(0,229,255,.2),0 0 0 2px rgba(168,85,247,.24)}
 html[data-theme="gemini-dark"] .compose-actions #send,html[data-theme="gemini-dark"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#00c8ff,#8b5cf6);color:#06111e;font-weight:700;border:0;box-shadow:0 0 16px rgba(0,200,255,.32)}
 html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{box-shadow:0 0 22px rgba(56,232,255,.48)}
@@ -1124,6 +1133,44 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   </svg>
   <img class="capy-corner" src="/assets/capybara-corner.png" alt="" loading="lazy" decoding="async">
 </div>
+<div class="owl-backdrop" aria-hidden="true">
+  <svg class="owl-sky" viewBox="0 0 1200 500" preserveAspectRatio="xMaxYMin slice" fill="none">
+    <defs>
+      <radialGradient id="owlMoonGlow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#fff4cc" stop-opacity=".46"/>
+        <stop offset="45%" stop-color="#f5df9c" stop-opacity=".14"/>
+        <stop offset="100%" stop-color="#f5df9c" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="owlMoonDisc" cx="38%" cy="34%" r="65%">
+        <stop offset="0%" stop-color="#fffbe6"/>
+        <stop offset="72%" stop-color="#f5df9c"/>
+        <stop offset="100%" stop-color="#d8be7c"/>
+      </radialGradient>
+    </defs>
+    <circle cx="1048" cy="112" r="142" fill="url(#owlMoonGlow)"/>
+    <circle cx="1048" cy="112" r="44" fill="url(#owlMoonDisc)"/>
+    <circle cx="1034" cy="100" r="8" fill="#dfc482" opacity=".38"/>
+    <circle cx="1062" cy="126" r="11" fill="#d5b874" opacity=".32"/>
+    <circle cx="1064" cy="96" r="5" fill="#dfc482" opacity=".3"/>
+    <g fill="#e8f1ff">
+      <circle cx="140" cy="72" r="1.4" opacity=".55"/><circle cx="248" cy="128" r="1.1" opacity=".4"/>
+      <circle cx="380" cy="58" r="1.6" opacity=".6"/><circle cx="496" cy="144" r="1.2" opacity=".45"/>
+      <circle cx="622" cy="82" r="1.5" opacity=".55"/><circle cx="744" cy="166" r="1.1" opacity=".4"/>
+      <circle cx="836" cy="64" r="1.7" opacity=".68"/><circle cx="918" cy="148" r="1.2" opacity=".48"/>
+      <circle cx="956" cy="54" r="1.3" opacity=".52"/><circle cx="1144" cy="74" r="1.4" opacity=".56"/>
+      <circle cx="1128" cy="212" r="1.2" opacity=".42"/><circle cx="786" cy="224" r="1" opacity=".35"/>
+      <circle cx="564" cy="210" r="1.1" opacity=".36"/><circle cx="312" cy="196" r="1.2" opacity=".38"/>
+      <path d="M884 86l2.4 6.2 6.2 2.4-6.2 2.4-2.4 6.2-2.4-6.2-6.2-2.4 6.2-2.4Z" fill="#fff4cf" opacity=".62"/>
+      <path d="M446 92l1.8 4.6 4.6 1.8-4.6 1.8-1.8 4.6-1.8-4.6-4.6-1.8 4.6-1.8Z" fill="#d8ecff" opacity=".48"/>
+    </g>
+  </svg>
+  <svg class="owl-forest" viewBox="0 0 1440 320" preserveAspectRatio="xMidYMax slice" fill="none">
+    <path d="M0 226Q180 164 360 196T760 178T1140 162T1440 190V320H0Z" fill="#13243b" opacity=".55"/>
+    <path d="M0 248L24 216L42 240L72 186L96 234L126 202L152 244L194 172L224 234L254 198L282 240L326 162L360 232L394 190L424 238L468 176L500 234L536 204L566 244L612 168L648 232L682 194L714 238L762 174L796 234L834 198L868 242L918 164L954 230L990 186L1024 236L1072 158L1110 228L1148 188L1182 234L1228 166L1266 230L1304 192L1338 236L1386 174L1420 226L1440 208V320H0Z" fill="#0d1b2f" opacity=".78"/>
+    <path d="M0 278L36 232L60 264L104 202L134 256L174 218L204 268L252 194L288 260L330 222L366 270L416 206L454 264L498 228L534 274L586 198L624 262L670 226L708 272L760 204L800 266L846 228L884 274L938 192L980 262L1024 220L1064 268L1120 188L1164 258L1210 218L1248 266L1302 196L1346 260L1392 224L1440 258V320H0Z" fill="#08111f" opacity=".94"/>
+  </svg>
+  <img class="owl-corner" src="/assets/owl-corner.png" alt="" loading="lazy" decoding="async">
+</div>
 <div class="shell" id="shell">
   <aside class="sidebar">
     <div class="side-top">
@@ -1187,7 +1234,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   </main>
 </div>
 <div id="projectMenu" class="project-menu hidden" role="menu" aria-label="项目操作"><button id="projectMenuItem" type="button" role="menuitem"></button></div>
-<dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><button id="accountSettings" type="button" aria-haspopup="dialog" aria-controls="accountsDialog"><span><strong>账号与订阅 <span class="account-experiment">实验</span></strong><small>查看各工具的登录账号和订阅级别</small></span><span aria-hidden="true">›</span></button><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>晴空极光</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>霓虹暗夜</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>卡皮巴拉</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>小熊猫</span></label></fieldset><fieldset id="sendModeOptions" class="running-send-options cli-only"><legend>发送模式</legend><div class="delivery-modes"><label><input type="radio" name="sendMode" value="fast"><span>快速模式<small>点击发送直接执行</small></span></label><label><input type="radio" name="sendMode" value="confirm"><span>确认模式<small>发送前弹窗核对并选择执行方式</small></span></label></div><div id="fastDeliveryOptions" class="fast-sub-options desktop-only hidden"><div class="fast-sub-label">运行中发送方式</div><div class="delivery-modes"><label><input type="radio" name="fastDelivery" value="queue"><span>排队<small>本轮结束后执行</small></span></label><label><input type="radio" name="fastDelivery" value="immediate"><span>立即执行<small>直接发给会话</small></span></label></div></div></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label><label><input type="radio" name="runningSend" value="steer"><span>直接插入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label></div></fieldset><p class="settings-note">上方偏好只保存在这台设备上。</p><section id="machineNames" class="relay-settings hidden" aria-labelledby="machineNamesTitle">
+<dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle"><div class="settings-head"><h2 id="settingsTitle">设置</h2><button id="settingsClose" type="button" aria-label="关闭设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><button id="accountSettings" type="button" aria-haspopup="dialog" aria-controls="accountsDialog"><span><strong>账号与订阅 <span class="account-experiment">实验</span></strong><small>查看各工具的登录账号和订阅级别</small></span><span aria-hidden="true">›</span></button><fieldset class="theme-options"><legend>配色</legend><label class="theme-option"><input type="radio" name="theme" value="gemini-light"><span class="theme-swatch" data-swatch="gemini-light" aria-hidden="true"></span><span>晴空极光</span></label><label class="theme-option"><input type="radio" name="theme" value="gemini-dark"><span class="theme-swatch" data-swatch="gemini-dark" aria-hidden="true"></span><span>猫头鹰</span></label><label class="theme-option"><input type="radio" name="theme" value="classic"><span class="theme-swatch" data-swatch="classic" aria-hidden="true"></span><span>卡皮巴拉</span></label><label class="theme-option"><input type="radio" name="theme" value="orange"><span class="theme-swatch" data-swatch="orange" aria-hidden="true"></span><span>小熊猫</span></label></fieldset><fieldset id="sendModeOptions" class="running-send-options cli-only"><legend>发送模式</legend><div class="delivery-modes"><label><input type="radio" name="sendMode" value="fast"><span>快速模式<small>点击发送直接执行</small></span></label><label><input type="radio" name="sendMode" value="confirm"><span>确认模式<small>发送前弹窗核对并选择执行方式</small></span></label></div><div id="fastDeliveryOptions" class="fast-sub-options desktop-only hidden"><div class="fast-sub-label">运行中发送方式</div><div class="delivery-modes"><label><input type="radio" name="fastDelivery" value="queue"><span>排队<small>本轮结束后执行</small></span></label><label><input type="radio" name="fastDelivery" value="immediate"><span>立即执行<small>直接发给会话</small></span></label></div></div></fieldset><fieldset id="runningSendOptions" class="running-send-options cli-only"><legend>运行中发送</legend><div class="delivery-modes"><label><input type="radio" name="runningSend" value="queued"><span>排队<small>等这一轮结束后再执行</small></span></label><label><input type="radio" name="runningSend" value="steer"><span>直接插入<small>送进正在运行的这一轮，下一步就能看到；Gemini 仍排队</small></span></label></div></fieldset><p class="settings-note">上方偏好只保存在这台设备上。</p><section id="machineNames" class="relay-settings hidden" aria-labelledby="machineNamesTitle">
   <h3 id="machineNamesTitle">服务器名称</h3>
   <form id="machineNameForm">
     <label for="machineNameTarget">选择服务器</label><select id="machineNameTarget"></select>
