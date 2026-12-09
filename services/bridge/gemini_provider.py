@@ -476,6 +476,36 @@ class GeminiProvider:
         records.sort(key=lambda r: r.pop("_step"))
         return records
 
+    @staticmethod
+    def _normalize_messages(messages: list[dict]) -> list[dict]:
+        """Ensure historical turns with old ':live' IDs place final_answer AFTER their commands
+        and clear stale streaming flags on finished command bubbles."""
+        out: list[dict] = []
+        n = len(messages)
+        i = 0
+        while i < n:
+            m = messages[i]
+            mid = m.get("id") or ""
+            if m.get("role") == "assistant" and mid.endswith(":live"):
+                job_prefix = mid[:-5]  # "<job_id>"
+                cmd_prefix = job_prefix + ":cmd:"
+                cmds = []
+                j = i + 1
+                while j < n and (messages[j].get("id") or "").startswith(cmd_prefix):
+                    c = dict(messages[j])
+                    if m.get("phase") == "final_answer" or not m.get("streaming"):
+                        c["streaming"] = False
+                    cmds.append(c)
+                    j += 1
+                if cmds:
+                    out.extend(cmds)
+                    out.append(m)
+                    i = j
+                    continue
+            out.append(m)
+            i += 1
+        return out
+
     def history(self, thread_id: str, cursor: str | None, limit: int = 20) -> dict:
         with self.lock:
             item = self.state["threads"].get(thread_id)
@@ -495,8 +525,18 @@ class GeminiProvider:
                 if job.get("thread_id") == thread_id and job.get("status") == "waiting":
                     messages.append({"id": job["id"] + ":user", "role": "user", "text": job["input_text"]})
                     messages.append({"id": job["id"] + ":waiting", "role": "system", "text": "任务已收到，等待执行"})
+        messages = self._normalize_messages(messages)
         end = len(messages) if not cursor else min(len(messages), int(cursor))
-        start = max(0, end - limit * 10)
+        # Count pagination budget by conversation messages (user/assistant/system), not command steps,
+        # so a long run of tool calls never pushes the final answer off the initial page.
+        target_conv = max(limit * 2, 6)
+        conv_count = 0
+        start = end
+        min_start = max(0, end - 240)
+        while start > min_start and conv_count < target_conv:
+            start -= 1
+            if messages[start].get("role") != "command":
+                conv_count += 1
         return {"messages": messages[start:end], "next_cursor": str(start) if start else None}
 
     def submit(self, thread_id: str | None, cwd: str, prompt: str, model: str | None, mode: str) -> dict:
@@ -696,7 +736,7 @@ class GeminiProvider:
         stop_watchdog = None
         result = None
         streamed_chunks: list[str] = []
-        live_msg_id = job["id"] + ":live"
+        step_chunks: dict[int, list[str]] = {}
         try:
             prompt_text = job["input_text"]
             if fork_context:
@@ -787,16 +827,19 @@ class GeminiProvider:
                     step_index = step.get("step_index", 0)
                     if step_type == "agent_response" and step.get("text_delta"):
                         streamed_chunks.append(step["text_delta"])
-                        combined = "".join(streamed_chunks)[:30000]
+                        chunks = step_chunks.setdefault(step_index, [])
+                        chunks.append(step["text_delta"])
+                        combined = "".join(chunks)[:30000]
+                        step_msg_id = f"{job['id']}:msg:{step_index}"
                         now_mono = time.monotonic()
                         with self.lock:
-                            existing = next((m for m in reversed(item["messages"]) if m.get("id") == live_msg_id), None)
+                            existing = next((m for m in reversed(item["messages"]) if m.get("id") == step_msg_id), None)
                             if existing:
                                 existing["text"] = combined
                                 existing["streaming"] = True
                             else:
                                 item["messages"].append({
-                                    "id": live_msg_id,
+                                    "id": step_msg_id,
                                     "role": "assistant",
                                     "phase": "commentary",
                                     "text": combined,
@@ -818,7 +861,7 @@ class GeminiProvider:
                             summary = ("$ " + cmd_str[:160]) if cmd_str else ("▶ " + tool_name)
                         elif params.get("Path") or params.get("path"):
                             fname = Path(str(params.get("Path") or params.get("path"))).name
-                            summary = f"▶ {tool_name}: {fname}"
+                            summary = f"▶ {tool_name} · {fname}"
                         else:
                             summary = f"▶ {tool_name}"
                         cmd_id = f"{job['id']}:cmd:{step_index}"
@@ -871,13 +914,17 @@ class GeminiProvider:
                     raise RuntimeError(f"Gemini 执行未成功：{detail}")
                 raise RuntimeError(f"Gemini 执行未成功（退出码 {code}），请稍后重试或发送「继续」")
             with self.lock:
+                job_prefix = job["id"] + ":"
+                for m in item["messages"]:
+                    if (m.get("id") or "").startswith(job_prefix) and m.get("streaming"):
+                        m["streaming"] = False
                 final = result.get("result") or "".join(streamed_chunks).strip()
-                existing = next((m for m in reversed(item["messages"]) if m.get("id") == live_msg_id), None)
-                if existing:
+                last_msg = item["messages"][-1] if item["messages"] else None
+                if last_msg and last_msg.get("role") == "assistant" and (last_msg.get("id") or "").startswith(job_prefix + "msg:"):
                     if final:
-                        existing["text"] = final[:30000]
-                    existing["phase"] = "final_answer"
-                    existing["streaming"] = False
+                        last_msg["text"] = final[:30000]
+                    last_msg["phase"] = "final_answer"
+                    last_msg["streaming"] = False
                 elif final:
                     item["messages"].append({
                         "id": job["id"] + ":final",
@@ -899,6 +946,10 @@ class GeminiProvider:
             if stop_watchdog:
                 stop_watchdog.set()
             with self.lock:
+                job_prefix = job["id"] + ":"
+                for m in item["messages"]:
+                    if (m.get("id") or "").startswith(job_prefix) and m.get("streaming"):
+                        m["streaming"] = False
                 if self.processes.get(thread_id) is process:
                     self.processes.pop(thread_id, None)
                 item["updated_at"] = time.time()

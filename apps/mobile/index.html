@@ -1555,7 +1555,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   const expandedCommandGroups=new Set(),openCommands=new Set();let foldThreadId=null,foldQueued=false;
   const shellTools=new Set(['Bash','bash','shell','exec','exec_command','run_command']);
   const readTools=new Set(['Read','read_file','view_file','NotebookRead']);
-  const editTools=new Set(['Edit','MultiEdit','Write','NotebookEdit','fileChange','apply_patch','replace_file_content','multi_replace_file_content','write_to_file']);
+  const editTools=new Set(['Edit','MultiEdit','Write','NotebookEdit','fileChange','apply_patch','replace_file_content','multi_replace_file_content','write_to_file','edit_file','write_file']);
   function firstLine(text){return String(text||'').split('\n',1)[0].trim()}
   function commandKind(text){
     const line=firstLine(text);
