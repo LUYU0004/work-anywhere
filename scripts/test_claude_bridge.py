@@ -30,6 +30,79 @@ class BridgeTests(unittest.TestCase):
     def submit(self, tid=None, **kwargs):
         return self.bridge.post_turn(tid, {'text': 'hello', 'confirmed': True, **kwargs})
 
+    def command_process(self, events):
+        writes = []
+        class Input(io.StringIO):
+            def write(self, value):
+                writes.extend(json.loads(line) for line in value.splitlines() if line)
+                return super().write(value)
+        class Process:
+            stdin = Input()
+            stdout = io.StringIO('\n'.join(json.dumps(e) for e in events))
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0
+        return Process(), writes
+
+    def command_init(self, *names):
+        return {'type': 'control_response', 'response': {'subtype': 'success', 'request_id': 'native-command',
+                'response': {'commands': [{'name': n} for n in names]}}}
+
+    def test_native_command_is_validated_before_user_input(self):
+        b = self.bridge
+        for text, supported in [('/compact', ['context']), ('/custom-review', ['custom-review'])]:
+            with self.subTest(text=text):
+                accepted = self.submit(text=text)
+                process, writes = self.command_process([self.command_init(*supported), {'type': 'result', 'result': 'done'}])
+                with patch.object(b.subprocess, 'Popen', return_value=process):
+                    b.execute(b.STATE['jobs'][accepted['job_id']])
+                self.assertEqual(writes[0]['type'], 'control_request')
+                users = [r for r in writes if r['type'] == 'user']
+                self.assertEqual(len(users), int(text == '/custom-review'))
+                job = b.STATE['jobs'][accepted['job_id']]
+                self.assertEqual(job['status'], 'completed' if users else 'failed')
+                if users: self.assertEqual(users[0]['message']['content'], text)
+
+    def test_compact_requires_boundary_and_keeps_session_identity(self):
+        b = self.bridge
+        for boundary in [False, True]:
+            with self.subTest(boundary=boundary):
+                accepted = self.submit(text='/compact 保留目标')
+                tid = accepted['thread_id']
+                events = [self.command_init('compact'), {'type': 'system', 'subtype': 'status', 'status': 'compacting'}]
+                if boundary: events.append({'type': 'system', 'subtype': 'compact_boundary', 'compact_metadata': {'pre_tokens': 730000}})
+                events.append({'type': 'result', 'result': 'Compacted' if boundary else 'Not enough messages to compact.', 'is_error': False})
+                process, writes = self.command_process(events)
+                with patch.object(b.subprocess, 'Popen', return_value=process): b.execute(b.STATE['jobs'][accepted['job_id']])
+                job = b.STATE['jobs'][accepted['job_id']]
+                self.assertEqual(job['status'], 'completed' if boundary else 'failed')
+                self.assertEqual(job['thread_id'], tid)
+                if boundary:
+                    self.assertEqual(job['compaction']['pre_tokens'], 730000)
+                    self.assertIn('压缩完成', job['notes'][0]['text'])
+                else: self.assertIn('未完成压缩', job['error'])
+
+    def test_slash_command_queues_instead_of_steering(self):
+        b = self.bridge
+        accepted = self.submit()
+        with b.LOCK: b.claim_job()
+        with patch.object(b, 'steer_running_job') as steer:
+            queued = self.submit(accepted['thread_id'], text='/context', mode='steer')
+        steer.assert_not_called()
+        self.assertEqual(b.STATE['jobs'][queued['job_id']]['status'], 'waiting')
+        with self.assertRaises(ValueError): self.submit(accepted['thread_id'], text='/clear', mode='queue')
+
+    def test_commands_query_avoids_history_and_keeps_project_scope(self):
+        b = self.bridge
+        accepted = self.submit()
+        request = self._bridge_server()
+        snapshot = {'state': 'ready', 'commands': [{'name': 'compact'}]}
+        with patch.object(b.CLAUDE_COMMANDS, 'snapshot', return_value=snapshot) as catalog, patch.object(b.native_sessions, 'history') as history:
+            code, data = request('/threads/' + accepted['thread_id'] + '?commands=1')
+        self.assertEqual(code, 200)
+        self.assertEqual(data, {'native_commands': snapshot})
+        catalog.assert_called_once_with('claude', str(b.ROOT))
+        history.assert_not_called()
+
     def test_account_summary_is_added_without_changing_usage_or_jobs(self):
         b = self.bridge
         request = self._bridge_server()

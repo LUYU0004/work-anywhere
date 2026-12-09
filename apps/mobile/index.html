@@ -1047,10 +1047,12 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
 .goal-actions .goal-clear:hover{background:var(--surface-hover)}
 .slash-menu{display:flex;flex-direction:column;gap:4px;margin-bottom:8px;padding:6px;border:1px solid var(--line-strong);border-radius:16px;background:var(--card);box-shadow:var(--shadow-md);max-height:240px;overflow:auto}
 .slash-menu.hidden{display:none}
-.slash-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border:0;border-radius:12px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.slash-item{min-height:48px;display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border:0;border-radius:12px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
 .slash-item:hover,.slash-item.active{background:var(--surface-hover)}
 .slash-item[aria-disabled="true"]{opacity:.58}
-.slash-cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:700;color:var(--accent);flex:none;min-width:74px}
+.slash-notice{padding:12px;color:var(--muted);font-size:13px;line-height:1.5}
+.slash-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.slash-cmd{max-width:45%;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:700;color:var(--accent);flex:none;min-width:74px}
 .slash-desc{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .slash-desc strong{font-size:13px;font-weight:600;color:var(--ink)}
 .slash-desc small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1174,7 +1176,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       <div id="handoffNote" class="handoff-note hidden" role="note"><span id="handoffText"></span><button id="openContinuation" class="hidden" type="button">打开接续的会话</button><button id="importFullContinuation" class="hidden" type="button">完整导入原会话并发送</button></div>
       <div id="terminalNote" class="handoff-note hidden" role="note">这条会话正在电脑上的终端或编辑器里运行，等它结束后才能从网页续聊。输入框里的内容会保留。</div><div id="localNote" class="handoff-note hidden" role="note">这条会话在电脑上的终端或 VS Code 里也开着。在网页上继续聊没问题；回到电脑后请重新打开它，才能看到网页上的对话。</div>
       <div id="composeError" class="compose-error hidden" role="alert"></div><div id="queuedInstructions" class="queued-instructions hidden" aria-label="排队中的指令" aria-live="polite"></div>
-      <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="原生 Codex 命令"></div>
+      <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="会话快捷指令"></div>
       <div id="attachedMentions" class="attached-mentions hidden" aria-label="已引用的插件"></div>
       <div class="composer"><textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg id="permissionIcon" class="permission-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="权限"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><button id="threadSpeedButton" class="codex-speed-button hidden" type="button" aria-label="Codex 速度，跟随 Codex" title="选择 Codex 速度" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7z"/></svg><span>跟随</span></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><label class="codex-speed hidden"><span>Codex 速度</span><select id="threadSpeed"></select><small class="speed-hint">Fast 加快输出，会增加额度消耗；从下一条消息生效。</small></label><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div><div id="permissionMenu" class="permission-menu"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="draftActionsButton" class="draft-actions-button" type="button" aria-label="输入框操作" title="输入框操作" aria-haspopup="dialog" aria-controls="draftActionsDialog"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
@@ -1239,7 +1241,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   </fieldset></form>
 </dialog>
 <dialog id="confirmDialog"><h2>确认发送给 Codex</h2><p id="confirmTarget"></p><textarea id="confirmText" class="preview" rows="4" aria-label="编辑即将发送的任务" required></textarea><div id="rewriteStatus" class="rewrite-feedback hidden" role="status"><span id="rewriteMessage"></span> <button id="undoRewrite" class="secondary hidden" type="button">撤销整理</button></div><div id="rewriteError" class="compose-error hidden" role="alert"></div><div id="deliveryModes" class="delivery-modes"><label><input type="radio" name="deliveryMode" value="immediate" checked><span>立即执行</span></label><label><input type="radio" name="deliveryMode" value="queue"><span>排队执行</span></label></div><div class="dialog-actions"><button id="rewrite" class="secondary" type="button" title="整理当前输入，保留原意，不自动发送">整理表达</button><button id="confirmBack" class="secondary" type="button">取消</button><button id="confirmSend" class="primary" type="button">确认并执行</button></div></dialog>
-<dialog id="draftActionsDialog" aria-labelledby="draftActionsTitle"><div class="settings-head"><h2 id="draftActionsTitle">输入框操作</h2><button id="draftActionsClose" type="button" aria-label="关闭输入框操作"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="draft-action-list"><button id="draftActionsRewrite" type="button">整理表达</button><button id="draftActionsClear" type="button">清空输入</button></div></dialog>
+<dialog id="draftActionsDialog" aria-labelledby="draftActionsTitle"><div class="settings-head"><h2 id="draftActionsTitle">输入框操作</h2><button id="draftActionsClose" type="button" aria-label="关闭输入框操作"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="draft-action-list"><button id="draftActionsCommands" type="button" hidden>/ 原生快捷指令</button><button id="draftActionsRewrite" type="button">整理表达</button><button id="draftActionsClear" type="button">清空输入</button></div></dialog>
 <dialog id="renameDialog" tabindex="-1" aria-labelledby="renameTitle"><h2 id="renameTitle">重命名会话</h2><label class="field" for="renameInput">会话名称</label><input id="renameInput" type="text" maxlength="200" required autocomplete="off"><p id="renameError" role="alert"></p><div class="dialog-actions"><button id="renameCancel" class="secondary" type="button">取消</button><button id="renameSave" class="primary" type="button">保存名称</button></div></dialog>
 <dialog id="forkConfirmDialog" tabindex="-1" aria-labelledby="forkConfirmTitle" aria-describedby="forkConfirmDescription"><h2 id="forkConfirmTitle">分叉会话？</h2><p id="forkConfirmDescription"></p><label class="field" for="forkTitleInput">新会话名称</label><input id="forkTitleInput" type="text" maxlength="200" required autocomplete="off"><div class="dialog-actions"><button id="forkCancel" class="secondary" type="button">取消</button><button id="forkConfirm" class="primary" type="button">确认分叉</button></div></dialog>
 <dialog id="deleteConfirmDialog" tabindex="-1" aria-labelledby="deleteConfirmTitle" aria-describedby="deleteConfirmDescription"><h2 id="deleteConfirmTitle">删除会话？</h2><p id="deleteConfirmDescription"></p><div class="dialog-actions"><button id="deleteCancel" class="secondary" type="button">取消</button><button id="deleteConfirm" class="primary" type="button">确认删除</button></div></dialog>
@@ -3364,7 +3366,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
-    cancelRewrite();
+    cancelRewrite();hideSlashMenu();
     // The desktop workspace lists several machines' sessions: opening one moves to its machine. The CLI lists one machine's.
     const targetMachine=thread?._machine??project?._machine??currentMachine;
     if(!cliBridge()&&targetMachine!==undefined&&targetMachine!==currentMachine)activateThreadMachine(targetMachine);
@@ -4105,6 +4107,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('rewriteDraft').onclick=()=>draftToolState==='undo'?undoRewrite('reply'):void rewriteDraft('reply');
   $('clear').onclick=()=>{cancelRewrite();$('reply').value='';resizeReply();refreshComposerMode();$('reply').focus()};
   function refreshDraftActions(){
+    $('draftActionsCommands').hidden=!isClaudeCommandThread();
     const source=$('rewriteDraft'),button=$('draftActionsRewrite');
     button.hidden=source.classList.contains('hidden');button.disabled=source.disabled;
     button.textContent=source.getAttribute('aria-label')||'整理表达';
@@ -4112,6 +4115,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   $('draftActionsButton').onclick=()=>{closeModelMenu(false);refreshDraftActions();$('draftActionsDialog').showModal()};
   $('draftActionsClose').onclick=()=>$('draftActionsDialog').close();
+  $('draftActionsCommands').onclick=()=>{$('draftActionsDialog').close();if($('reply').value.trim())return composeError('先发送或清空当前草稿，再选择原生指令。');$('reply').value='/';resizeReply();refreshComposerMode();$('reply').focus();updateSlashMenu()};
   $('draftActionsDialog').addEventListener('click',event=>{if(event.target===$('draftActionsDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()}});
   for(const [button,source] of [['draftActionsRewrite','rewriteDraft'],['draftActionsClear','clear']])$(button).onclick=()=>{$('draftActionsDialog').close();$(source).click()};
 
@@ -5075,8 +5079,39 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('pluginSearchScope').onchange=()=>void searchPlugins();
   $('pluginDetailBack').onclick=()=>{$('pluginsDetailView').classList.add('hidden');$('pluginsListView').classList.remove('hidden')};
   $('pluginUseBtn').onclick=()=>{if(!activePluginDetail?.invocable)return;attachPluginMention(activePluginDetail);$('pluginsDialog').close();$('reply').focus()};
-  function hideSlashMenu(){$('slashMenu')?.classList.add('hidden');slashItems=[]}
+  const claudeCommandCatalogs=new Map();
+  function isClaudeCommandThread(){return cliBridge()&&selectedThread?.provider==='claude'}
+  function claudeCommandKey(){return currentMachine+':'+selectedThread?.id}
+  function currentClaudeCommands(){return claudeCommandCatalogs.get(claudeCommandKey())?.data}
+  async function loadClaudeCommands(force=false){
+    if(!isClaudeCommandThread())return;
+    const id=selectedThread.id,machine=currentMachine,key=claudeCommandKey(),old=claudeCommandCatalogs.get(key);
+    if(old?.loading||(!force&&old&&Date.now()-old.at<(old.data?.state==='ready'?300000:30000)))return;
+    const entry={at:Date.now(),loading:true,data:{state:'loading',commands:[]}};claudeCommandCatalogs.set(key,entry);
+    try{
+      for(let attempt=0;attempt<12;attempt++){
+        if(currentMachine!==machine||selectedThread?.id!==id||!$('reply').value.startsWith('/'))break;
+        const result=await api('/api/codex/threads/'+id+'?commands=1&limit=1',{machine});
+        entry.data=result.native_commands||{state:'unsupported',commands:[],error:'当前机器尚未支持原生指令，请更新桥接。'};
+        if(entry.data.state!=='loading')break;
+        await new Promise(resolve=>setTimeout(resolve,1500));
+      }
+      if(entry.data.state==='loading')entry.data={state:'error',commands:[],error:'指令读取尚未完成，请稍后重试。'};
+    }catch(error){entry.data={state:'error',commands:[],error:error.message||'无法读取指令'}}
+    finally{entry.loading=false;entry.at=Date.now();if(key===claudeCommandKey()&&isClaudeCommandThread())updateSlashMenu()}
+  }
+  function chooseSlashItem(item,rest=''){
+    if(item.disabled){composeError(item.desc);return}
+    if(item.native){
+      composeError('');
+      $('reply').value=item.cmd+' '+rest;resizeReply();refreshComposerMode();hideSlashMenu();$('reply').focus();
+    }else{$('reply').value='';resizeReply();hideSlashMenu();item.run(rest)}
+  }
+  function hideSlashMenu(){$('slashMenu')?.classList.add('hidden');$('reply')?.setAttribute('aria-expanded','false');$('reply')?.removeAttribute('aria-activedescendant');slashItems=[]}
+
   function buildSlashCommands(){
+    if(isClaudeCommandThread())return (currentClaudeCommands()?.commands||[]).map(row=>({cmd:'/'+row.name,title:row.title||row.name,
+      desc:row.reason||row.description||row.argumentHint||'原生指令',disabled:!!row.disabled,native:true,aliases:row.aliases||[]}));
     const caps=currentCapabilities()?.codex;
     const codexOk=isCodexThread(selectedThread);
     const gFeat=caps?.features?.goals,pFeat=caps?.features?.plugins_search;
@@ -5089,26 +5124,49 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const menu=$('slashMenu'),val=$('reply')?.value||'';
     if(!menu||!selectedThread||!val.startsWith('/')||val.includes('\n')){hideSlashMenu();return}
     const token=val.split(/\s+/,1)[0].toLowerCase();
+    if(isClaudeCommandThread()){
+      if(/\s/.test(val)){hideSlashMenu();return}
+      void loadClaudeCommands();
+      const data=currentClaudeCommands();
+      if(data?.state!=='ready'){
+        slashItems=[];menu.classList.remove('hidden');menu.replaceChildren();
+        const note=document.createElement('div');note.className='slash-notice';note.setAttribute('role','status');
+        note.textContent=data?.state==='loading'?'正在读取本机 Claude 指令…':data?.error||'当前机器尚未支持原生指令。';menu.append(note);
+        if(data?.state==='error'){const retry=document.createElement('button');retry.type='button';retry.textContent='重试';retry.onclick=()=>void loadClaudeCommands(true);menu.append(retry)}
+        return;
+      }
+    }
     const list=buildSlashCommands().filter(item=>item.cmd.startsWith(token));
     if(!list.length){hideSlashMenu();return}
     slashItems=list;if(slashIndex>=list.length)slashIndex=0;
-    menu.classList.remove('hidden');
+    menu.classList.remove('hidden');$('reply').setAttribute('aria-expanded','true');$('reply').setAttribute('aria-controls','slashMenu');
+    $('reply').setAttribute('aria-activedescendant','slash-option-'+slashIndex);
     menu.replaceChildren(...list.map((item,idx)=>{
       const btn=document.createElement('button');btn.type='button';btn.className='slash-item'+(idx===slashIndex?' active':'');
-      btn.setAttribute('role','option');btn.setAttribute('aria-disabled',String(item.disabled));
+      btn.id='slash-option-'+idx;btn.setAttribute('role','option');btn.setAttribute('aria-selected',String(idx===slashIndex));btn.setAttribute('aria-disabled',String(item.disabled));
       const cmd=document.createElement('span');cmd.className='slash-cmd';cmd.textContent=item.cmd;
       const desc=document.createElement('span');desc.className='slash-desc';
       const st=document.createElement('strong');st.textContent=item.title;
       const sm=document.createElement('small');sm.textContent=item.desc;
       desc.append(st,sm);btn.append(cmd,desc);
       btn.onmousedown=e=>{e.preventDefault()};
-      btn.onclick=()=>{const rest=val.slice(token.length).trim();$('reply').value='';resizeReply();hideSlashMenu();item.run(rest)};
+      btn.onclick=()=>chooseSlashItem(item,val.slice(token.length).trim());
       return btn;
     }));
   }
   function handleSlashSubmit(){
     const val=($('reply')?.value||'').trim();
     if(!val.startsWith('/'))return false;
+    if(isClaudeCommandThread()){
+      const parsed=/^\/([A-Za-z][A-Za-z0-9_.:-]*)(?:\s+([\s\S]*))?$/.exec(val);
+      if(!parsed){if(val==='/'){updateSlashMenu();return true}return false}
+      const data=currentClaudeCommands();
+      if(data?.state!=='ready'){void loadClaudeCommands();composeError(data?.error||'正在读取原生指令，请稍后发送。');return true}
+      const item=data.commands.find(row=>row.name===parsed[1]||(row.aliases||[]).includes(parsed[1]));
+      if(!item){composeError('当前 Claude 不支持 /'+parsed[1]+'。输入 / 查看可用指令，或在本机终端执行。');return true}
+      if(item.disabled){composeError(item.reason);return true}
+      hideSlashMenu();return false;
+    }
     const match=/^\/(goal|plugins?)(?:\s+([\s\S]*))?$/i.exec(val);
     if(!match)return false;
     const cmd=match[1].toLowerCase(),arg=(match[2]||'').trim();
@@ -5120,17 +5178,18 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('reply').addEventListener('keydown',event=>{
     const menu=$('slashMenu');
     if(!menu||menu.classList.contains('hidden')||!slashItems.length)return;
-    if(event.key==='ArrowDown'){event.preventDefault();slashIndex=(slashIndex+1)%slashItems.length;updateSlashMenu()}
-    else if(event.key==='ArrowUp'){event.preventDefault();slashIndex=(slashIndex-1+slashItems.length)%slashItems.length;updateSlashMenu()}
+    if(event.isComposing||event.keyCode===229)return;
+    if(event.key==='ArrowDown'){event.preventDefault();slashIndex=(slashIndex+1)%slashItems.length;updateSlashMenu();$('slash-option-'+slashIndex)?.scrollIntoView({block:'nearest'})}
+    else if(event.key==='ArrowUp'){event.preventDefault();slashIndex=(slashIndex-1+slashItems.length)%slashItems.length;updateSlashMenu();$('slash-option-'+slashIndex)?.scrollIntoView({block:'nearest'})}
     else if(event.key==='Escape'){event.preventDefault();hideSlashMenu()}
-    else if(event.key==='Tab'||(event.key==='Enter'&&!event.shiftKey&&!event.isComposing)){
+    else if(!event.isComposing&&event.keyCode!==229&&!event.repeat&&(event.key==='Tab'||(event.key==='Enter'&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&(!isClaudeCommandThread()||enterSends())))){
       event.preventDefault();event.stopImmediatePropagation();
       const item=slashItems[slashIndex];
       const val=$('reply').value,token=val.split(/\s+/,1)[0],rest=val.slice(token.length).trim();
-      $('reply').value='';resizeReply();hideSlashMenu();
-      item.run(rest);
+      chooseSlashItem(item,rest);
     }
   },true);
+  document.addEventListener('pointerdown',event=>{if(!event.target.closest('#slashMenu')&&event.target!==$('reply'))hideSlashMenu()});
   void loadCapabilities(false);
   startEvents();
 </script>

@@ -798,10 +798,20 @@ def _claude_node(row):
     if queued:
         role = shown = 'user'
         shown_id, text = queued
+    elif role == 'system' and row.get('subtype') == 'local_command' and not meta:
+        content = row.get('content') or ''
+        match = re.fullmatch(r'<local-command-(?:stdout|stderr)>([\s\S]*)</local-command-(?:stdout|stderr)>', content.strip()) if isinstance(content, str) else None
+        if match:
+            role = shown = 'assistant'
+            text, stop = match[1][:30000], 'end_turn'
     elif role in ('user', 'assistant') and not meta:
         message = row.get('message', {})
         if isinstance(message, dict):
             text, stop = claude_text(row)[:30000], message.get('stop_reason')
+            command_name = re.search(r'<command-name>(/[^<]+)</command-name>', text) if role == 'user' and row.get('entrypoint') == 'sdk-cli' else None
+            if command_name:
+                command_args = re.search(r'<command-args>([\s\S]*?)</command-args>', text)
+                text = command_name[1] + (' ' + command_args[1].strip() if command_args and command_args[1].strip() else '')
             note = claude_notice(row, text) if role == 'user' else None
             if note is not None:
                 text, shown = note, 'system'

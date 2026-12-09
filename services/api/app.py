@@ -745,6 +745,8 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
             query = "?" + urlencode({"limit": limit, **({"cursor": cursor} if cursor else {})})
             if params.get("queue") == ["separate"]:
                 query += "&queue=separate"
+            if params.get("commands") == ["1"]:
+                query += "&commands=1"
             code, data = self.bridge_request("/threads/" + match.group(1) + query)
             return self.send_json(code, data)
         match = re.fullmatch(r"/api/codex/jobs/([0-9a-f]{32})", path)

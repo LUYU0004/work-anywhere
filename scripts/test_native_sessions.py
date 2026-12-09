@@ -15,6 +15,20 @@ import native_sessions as native
 
 
 class NativeTests(unittest.TestCase):
+    def test_native_command_transcript_survives_later_turns(self):
+        rows = [
+            {'uuid': 'caveat', 'type': 'user', 'isMeta': True, 'message': {'content': '<local-command-caveat>internal</local-command-caveat>'}},
+            {'uuid': 'command', 'parentUuid': 'caveat', 'type': 'user', 'entrypoint': 'sdk-cli', 'message': {'content': '<command-name>/context</command-name><command-message>context</command-message><command-args></command-args>'}},
+            {'uuid': 'output', 'parentUuid': 'command', 'type': 'system', 'subtype': 'local_command', 'content': '<local-command-stdout>## Context Usage\n73k tokens</local-command-stdout>', 'commandRun': {'command': 'context', 'args': ''}},
+            {'uuid': 'next', 'parentUuid': 'output', 'type': 'user', 'message': {'content': 'continue'}},
+            {'uuid': 'reply', 'parentUuid': 'next', 'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'next answer'}], 'stop_reason': 'end_turn'}},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'session.jsonl'
+            path.write_text('\n'.join(map(json.dumps, rows)) + '\n')
+            items = native.history({'provider': 'claude', 'native_path': str(path)})
+        self.assertEqual([(r['role'], r['text']) for r in items], [('user', '/context'), ('assistant', '## Context Usage\n73k tokens'), ('user', 'continue'), ('assistant', 'next answer')])
+
     def test_speed_capability_requires_schema_and_model_support(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

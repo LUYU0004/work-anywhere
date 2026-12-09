@@ -22,6 +22,15 @@ class FakeBridge(BaseHTTPRequestHandler):
 
     seen = []
 
+    def do_GET(self):
+        FakeBridge.seen.append((self.path, self.headers.get("X-Voiceide-Bridge-Token"), None))
+        data = json.dumps({'native_commands': {'state': 'ready', 'commands': [{'name': 'compact'}]}}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"null")
         FakeBridge.seen.append((self.path, self.headers.get("X-Voiceide-Bridge-Token"), body))
@@ -92,6 +101,18 @@ class ThreadAndQueueActionTests(unittest.TestCase):
         result = response.status, json.loads(response.read() or b"null")
         conn.close()
         return result
+
+    def test_native_commands_follow_selected_machine_and_require_login(self):
+        for user, expected in [('gina', 200), (None, 401)]:
+            conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+            headers = {'X-WorkAnywhere-User': user} if user else {}
+            conn.request('GET', f'/api/codex/threads/{THREAD}?commands=1&limit=1&machine=218', headers=headers)
+            response = conn.getresponse()
+            self.assertEqual(response.status, expected)
+            data = json.loads(response.read())
+            if user: self.assertEqual(data['native_commands']['commands'][0]['name'], 'compact')
+            conn.close()
+        self.assertEqual(FakeBridge.seen, [(f'/threads/{THREAD}?limit=1&commands=1', 'secret', None)])
 
     def test_rename_and_fork_go_to_the_bridge_with_the_trimmed_title(self):
         self.assertEqual(self.post(f"/api/codex/threads/{THREAD}/rename", {"title": "  首页布局  "}),

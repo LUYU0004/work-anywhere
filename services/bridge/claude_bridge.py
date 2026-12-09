@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
 import codex_native
+import claude_commands
 import gemini_import
 from claude_account import ClaudeAccount, CodexAccount, GeminiAccount, gemini_signed_out
 import relays
@@ -49,6 +50,7 @@ ACCOUNT_DETAILS = AccountDetails({
     **({'codex': lambda: read_codex(native_sessions.codex_binary)} if MULTI else {}),
     **({'gemini': lambda: read_gemini(signed_out=bool(GEMINI_ACCOUNT.usage.get('signedOut')))} if GEMINI_ACCOUNT is not None else {}),
 })
+CLAUDE_COMMANDS = claude_commands.Catalog()
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
 CODEX_OPEN_ELSEWHERE = '这条 Codex 会话在电脑上的 VS Code 里开着，Codex 不允许两边同时打开同一个会话。请先在电脑上关掉它，再从网页继续。'
 GEMINI_SIGN_IN = 'Gemini 未登录，请在这台电脑上运行 agy 登录后重试'
@@ -716,6 +718,11 @@ def submit(thread_id, payload, project=None):
         raise ValueError('任务内容为空或过长')
     provider = STATE['threads'].get(thread_id, {}).get('provider', 'claude') if thread_id else (project or {}).get('provider', 'claude')
     mode = payload.get('mode', 'immediate')
+    command = claude_commands.parse(text) if provider == 'claude' else None
+    if command and command[0] in claude_commands.BLOCKED:
+        raise ValueError(claude_commands.BLOCKED[command[0]])
+    if command and mode == 'steer':
+        mode = 'queue'  # commands execute between turns, never inside an unrelated model turn
     available = {m['id']: m for m in model_catalog() if m['provider'] == provider}
     if model not in available or mode not in ('immediate', 'queue', 'steer'):
         raise ValueError('无效模型或执行模式')
@@ -1035,6 +1042,11 @@ def execute(job):
     permission = (job.get('permission') or item.get('permission', 'full')) if provider != 'gemini' else 'full'
     result = None
     process = None
+    command_timer = None
+    native_command = claude_commands.parse(job['input_text']) if provider == 'claude' else None
+    command_validated = not native_command
+    compact_completed = False
+    compact_error = None
     last_assistant_id = None
     steer_calls = {}  # Codex turn/steer request id -> (message id, Event set once Codex has answered)
     try:
@@ -1516,10 +1528,23 @@ def execute(job):
                         except (OSError, ValueError):
                             return False
                         return True
-                process.stdin.write(claude_input(job['input_text']))
-                process.stdin.flush()
-                with LOCK:
-                    handle['steer'] = steer
+                if native_command:
+                    def command_timeout():
+                        try:
+                            if process.poll() is None and isinstance(process.pid, int) and process.pid > 1:
+                                os.killpg(process.pid, signal.SIGTERM)
+                        except (OSError, ProcessLookupError):
+                            pass
+                    command_timer = threading.Timer(20, command_timeout)
+                    command_timer.daemon = True
+                    command_timer.start()
+                    write_control({'type': 'control_request', 'request_id': 'native-command',
+                                   'request': {'subtype': 'initialize'}})
+                else:
+                    process.stdin.write(claude_input(job['input_text']))
+                    process.stdin.flush()
+                    with LOCK:
+                        handle['steer'] = steer
             claude_allowed = set()  # tools answered 本会话都允许 in this run
             gemini_steps = {}
             gemini_cmd_steps = {}
@@ -1678,6 +1703,40 @@ def execute(job):
                     continue
                 if event.get('parent_tool_use_id'):
                     continue  # a subagent's own messages and tool calls, not this conversation's
+                if event.get('type') == 'control_response' and native_command and not command_validated:
+                    response = event.get('response') or {}
+                    if response.get('request_id') != 'native-command':
+                        continue
+                    command_timer.cancel()
+                    if response.get('subtype') != 'success':
+                        raise RuntimeError('无法读取原生指令列表，本次没有发送给模型。')
+                    native_command = claude_commands.validate(job['input_text'], response.get('response'))
+                    CLAUDE_COMMANDS.remember(CONFIG['claude'], str(cwd), response['response'])
+                    command_validated = True
+                    with LOCK:
+                        job['native_command'] = native_command[0]
+                        save({'jobs': True}, thread_ids={thread_id})
+                    process.stdin.write(claude_input(job['input_text']))
+                    process.stdin.flush()
+                    continue
+                if event.get('type') == 'system' and event.get('subtype') in ('status', 'compact_boundary'):
+                    if event.get('subtype') == 'compact_boundary':
+                        compact_completed = True
+                        metadata = event.get('compact_metadata') or {}
+                        pre = metadata.get('pre_tokens')
+                        note = '上下文压缩完成' + ('（压缩前 %s tokens）' % format(pre, ',') if isinstance(pre, int) and pre >= 0 else '')
+                        note += '，可继续当前会话。'
+                        with LOCK:
+                            record = {'id': job['id'] + ':compact', 'role': 'system', 'text': note}
+                            job.setdefault('notes', []).append(record)
+                            job['compaction'] = {'state': 'completed', **({'pre_tokens': pre} if isinstance(pre, int) and pre >= 0 else {})}
+                            save({'history': True, 'jobs': True}, thread_ids={thread_id})
+                        emit_stream_done(thread_id, job['id'] + ':compact', final_text=note, role='system')
+                    elif event.get('status') == 'compacting':
+                        emit_stream_delta(thread_id, job['id'] + ':compact', '正在压缩上下文…', role='system')
+                    elif event.get('compact_result') == 'failed':
+                        compact_error = str(event.get('compact_error') or '压缩未完成')[:180]
+                    continue
                 if event.get('type') == 'system' and event.get('subtype') == 'init':
                     with LOCK:
                         item['resumable'] = True
@@ -1778,6 +1837,10 @@ def execute(job):
             code = process.wait()
         if stderr_thread is not None:
             stderr_thread.join(timeout=1)
+        if native_command and not command_validated:
+            raise RuntimeError('原生指令初始化未完成，本次没有发送给模型。')
+        if native_command and native_command[0] == 'compact' and not compact_completed:
+            raise RuntimeError('未完成压缩：' + (compact_error or str((result or {}).get('result') or '未收到原生压缩完成记录'))[:180])
         if code or not result or result.get('is_error'):
             detail = ''
             if isinstance(result, dict):
@@ -1807,6 +1870,17 @@ def execute(job):
             elif final:
                 item['last_message_at'] = time.time()
                 item['messages'].append({'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
+            if native_command:
+                # Native commands can return text without persisting an assistant in the transcript.
+                # Keep the result in bridge notes so a history refresh cannot hide it.
+                if final:
+                    job.setdefault('notes', []).append({'id': last['id'] if last else job['id'] + ':final',
+                                                        'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
+                name, args = native_command
+                if name == 'model' and args in {m['id'] for m in model_catalog() if m['provider'] == 'claude'} and not re.search(r'not found|invalid|unavailable|error', final, re.I):
+                    item['model'] = args
+                if name == 'rename' and args and not re.search(r'error|invalid', final, re.I):
+                    item['title'] = args[:80]
             job['status'] = 'completed'
             item['resumable'] = True
     except Exception as exc:
@@ -1814,6 +1888,8 @@ def execute(job):
             job['status'] = 'cancelled' if job.get('cancel_requested') else 'failed'
             job['error'] = str(exc)[:250] if isinstance(exc, RuntimeError) else 'AI 进程启动失败，请检查桥接服务'
     finally:
+        if command_timer is not None:
+            command_timer.cancel()
         with LOCK:
             RUNNING.pop(job['id'], None)
             for approval in job.get('approvals', ()):
@@ -2135,6 +2211,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
             except ValueError:
                 return self.send_json(400, {'error': 'Invalid cursor'})
+            if query.get('commands') == ['1']:
+                info = CLAUDE_COMMANDS.snapshot(CONFIG['claude'], item.get('cwd', str(ROOT))) if item.get('provider') == 'claude' else {'state': 'unsupported', 'commands': []}
+                return self.send_json(200, {'native_commands': info})
             messages = native_sessions.visible_messages(item['messages']) if item.get('provider') == 'gemini' else item['messages']
             # Parsing large transcripts and writing to slow clients must never
             # hold the state lock needed by jobs, events and other requests.
@@ -2160,6 +2239,9 @@ class Handler(BaseHTTPRequestHandler):
             # A session file gets a message sent into the running turn only once the turn takes it (Claude: at its
             # next step); until then it shows here, after what the turn has done so far.
             shown_ids = {m.get('id') for m in messages}
+            if latest_job and latest_job.get('native_command'):
+                notes = [n for n in notes if n.get('role') != 'assistant' or not any(
+                    m.get('role') == 'assistant' and m.get('text') == n.get('text') for m in messages)]
             # The bridge's own notes on its latest turn (a request it could not put to the user) are in no session file.
             messages += [n for n in notes if n['id'] not in shown_ids]
             messages += [{'id': s['id'], 'role': 'user', 'text': s['text']} for s in steering if s['id'] not in shown_ids]
