@@ -5,7 +5,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // from the composer is an ordinary send, and starts the CLI session. Left unnamed, the session is named after that message.
 // The desktop workspace (the admin's page) keeps its 任务内容 dialog: compared with his latest page (BASE; his multi-select
 // 190ee17 names each project option by machine too). Re-pin with ADMIN_LIVE in test_desktop_matches_admin.cjs.
-const BASE='e042f1d';
+const BASE='ada3b8b';
 const SHOTS='/tmp/wa-newtitle-shots';
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});

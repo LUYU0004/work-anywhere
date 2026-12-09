@@ -23,7 +23,16 @@ from web_sessions import SessionStore
 from meetings import MeetingMixin
 from rewrite import RewriteMixin
 from inbox import InboxMixin
-from team_share import SHARED_MACHINE_PREFIX, TeamShareMixin, TeamShareStore, effective_project_name
+from team_share import (
+    SHARED_MACHINE_PREFIX,
+    TeamShareMixin,
+    TeamShareStore,
+    display_guest_project_name,
+    effective_project_name,
+    guest_subproject_name,
+    is_guest_sandbox_project,
+    virtual_team_project_id,
+)
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +58,8 @@ RELAY_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 # Internal-network devices each machine last listed, {(login, machine id): [{"id", "label"}]}. A device is reached
 # through its machine as "<machine>/<device>"; it joins the machine list once that machine has answered a list.
 RELAYED: dict[tuple[str, str], list[dict]] = {}
+# Host machines whose older bridge returned 404 on POST /projects, {(host_user, host_machine): monotonic_ts}.
+NO_CREATE_PROJECTS: dict[tuple[str, str], float] = {}
 LAUNCH_LOCK = threading.Lock()
 MACHINE_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
 
@@ -261,7 +272,10 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
                 continue
             threads = proj.get("threads")
             if isinstance(threads, list) and hidden_threads:
+                orig_len = len(threads)
                 threads = [t for t in threads if not (isinstance(t, dict) and t.get("id") in hidden_threads)]
+                if orig_len > 0 and not threads and (proj.get("plain_chat") or proj.get("name") == "普通对话"):
+                    continue
                 proj = {**proj, "threads": threads}
             kept_projects.append(proj)
         return {**data, "projects": kept_projects}
@@ -270,42 +284,63 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
         share = machine["shared_share"]
         allowed_provs = set(share["providers"])
         sandbox = effective_project_name(share, login)
+        host_key = (share["host_user"], share["host_machine"])
         if code == 200 and isinstance(data, dict):
+            raw_provs0 = data.get("providers") if isinstance(data.get("providers"), list) else []
+            orig_prov0 = data.get("provider") or "codex"
+            ready_allowed0 = {
+                pid for pid in allowed_provs
+                if any(isinstance(p, dict) and p.get("id") == pid and p.get("ready") for p in raw_provs0)
+                or (not raw_provs0 and orig_prov0 == pid)
+            }
             existing = data.get("projects") if isinstance(data.get("projects"), list) else []
-            has_sandbox = any(
-                isinstance(p, dict) and p.get("name") == sandbox
-                and (p.get("provider") or data.get("provider") or "codex") in allowed_provs
+            sandbox_provs = {
+                (p.get("provider") or (orig_prov0 if orig_prov0 != "multi" else "codex"))
                 for p in existing
-            )
-            if not has_sandbox:
+                if isinstance(p, dict) and is_guest_sandbox_project(p.get("name", ""), sandbox)
+            }
+            can_create = data.get("can_manage_projects") is True
+            cached_no_create = (not can_create) and (time.monotonic() - NO_CREATE_PROJECTS.get(host_key, 0.0) < 300)
+            if (ready_allowed0 - sandbox_provs) and not cached_no_create:
                 c_code, _ = bridge_request(
                     "/projects", {"action": "create", "name": sandbox},
                     base=machine["base"], token_file=machine["token_file"],
                 )
-                if c_code == 409:
-                    bridge_request(
-                        "/projects", {"action": "add", "path": sandbox},
-                        base=machine["base"], token_file=machine["token_file"],
-                    )
-                code2, data2 = bridge_request("/projects", base=machine["base"], token_file=machine["token_file"])
-                if code2 == 200 and isinstance(data2, dict):
-                    data = data2
+                if c_code == 404:
+                    NO_CREATE_PROJECTS[host_key] = time.monotonic()
+                else:
+                    NO_CREATE_PROJECTS.pop(host_key, None)
+                    if c_code == 409:
+                        c_code, _ = bridge_request(
+                            "/projects", {"action": "add", "path": sandbox},
+                            base=machine["base"], token_file=machine["token_file"],
+                        )
+                    if c_code in (200, 201):
+                        code2, data2 = bridge_request("/projects", base=machine["base"], token_file=machine["token_file"])
+                        if code2 == 200 and isinstance(data2, dict):
+                            data = data2
         if not isinstance(data, dict):
             return code, data
         owned = self.team_store.guest_thread_ids(login, share["id"])
         raw_provs = data.get("providers") if isinstance(data.get("providers"), list) else []
         orig_provider = data.get("provider") or "codex"
         filtered_provs = []
+        ready_allowed = set()
         for pid, pname in (("codex", "Codex"), ("gemini", "Gemini"), ("claude", "Claude Code")):
             src = next((p for p in raw_provs if isinstance(p, dict) and p.get("id") == pid), None)
             base_ready = bool(src.get("ready")) if src else (code == 200 and orig_provider == pid)
+            is_ready = bool(base_ready and pid in allowed_provs)
+            if is_ready:
+                ready_allowed.add(pid)
             filtered_provs.append({
                 "id": pid,
                 "name": pname,
-                "ready": bool(base_ready and pid in allowed_provs),
+                "ready": is_ready,
                 **({"status": src["status"]} if src and src.get("status") and pid in allowed_provs else {}),
             })
         kept_projects = []
+        sandbox_by_prov: dict[str, dict] = {}
+        fallback_threads_by_prov: dict[str, list[dict]] = {}
         for proj in data.get("projects") or []:
             if not isinstance(proj, dict):
                 continue
@@ -314,21 +349,45 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
                 continue
             raw_threads = proj.get("threads") if isinstance(proj.get("threads"), list) else []
             my_threads = [t for t in raw_threads if isinstance(t, dict) and t.get("id") in owned]
-            is_sandbox = proj.get("name") == sandbox
-            if not is_sandbox and not my_threads:
-                continue
-            kept_projects.append({
-                **proj,
-                "name": "团队工作区" if is_sandbox else proj.get("name", "团队工作区"),
-                "provider": p_prov,
-                "threads": my_threads,
-            })
+            if is_guest_sandbox_project(proj.get("name", ""), sandbox):
+                entry = {
+                    **proj,
+                    "name": display_guest_project_name(proj.get("name", ""), sandbox),
+                    "provider": p_prov,
+                    "threads": my_threads,
+                    "root": "",
+                }
+                kept_projects.append(entry)
+                if p_prov not in sandbox_by_prov or proj.get("name") == sandbox:
+                    sandbox_by_prov[p_prov] = entry
+            elif my_threads:
+                fallback_threads_by_prov.setdefault(p_prov, []).extend(my_threads)
+        for p_prov in share["providers"]:
+            extra = fallback_threads_by_prov.get(p_prov) or []
+            if p_prov in sandbox_by_prov:
+                if extra:
+                    target = sandbox_by_prov[p_prov]
+                    seen_ids = {t.get("id") for t in target["threads"] if isinstance(t, dict)}
+                    for t in extra:
+                        if t.get("id") not in seen_ids:
+                            target["threads"].append(t)
+                            seen_ids.add(t.get("id"))
+            elif p_prov in ready_allowed or extra:
+                kept_projects.append({
+                    "id": virtual_team_project_id(share["id"], p_prov),
+                    "name": "团队工作区",
+                    "provider": p_prov,
+                    "threads": extra,
+                    "root": "",
+                    "virtual_team": True,
+                })
         out = {
             **data,
             "provider": "multi",
             "providers": filtered_provs,
             "projects": kept_projects,
             "can_manage_projects": False,
+            "can_create_team_project": bool(data.get("can_manage_projects") is True),
             "shared": True,
             "device": share["label"],
         }
@@ -837,8 +896,6 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
             m_chk, _, m_err = self.machine_target()
             if m_err:
                 return self.send_json(*m_err)
-            if m_chk.get("shared_share"):
-                return self.send_json(403, {"error": "团队共享设备不支持新建或添加宿主机项目"})
             if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
                 return self.send_json(403, {"error": "Invalid origin"})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
@@ -854,6 +911,31 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
                 return self.send_json(400, {"error": "请输入项目名称或选择目录"})
+            share = m_chk.get("shared_share")
+            if share:
+                if action != "create":
+                    return self.send_json(403, {"error": "团队共享设备不支持添加宿主机目录"})
+                sandbox = effective_project_name(share, self.workspace()[0])
+                try:
+                    prefixed = guest_subproject_name(sandbox, payload[key])
+                except ValueError as exc:
+                    return self.send_json(400, {"error": str(exc)})
+                c_code, c_data = self.bridge_request("/projects", {"action": "create", "name": prefixed})
+                if c_code == 404:
+                    return self.send_json(400, {"error": "对方电脑的桥接版本较旧，暂不支持新建独立项目；请直接在「团队工作区」中新建会话"})
+                if c_code in (200, 201) and isinstance(c_data, dict):
+                    allowed_provs = set(share["providers"])
+                    rows = [
+                        {
+                            **p,
+                            "name": display_guest_project_name(p.get("name", ""), sandbox),
+                            "root": "",
+                        }
+                        for p in (c_data.get("projects") or [])
+                        if isinstance(p, dict) and (p.get("provider") or "codex") in allowed_provs
+                    ]
+                    return self.send_json(c_code, {"root": "", "projects": rows})
+                return self.send_json(c_code, c_data)
             return self.send_json(*self.bridge_request("/projects", {"action": action, key: payload[key]}))
         goal_clear = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/goal/clear", path)
         if goal_clear:
@@ -1018,30 +1100,58 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
                 return self.send_json(400, {"error": "Invalid task"})
             share = m_chk.get("shared_share")
             chosen_provider = share["providers"][0] if share else "codex"
+            bridge_path = ("/quick-chat" if quick_chat else
+                           "/threads/" + match.group(1) + "/turns" if match else
+                           "/projects/" + new_match.group(1) + "/threads")
             if share:
                 if match:
                     denied = self._check_shared_thread(m_chk, match.group(1))
                     if denied:
                         return self.send_json(*denied)
                 elif new_match:
+                    req_pid = new_match.group(1)
+                    sandbox = effective_project_name(share, self.workspace()[0])
+                    virtual_prov = next(
+                        (p for p in share["providers"] if virtual_team_project_id(share["id"], p) == req_pid),
+                        None,
+                    )
                     p_code, p_data = bridge_request("/projects", base=m_chk["base"], token_file=m_chk["token_file"])
                     proj_list = p_data.get("projects") if p_code == 200 and isinstance(p_data, dict) else []
-                    target_proj = next((p for p in proj_list if isinstance(p, dict) and p.get("id") == new_match.group(1)), None)
-                    p_prov = (target_proj.get("provider") if target_proj else None) or (p_data.get("provider") if isinstance(p_data, dict) else None) or "codex"
-                    sandbox = effective_project_name(share, self.workspace()[0])
-                    if not target_proj or target_proj.get("name") != sandbox or p_prov not in share["providers"]:
-                        return self.send_json(403, {"error": "只能在团队共享工作区内新建会话"})
-                    chosen_provider = p_prov
+                    orig_prov = (p_data.get("provider") if isinstance(p_data, dict) else None) or "codex"
+                    if virtual_prov:
+                        real_sandbox = next(
+                            (
+                                p for p in proj_list
+                                if isinstance(p, dict)
+                                and p.get("name") == sandbox
+                                and (p.get("provider") or (orig_prov if orig_prov != "multi" else "codex")) == virtual_prov
+                            ),
+                            None,
+                        )
+                        chosen_provider = virtual_prov
+                        if real_sandbox and real_sandbox.get("id"):
+                            bridge_path = "/projects/" + real_sandbox["id"] + "/threads"
+                        else:
+                            bridge_path = "/quick-chat"
+                            payload = {**payload, "provider": virtual_prov}
+                    else:
+                        target_proj = next((p for p in proj_list if isinstance(p, dict) and p.get("id") == req_pid), None)
+                        p_prov = (
+                            (target_proj.get("provider") if target_proj else None)
+                            or (orig_prov if orig_prov != "multi" else "codex")
+                        )
+                        if not target_proj or not is_guest_sandbox_project(target_proj.get("name", ""), sandbox) or p_prov not in share["providers"]:
+                            return self.send_json(403, {"error": "只能在团队共享工作区内新建会话"})
+                        chosen_provider = p_prov
                 elif quick_chat:
                     req_prov = payload.get("provider") or share["providers"][0]
                     if req_prov not in share["providers"]:
                         return self.send_json(403, {"error": "该工具未在共享授权范围内"})
                     payload = {**payload, "provider": req_prov}
                     chosen_provider = req_prov
-            bridge_path = ("/quick-chat" if quick_chat else
-                           "/threads/" + match.group(1) + "/turns" if match else
-                           "/projects/" + new_match.group(1) + "/threads")
             code, data = self.bridge_request(bridge_path, payload)
+            if share and code == 404 and bridge_path == "/quick-chat":
+                return self.send_json(400, {"error": "对方电脑的桥接版本较旧，请提醒对方更新并重启桥接后再新建团队会话"})
             if share and code in (200, 202) and isinstance(data, dict):
                 caller = self.workspace()[0]
                 tid = data.get("thread_id") or (match.group(1) if match else "")
@@ -1156,7 +1266,11 @@ def push_fetch(machine, path):
                 if not isinstance(proj, dict) or Handler.team_store.is_hidden_host_project(proj.get("name", ""), hidden_p):
                     continue
                 if isinstance(proj.get("threads"), list) and hidden_t:
-                    proj = {**proj, "threads": [t for t in proj["threads"] if not (isinstance(t, dict) and t.get("id") in hidden_t)]}
+                    orig_len = len(proj["threads"])
+                    kept_threads = [t for t in proj["threads"] if not (isinstance(t, dict) and t.get("id") in hidden_t)]
+                    if orig_len > 0 and not kept_threads and (proj.get("plain_chat") or proj.get("name") == "普通对话"):
+                        continue
+                    proj = {**proj, "threads": kept_threads}
                 kept.append(proj)
             data = {**data, "projects": kept}
     return code, data

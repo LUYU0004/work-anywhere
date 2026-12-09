@@ -1,14 +1,16 @@
 const fs=require('fs'),assert=require('assert'),{execFileSync}=require('child_process');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his commit 0933848 on main
-// (2026-12-09, his last page commit, the red panda theme; ee9cdef before it lacked the Codex speed control). His bridge comes in two shapes: desktop_bridge.py lists no provider, and
+// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his commit ada3b8b on main
+// (2026-12-09, his last page commit: multi-select of tools and machines 190ee17, Team sharing, the always-shown device bar
+// e042f1d, per-machine models 5c8ad10). The CLI workspace keeps one tool and one machine (Jonty's decision), so his
+// multi-select is checked here, in the desktop workspace only. His bridge comes in two shapes: desktop_bridge.py lists no provider, and
 // his newer bridge lists several tools ('multi') but asks for his page (desktop_ui). Either way: his two rings (周, 5H) with the
 // quota detailed in the model menu, no 整理 button in the composer, sends through his confirmation dialog with 整理表达, his
 // 近期会话 section in the list (4e23f77: the five latest that are neither running nor unread), no 运行中发送 setting, his
 // 重命名/分叉 in the header, his queue strip (取消排队/立即执行), 待回答 for a form to answer, and none of the CLI's #quota.
 // The page is also compared with his, side by side, in both shapes: that comparison is the guard; re-pin ADMIN_LIVE when he
 // changes his page.
-const ADMIN_LIVE='0933848';
+const ADMIN_LIVE='ada3b8b';
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -21,6 +23,7 @@ const ADMIN_LIVE='0933848';
  const plain=()=>({device:'Windows',projects:[{id:'p1',name:'work-anywhere',threads:[thread(idle,'整理首页布局'),thread(busy,'修复同步问题',{status:{type:'active'},updated_at:now-60}),
   thread(waiting,'需要确认的会话',{updated_at:now-1200}),thread(asking,'请选择方案',{updated_at:now-1800})]},{id:'p2',name:'MiniTrading',threads:[thread('44444444-4444-4444-4444-444444444444','回测脚本',{updated_at:now-7200})]}]});
  // His newer bridge: several tools, his page. A running Codex session cannot be stopped there (no can_stop); a Gemini one can.
+ // His multi-select (190ee17) starts with every ready tool picked: Codex and Gemini.
  const multi=()=>({provider:'multi',desktop_ui:true,device:'Windows',
   providers:[{id:'codex',name:'Codex',ready:true},{id:'gemini',name:'Gemini',ready:true},{id:'claude',name:'Claude Code',ready:false}],
   projects:[{id:'p1',name:'work-anywhere',provider:'codex',threads:[thread(idle,'整理首页布局',{provider:'codex'}),thread(busy,'修复同步问题',{provider:'codex',status:{type:'active'},updated_at:now-60}),
@@ -187,9 +190,10 @@ const ADMIN_LIVE='0933848';
  await start(ours,multi());
  assert.deepEqual(await page.evaluate(()=>[cliMode(),cliBridge(),document.documentElement.className.split(' ').sort().join(' ')]),[true,false,'cli-mode desktop-multi']);
  await page.waitForSelector('#runningTasks');await formNoticed();
- assert.deepEqual(await recentRows(),['整理首页布局','需要确认的会话'],'his 近期会话 section, the tool\'s sessions');
+ assert.deepEqual(await page.locator('#providerSwitch button[aria-pressed="true"]').evaluateAll(list=>list.map(b=>b.dataset.provider)),['codex','gemini'],'his multi-select: every ready tool');
+ assert.deepEqual(await recentRows(),['整理首页布局','需要确认的会话'],'his 近期会话 section, the tools\' sessions (the Gemini one runs)');
  assert.deepEqual([await shown('#refresh'),await shown('#runningSummary')],[true,true],'his refresh and notifications stay');
- assert.equal(await page.locator('#runningLabel').innerText(),'最近 · 运行 1','his notifications button reads 最近 now, as on every page');
+ assert.equal(await page.locator('#runningLabel').innerText(),'最近 · 运行 2','his notifications button reads 最近 now, as on every page; Codex and Gemini each run one');
  await open(idle);await setUsage(windows(10,85));
  assert.deepEqual(await quota().then(q=>[q.rings.map(r=>r[1]),q.warning,q.cliRings]),[['15','90'],[true,false],0],'his two rings');
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
@@ -200,7 +204,9 @@ const ADMIN_LIVE='0933848';
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false},'Codex Desktop: no 停止');
  await page.fill('#reply','');await frames();
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'发送',stop:false});
+ // Pressing Gemini drops it from his picked tools (Codex stays); its session still opens.
  await page.locator('#providerSwitch button[data-provider="gemini"]').click();
+ assert.deepEqual(await page.locator('#providerSwitch button[aria-pressed="true"]').evaluateAll(list=>list.map(b=>b.dataset.provider)),['codex'],'his multi-select drops a picked tool');
  await open(gemini);await frames();
  assert.deepEqual(await composer(),{tool:false,fit:false,send:'■ 停止',stop:false},'a stoppable session: an empty box\'s button stops it');
  await page.fill('#reply','继续');await frames();

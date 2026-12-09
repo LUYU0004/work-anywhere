@@ -132,10 +132,151 @@ class TeamShareTests(unittest.TestCase):
             # Host hides all wa-team-* projects and both guest threads
             hidden_p = store.host_hidden_project_names("wanli", "default")
             self.assertTrue(store.is_hidden_host_project("wa-team-yuhao", hidden_p))
+            self.assertTrue(store.is_hidden_host_project("wa-team-yuhao-paper", hidden_p))
             self.assertTrue(store.is_hidden_host_project("wa-team-someone-new", hidden_p))
             self.assertFalse(store.is_hidden_host_project("knowyou", hidden_p))
             hidden_t = store.host_hidden_thread_ids("wanli", "default")
             self.assertEqual(hidden_t, {t_y, t_j})
+
+    def test_older_bridge_fallback_virtual_workspace_and_host_isolation(self):
+        import http.server
+        import threading
+        import urllib.request
+        import app as api_app
+
+        guest_tid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        host_tid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        host_proj_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        chat_proj_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+        bridge_state = {"quick_chats": [], "created_guest_thread": False}
+
+        class OldBridgeHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send(self, code, data):
+                raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                if self.path == "/projects":
+                    projs = [
+                        {
+                            "id": host_proj_id,
+                            "name": "secret-host-repo",
+                            "root": "C:/Users/yuhao/secret-host-repo",
+                            "provider": "claude",
+                            "threads": [{"id": host_tid, "title": "host secret"}],
+                        }
+                    ]
+                    if bridge_state["created_guest_thread"]:
+                        projs.append({
+                            "id": chat_proj_id,
+                            "name": "普通对话",
+                            "root": "C:/Users/yuhao/.workanywhere-chat",
+                            "provider": "claude",
+                            "plain_chat": True,
+                            "threads": [{"id": guest_tid, "title": "guest cc chat"}],
+                        })
+                    return self._send(200, {
+                        "online": True,
+                        "provider": "multi",
+                        "device": "CBCR-C14",
+                        "providers": [
+                            {"id": "codex", "name": "Codex", "ready": True},
+                            {"id": "claude", "name": "Claude Code", "ready": True},
+                            {"id": "gemini", "name": "Gemini", "ready": False},
+                        ],
+                        "projects": projs,
+                    })
+                return self._send(404, {"error": "Not found"})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length)) if length else {}
+                if self.path == "/projects":
+                    return self._send(404, {"error": "Not found"})
+                if self.path == "/quick-chat":
+                    bridge_state["quick_chats"].append(body)
+                    bridge_state["created_guest_thread"] = True
+                    return self._send(202, {"job_id": "1" * 32, "thread_id": guest_tid, "status": "queued"})
+                return self._send(404, {"error": "Not found"})
+
+        bridge = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OldBridgeHandler)
+        b_port = bridge.server_address[1]
+        threading.Thread(target=bridge.serve_forever, daemon=True).start()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            tok_file = tmp_path / "tok"
+            tok_file.write_text("test-tok", encoding="ascii")
+            ws_file = tmp_path / "ws.json"
+            ws_file.write_text(json.dumps({
+                "yuhao": {"machines": [{"id": "CBCR-C14", "label": "CBCR-C14", "bridge_port": b_port, "bridge_token_file": str(tok_file)}]},
+                "wanli": {"machines": []},
+            }), encoding="utf-8")
+            store = team_share.TeamShareStore(tmp_path / "team.sqlite3")
+            share = store.upsert_share("yuhao", "CBCR-C14", "wanli", ["claude"], "yuhao-cc")
+
+            api_app.NO_CREATE_PROJECTS.clear()
+            with patch.object(api_app, "WORKSPACES", ws_file), \
+                 patch.object(api_app.Handler, "team_store", store):
+                api_srv = api_app.ApiHTTPServer(("127.0.0.1", 0), api_app.Handler)
+                a_port = api_srv.server_address[1]
+                threading.Thread(target=api_srv.serve_forever, daemon=True).start()
+                try:
+                    def req_json(user, path, body=None):
+                        data = json.dumps(body).encode("utf-8") if body is not None else None
+                        headers = {"X-WorkAnywhere-User": user}
+                        if data is not None:
+                            headers["Content-Type"] = "application/json"
+                        req = urllib.request.Request(f"http://127.0.0.1:{a_port}{path}", data=data, headers=headers)
+                        with urllib.request.urlopen(req, timeout=10) as r:
+                            return r.status, json.loads(r.read())
+
+                    # 1. Guest gets a virtual Claude 团队工作区 project without leaking host repos
+                    st, g_data = req_json("wanli", f"/api/codex/projects?machine={share['machine_id']}")
+                    self.assertEqual(st, 200)
+                    self.assertEqual(len(g_data["projects"]), 1)
+                    vproj = g_data["projects"][0]
+                    self.assertEqual(vproj["name"], "团队工作区")
+                    self.assertEqual(vproj["provider"], "claude")
+                    self.assertEqual(vproj["root"], "")
+                    self.assertEqual(vproj["id"], team_share.virtual_team_project_id(share["id"], "claude"))
+                    self.assertFalse(g_data.get("can_create_team_project"))
+
+                    # 2. Guest creates a new Claude thread via virtual project -> routed to /quick-chat with provider=claude
+                    st2, c_data = req_json(
+                        "wanli",
+                        f"/api/codex/projects/{vproj['id']}/threads?machine={share['machine_id']}",
+                        {"confirmed": True, "text": "hello claude", "mode": "immediate"},
+                    )
+                    self.assertEqual(st2, 202)
+                    self.assertEqual(c_data["thread_id"], guest_tid)
+                    self.assertEqual(len(bridge_state["quick_chats"]), 1)
+                    self.assertEqual(bridge_state["quick_chats"][0]["provider"], "claude")
+
+                    # 3. Guest sees their created thread under 团队工作区; never sees host secret repo/thread
+                    st3, g_data2 = req_json("wanli", f"/api/codex/projects?machine={share['machine_id']}")
+                    self.assertEqual(st3, 200)
+                    self.assertEqual(len(g_data2["projects"]), 1)
+                    self.assertEqual([t["id"] for t in g_data2["projects"][0]["threads"]], [guest_tid])
+                    self.assertNotIn("secret-host-repo", json.dumps(g_data2))
+
+                    # 4. Host sees ONLY own repo/thread; guest thread AND empty 普通对话 container are completely hidden
+                    st4, h_data = req_json("yuhao", "/api/codex/projects?machine=CBCR-C14")
+                    self.assertEqual(st4, 200)
+                    self.assertEqual([p["id"] for p in h_data["projects"]], [host_proj_id])
+                    self.assertNotIn(guest_tid, json.dumps(h_data))
+                finally:
+                    api_srv.shutdown()
+                    api_srv.server_close()
+        bridge.shutdown()
+        bridge.server_close()
 
 
 if __name__ == "__main__":
