@@ -460,6 +460,10 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
             return self.send_file(ROOT / "apps" / "mobile" / "vendor" / "markdown-it.min.js",
                                   "application/javascript; charset=utf-8",
                                   cache_control="public, max-age=86400")
+        if path == "/assets/redpanda.png":
+            return self.send_file(ROOT / "apps" / "mobile" / "assets" / "redpanda.png",
+                                  "image/png",
+                                  cache_control="public, max-age=604800")
         if path == "/" and not self.machines():
             name = html.escape(self.workspace()[0])
             body = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
