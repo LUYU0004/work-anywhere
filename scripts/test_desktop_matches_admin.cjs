@@ -1,14 +1,14 @@
 const fs=require('fs'),assert=require('assert'),{execFileSync}=require('child_process');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his commit ee9cdef on main
-// (2026-12-08, his last page commit before 9aff6ec). His bridge comes in two shapes: desktop_bridge.py lists no provider, and
+// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his commit 0933848 on main
+// (2026-12-09, his last page commit, the red panda theme; ee9cdef before it lacked the Codex speed control). His bridge comes in two shapes: desktop_bridge.py lists no provider, and
 // his newer bridge lists several tools ('multi') but asks for his page (desktop_ui). Either way: his two rings (周, 5H) with the
 // quota detailed in the model menu, no 整理 button in the composer, sends through his confirmation dialog with 整理表达, his
 // 近期会话 section in the list (4e23f77: the five latest that are neither running nor unread), no 运行中发送 setting, his
 // 重命名/分叉 in the header, his queue strip (取消排队/立即执行), 待回答 for a form to answer, and none of the CLI's #quota.
 // The page is also compared with his, side by side, in both shapes: that comparison is the guard; re-pin ADMIN_LIVE when he
 // changes his page.
-const ADMIN_LIVE='ee9cdef';
+const ADMIN_LIVE='0933848';
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
