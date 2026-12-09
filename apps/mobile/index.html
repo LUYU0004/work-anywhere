@@ -1573,7 +1573,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function newField(){return $(cliBridge()?'newTitle':'newTask')}
   const providerNames={codex:'Codex',gemini:'Gemini',claude:'Claude Code'};
   const providerIcons={codex:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',gemini:'<path d="M12 2c1.2 6 4 8.8 10 10-6 1.2-8.8 4-10 10-1.2-6-4-8.8-10-10 6-1.2 8.8-4 10-10Z"/>',claude:'<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21 16 3"/>'};
-  let workspaceFingerprint='',workspaceTools=[];
+  let workspaceFingerprint='',workspaceTools=[],workspaceConfigured=false;
   function setWorkspaceMode(provider){workspaceProvider=provider;document.documentElement.classList.toggle('cli-mode',cliMode());refreshHint()}
   function mergedProviderInfo(primaryData,only=false){
     const ids=only?[]:activeMachineIds();
@@ -1596,6 +1596,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // A CLI bridge's answer configures the page from that machine alone (one machine at a time); the desktop workspace merges
   // the tools of every machine picked.
   function configureWorkspace(data){
+    workspaceConfigured=true;
     const single=cliData(data),primary=single?data:machinePayloads.get(currentMachine)?.data||data||{};
     const available=mergedProviderInfo(primary,single);
     workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
@@ -2132,11 +2133,13 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // The machines whose sessions are listed: the CLI workspace shows one machine at a time, the one on screen; the desktop
   // workspace every machine picked in the machine bar.
   function activeMachineIds(){
-    if(!multiMachine()||cliBridge())return [currentMachine];
+    if(!multiMachine()||oneMachineAtATime())return [currentMachine];
     const valid=[...selectedMachines].filter(id=>machines.some(m=>m.id===id));
     return valid.length?valid:[currentMachine||machines[0]?.id||''];
   }
-  function machineShown(id){return cliBridge()?id===currentMachine:selectedMachines.has(id)}
+  // One machine at a time: the CLI workspace, and any page before its first answer says which workspace it is.
+  function oneMachineAtATime(){return cliBridge()||!workspaceConfigured}
+  function machineShown(id){return oneMachineAtATime()?id===currentMachine:selectedMachines.has(id)}
   function saveSelectedMachines(){
     try{if(multiMachine()&&selectedMachines.size)localStorage.setItem('workanywhere-selected-machines',JSON.stringify([...selectedMachines]))}catch{}
   }
@@ -2954,7 +2957,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       if($('settingsDialog').open)renderMachineNames();
     }
     // CLI workspace: one machine at a time. A first answer without ?machine= comes from the first machine, so it is already the right data.
-    if(cliBridge()){
+    if(oneMachineAtATime()){
       const wanted=!multiMachine()?'':machines.some(m=>m.id===currentMachine)?currentMachine:machines.some(m=>m.id===active)?active:machines[0].id;
       if(wanted!==currentMachine){if(wanted===active&&!currentMachine){currentMachine=wanted;saveMachineChoice();syncCurrentActivityRef()}else enterMachine(wanted)}
       renderMachineSwitch();return;
@@ -2997,7 +3000,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     $('manageProjects').classList.add('hidden');
     if($('projectDialog').open)$('projectDialog').close();
     if($('newDialog').open)$('newDialog').close();
-    if(cliBridge()){
+    if(oneMachineAtATime()){
       machineEpoch++;for(const controller of machineRequests)controller.abort();machineRequests.clear();
       currentMachine=id;saveMachineChoice();
       machineActivities.delete(id||'');syncCurrentActivityRef();
@@ -3018,7 +3021,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.
     useMachine(id);sessionStorage.removeItem(machineKey('working996-thread'));
-    resetChatPane();if(cliBridge())hydrateFromCache();else{rebuildMergedProjects();renderSidebar()}
+    resetChatPane();if(oneMachineAtATime())hydrateFromCache();else{rebuildMergedProjects();renderSidebar()}
   }
   async function toggleMachine(id){
     cancelRewrite();
@@ -3060,7 +3063,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   // Pressing another machine: the CLI workspace switches to it, the desktop workspace adds it to (or drops it from) the list.
   async function switchMachine(id){
-    if(!cliBridge())return toggleMachine(id);
+    if(!oneMachineAtATime())return toggleMachine(id);
     cancelRewrite();
     if(id===currentMachine||!machines.some(m=>m.id===id)||directBusy)return;
     enterMachine(id);clearAttachedMentions();hideSlashMenu();renderGoalCard(null);
@@ -3077,11 +3080,12 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     $('connection').hidden=list.length>0;
     bar.replaceChildren(...list.map(machine=>{
       // single: the CLI workspace with several machines, the one on screen pressed. Its dot shows its last list read; another
-      // machine's dot, what is running or finished there, or that it is offline come from the background poll.
-      const multi=multiMachine(),single=multi&&cliBridge();
+      // machine's dot, what is running or finished there, or that it is offline come from the background poll. The CLI's
+      // machine on screen shows no counts: the list and the tool bar do.
+      const multi=multiMachine(),cli=oneMachineAtATime(),single=multi&&cli;
       const selected=!multi||machineShown(machine.id);
       const keyId=multi?machine.id:currentMachine;
-      const entry=machinePayloads.get(keyId),note=single&&selected?null:machineNotes.get(machine.id);
+      const entry=machinePayloads.get(keyId),note=cli&&selected?null:machineNotes.get(machine.id);
       let state='unknown';
       if(single){
         state=selected?(['online','pending','offline'].includes(connectionState)?connectionState:'unknown'):note?(note.offline?'offline':'online'):'unknown';
@@ -3095,8 +3099,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       }else{
         state=note?(note.offline?'offline':'online'):'unknown';
       }
-      const running=!single&&selected&&entry?entry.projects.reduce((c,p)=>c+p.threads.filter(isRunning).length,0):(note?.running||0);
-      const unread=!single&&selected?Object.keys(activityStateFor(keyId).unread).length:(note?.unread||0);
+      const running=!cli&&selected&&entry?entry.projects.reduce((c,p)=>c+p.threads.filter(isRunning).length,0):(note?.running||0);
+      const unread=!cli&&selected?Object.keys(activityStateFor(keyId).unread).length:(note?.unread||0);
       const dispLabel=machineLabel(machine.id)||machine.label||projectDeviceLabel||'这台电脑';
       const button=document.createElement('button'),dot=document.createElement('span'),parts=[[dispLabel,'']];
       if(state==='offline')parts.push(['离线','offline']);
@@ -3138,14 +3142,15 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const editRevision=projectEditRevision,namesVersion=machineNamesVersion,epoch=machineEpoch;
     try{
       // The CLI workspace reads the one machine on screen as its own request, so a machine switch drops the answer; the desktop
-      // workspace reads every machine picked. A first answer (no workspace remembered yet) from a CLI workspace is read as one.
-      const single=cliBridge(),ids=single?[currentMachine]:activeMachineIds();
+      // workspace reads every machine picked. Until the page knows which workspace this is (a first visit), it reads the
+      // machine on screen the CLI way, and its answer tells.
+      const cli=cliBridge(),single=oneMachineAtATime(),ids=single?[currentMachine]:activeMachineIds();
       const results=await Promise.allSettled(ids.map(id=>api('/api/codex/projects',single?{}:{machine:id}).then(data=>({id,data}))));
       if(single&&results[0].status==='rejected')throw results[0].reason;
       if(editRevision!==projectEditRevision){queueSync({projects:true});return}
       let changed;
-      if(single||(ids.length===1&&results[0].status==='fulfilled'&&cliData(results[0].value.data))){
-        const data=results[0].value.data,next=data.projects||[];if(!single){document.documentElement.classList.remove('desktop-multi');setWorkspaceMode('multi')}
+      if(cli||(ids.length===1&&results[0].status==='fulfilled'&&cliData(results[0].value.data))){
+        const data=results[0].value.data,next=data.projects||[];if(!cli){document.documentElement.classList.remove('desktop-multi');setWorkspaceMode('multi')}
         if(namesVersion===machineNamesVersion)adoptMachines(data.machines,data.machine);
         // adoptMachines moved to another machine: this answer is the old machine's, so it is dropped and the new one read.
         if(epoch!==machineEpoch){queueSync({projects:true});return}
@@ -3182,7 +3187,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
             machinePayloads.set(id,{data:prev?.data||res.reason?.data||{},projects:prev?.projects||[],offline:true,cached:false});
             machineNotes.set(id,{offline:true});
             if(namesVersion===machineNamesVersion&&Array.isArray(res.reason?.data?.machines))adoptMachines(res.reason.data.machines,res.reason.status===404?null:res.reason.data.machine);
-            if(applyArchived(res.reason?.data?.archived_projects))persistArchived();
+            // The cloud answers with the archive even while the computer is offline; drawn at once, as the CLI does.
+            if(applyArchived(res.reason?.data?.archived_projects)){persistArchived();if(projects.length)redrawArchive()}
           }
         }
         const afterIds=activeMachineIds().filter(id=>!ids.includes(id));
@@ -3680,7 +3686,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     if(target!==currentMachine){
       if(!machines.some(m=>m.id===target))problem='机器列表里没有 '+target;
       // The desktop workspace lists that machine too (pressing it would drop it if listed); opening the session moves there.
-      else if(!cliBridge()){if(!selectedMachines.has(target)){for(let i=0;i<200&&directBusy;i++)await sleep(100);await toggleMachine(target);if(!selectedMachines.has(target))problem=(directBusy?'还在发送，':'')+'没能打开 '+machineLabel(target)}}
+      else if(!oneMachineAtATime()){if(!selectedMachines.has(target)){for(let i=0;i<200&&directBusy;i++)await sleep(100);await toggleMachine(target);if(!selectedMachines.has(target))problem=(directBusy?'还在发送，':'')+'没能打开 '+machineLabel(target)}}
       else{for(let i=0;i<200&&directBusy;i++)await sleep(100);await switchMachine(target);if(target!==currentMachine)problem=(directBusy?'还在发送，':'')+'没能切换到 '+machineLabel(target)}
     }
     if(!problem){
@@ -3794,7 +3800,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         try{await api('/api/codex/relays/'+encodeURIComponent(relay.id)+'/remove',{machine:host.id,method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});relayStatus('已删除 '+label)}
         catch(error){relayStatus('删除失败：'+error.message,'error');remove.disabled=false;return}
         // The device on screen is gone: its host takes its place at once, instead of reading the device until it 404s.
-        await loadRelays();if(cliBridge()&&currentMachine===host.id+'/'+relay.id&&machines.some(m=>m.id===host.id)&&!directBusy)await switchMachine(host.id);else void loadProjects(true);
+        await loadRelays();if(oneMachineAtATime()&&currentMachine===host.id+'/'+relay.id&&machines.some(m=>m.id===host.id)&&!directBusy)await switchMachine(host.id);else void loadProjects(true);
       };
       const text=document.createElement('span');text.className='relay-text';text.append(name,meta);item.append(dot,text,remove);return item;
     }));
@@ -4734,7 +4740,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // Restore the conversation after the controls it renders have initialized.
   // Start in CLI mode when the last answer came from a CLI workspace, even when its list was too large to cache.
   // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
-  try{if(localStorage.getItem('workanywhere-desktop-ui')==='1')document.documentElement.classList.add('desktop-multi');if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
+  try{if(localStorage.getItem('workanywhere-desktop-ui')==='1')document.documentElement.classList.add('desktop-multi');if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){workspaceConfigured=true;setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
   renderMachineSwitch();hydrateFromCache();void loadTeamShares(true);
   let threadDbLoaded=loadStoredThreads();
   // The reopened session is requested alongside the list instead of after it.
