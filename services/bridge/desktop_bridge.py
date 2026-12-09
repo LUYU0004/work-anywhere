@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from change_monitor import ChangeMonitor
+import codex_native
 from gemini_provider import GeminiProvider, is_ready as gemini_ready
 from text_preview import read_preview
 
@@ -205,8 +206,9 @@ def rpc(method: str, params: dict) -> dict:
     assert process.stdin is not None
     try:
         for message in (
-            {"id": 1, "method": "initialize", "params": {"clientInfo": {
-                "name": "working996", "title": "Working 996", "version": "0.1.0"}}},
+            {"id": 1, "method": "initialize", "params": {
+                "clientInfo": {"name": "working996", "title": "Working 996", "version": "0.1.0"},
+                "capabilities": {"experimentalApi": True}}},
             {"method": "initialized"},
         ):
             process.stdin.write(json.dumps(message) + "\n")
@@ -520,11 +522,18 @@ def threads_snapshot(include_cwd: bool = False) -> dict:
     with THREAD_CACHE_LOCK:
         THREAD_CACHE = private_threads
         THREAD_CACHE_AT = time.monotonic()
+    goals_by_thread = codex_native.read_goals_sqlite(CODEX_HOME)
+    with GOAL_RUNNERS_LOCK:
+        active_goal_runners = {tid for tid, r in GOAL_RUNNERS.items() if not r["stop"].is_set() and r.get("proc") and r["proc"].poll() is None}
     with JOBS_LOCK:
         for project in public:
             for entry in project['threads']:
                 if project.get('plain_chat'):
                     entry['plain_chat'] = True
+                if entry['id'] in goals_by_thread:
+                    entry['goal'] = goals_by_thread[entry['id']]
+                if entry['id'] in active_goal_runners:
+                    entry['status'] = {'type': 'active'}
                 entry['queued_count'] = sum(j['thread_id'] == entry['id'] and j['status'] == 'waiting' for j in JOBS.values())
     gemini_on = gemini_ready()
     if gemini_on:
@@ -596,6 +605,172 @@ def history(thread_id: str, cursor: str | None, limit: int = 20) -> dict:
             unconfirmed_end_ids.append(f"{turn['id']}:end")
     return {"messages": messages, "next_cursor": result.get("nextCursor"),
             "unconfirmed_end_ids": unconfirmed_end_ids}
+
+
+GOAL_RUNNERS: dict[str, dict] = {}
+GOAL_RUNNERS_LOCK = threading.Lock()
+
+
+def stop_goal_runner(thread_id: str) -> None:
+    with GOAL_RUNNERS_LOCK:
+        runner = GOAL_RUNNERS.pop(thread_id, None)
+    if not runner:
+        return
+    runner["stop"].set()
+    proc = runner.get("proc")
+    if proc and proc.poll() is None:
+        try:
+            if runner.get("turn_id") and proc.stdin:
+                proc.stdin.write(json.dumps({
+                    "jsonrpc": "2.0", "id": 99, "method": "turn/interrupt",
+                    "params": {"threadId": thread_id, "turnId": runner["turn_id"]}
+                }) + "\n")
+                proc.stdin.flush()
+        except OSError:
+            pass
+        codex_native._kill_quiet(proc)
+
+
+def start_goal_runner(thread_id: str, cwd: str, prompt_text: str, model: str | None = None) -> bool:
+    """Keep a persistent `codex app-server` connection alive across turns while the thread's
+    native Goal remains `active`, so phone disconnects never interrupt multi-turn progress."""
+    with GOAL_RUNNERS_LOCK:
+        existing = GOAL_RUNNERS.get(thread_id)
+        if existing and not existing["stop"].is_set() and existing.get("proc") and existing["proc"].poll() is None:
+            return False
+        stop_ev = threading.Event()
+        runner = {"stop": stop_ev, "proc": None, "turn_id": None}
+        GOAL_RUNNERS[thread_id] = runner
+
+    def _run():
+        global PROJECTS_SNAP_AT
+        proc = None
+        try:
+            proc = subprocess.Popen(
+                [CODEX, "app-server", "--stdio"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", bufsize=1,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            runner["proc"] = proc
+            out_q: queue.Queue[str | None] = queue.Queue()
+
+            def _reader():
+                try:
+                    assert proc.stdout is not None
+                    for line in proc.stdout:
+                        out_q.put(line)
+                except OSError:
+                    pass
+                out_q.put(None)
+
+            threading.Thread(target=_reader, daemon=True).start()
+            req_id = 0
+
+            def send(msg: dict):
+                assert proc.stdin is not None
+                proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
+
+            req_id += 1
+            send({"jsonrpc": "2.0", "id": req_id, "method": "initialize", "params": {
+                "clientInfo": {"name": "work-anywhere", "title": "Work Anywhere", "version": "1.0.0"},
+                "capabilities": {"experimentalApi": True}}})
+            send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+            resume_id = 0
+            start_id = 0
+            goal_check_id = 0
+            goal_active = True
+            waiting_next_until: float | None = None
+
+            while not stop_ev.is_set():
+                wait_s = 1.0 if waiting_next_until is None else max(0.1, min(1.0, waiting_next_until - time.monotonic()))
+                try:
+                    raw = out_q.get(timeout=wait_s)
+                except queue.Empty:
+                    if waiting_next_until is not None and time.monotonic() >= waiting_next_until:
+                        # Confirm goal status from SQLite/app-server; exit loop if no longer active.
+                        g = codex_native.read_goals_sqlite(CODEX_HOME).get(thread_id)
+                        if not g or g.get("status") != "active":
+                            break
+                        waiting_next_until = time.monotonic() + 15.0
+                    continue
+                if raw is None:
+                    break
+                try:
+                    ev = json.loads(raw)
+                except ValueError:
+                    continue
+                if ev.get("id") == 1:
+                    if "error" in ev:
+                        break
+                    req_id += 1
+                    resume_id = req_id
+                    rp = {"threadId": thread_id, "cwd": cwd}
+                    if model:
+                        rp["model"] = model
+                    send({"jsonrpc": "2.0", "id": resume_id, "method": "thread/resume", "params": rp})
+                    continue
+                if resume_id and ev.get("id") == resume_id:
+                    if "error" in ev:
+                        break
+                    req_id += 1
+                    start_id = req_id
+                    tp = {"threadId": thread_id, "cwd": cwd, "input": [{"type": "text", "text": prompt_text}]}
+                    if model:
+                        tp["model"] = model
+                    send({"jsonrpc": "2.0", "id": start_id, "method": "turn/start", "params": tp})
+                    continue
+                if start_id and ev.get("id") == start_id:
+                    if "error" in ev:
+                        break
+                    runner["turn_id"] = ((ev.get("result") or {}).get("turn") or {}).get("id")
+                    waiting_next_until = None
+                    continue
+                if goal_check_id and ev.get("id") == goal_check_id:
+                    goal_check_id = 0
+                    g = codex_native.normalize_goal((ev.get("result") or {}).get("goal"))
+                    if not g or g.get("status") != "active":
+                        goal_active = False
+                        break
+                    waiting_next_until = time.monotonic() + 10.0
+                    continue
+                method = ev.get("method")
+                params = ev.get("params") or {}
+                if method == "thread/goal/updated":
+                    g = codex_native.normalize_goal(params.get("goal"))
+                    PROJECTS_SNAP_AT = 0.0
+                    if g and g.get("status") != "active":
+                        goal_active = False
+                elif method == "thread/goal/cleared":
+                    PROJECTS_SNAP_AT = 0.0
+                    goal_active = False
+                elif method == "turn/started":
+                    t = params.get("turn") or {}
+                    if t.get("id"):
+                        runner["turn_id"] = t["id"]
+                    waiting_next_until = None
+                elif method == "turn/completed":
+                    runner["turn_id"] = None
+                    PROJECTS_SNAP_AT = 0.0
+                    t_status = (params.get("turn") or {}).get("status")
+                    if not goal_active or t_status in ("failed", "interrupted"):
+                        break
+                    req_id += 1
+                    goal_check_id = req_id
+                    send({"jsonrpc": "2.0", "id": goal_check_id, "method": "thread/goal/get", "params": {"threadId": thread_id}})
+        except OSError:
+            pass
+        finally:
+            if proc:
+                codex_native._kill_quiet(proc)
+            with GOAL_RUNNERS_LOCK:
+                if GOAL_RUNNERS.get(thread_id) is runner:
+                    GOAL_RUNNERS.pop(thread_id, None)
+            PROJECTS_SNAP_AT = 0.0
+
+    threading.Thread(target=_run, daemon=True).start()
+    return True
 
 
 def run_turn(job_id: str, thread_id: str | None, cwd: str, prompt: str) -> None:
@@ -690,6 +865,43 @@ class Handler(BaseHTTPRequestHandler):
                 if gemini_ready():
                     payload["usageByProvider"] = {"codex": codex_usage, "gemini": GEMINI.usage()}
                 return self.send_json(200, payload)
+            if url.path == "/capabilities":
+                force = parse_qs(url.query).get("refresh", [""])[0] == "1"
+                return self.send_json(200, codex_native.probe_capabilities(CODEX, force=force))
+            goal_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/goal", url.path)
+            if goal_match:
+                tid = goal_match.group(1)
+                if GEMINI.has_thread(tid):
+                    return self.send_json(400, {"error": "原生 /goal 仅支持 Codex 会话"})
+                if not visible_thread(tid):
+                    return self.send_json(404, {"error": "会话不存在"})
+                try:
+                    return self.send_json(200, codex_native.get_goal(CODEX, tid, CODEX_HOME))
+                except codex_native.CodexRpcError as exc:
+                    return self.send_json(502, {"error": str(exc)})
+            if url.path == "/plugins/search":
+                qs = parse_qs(url.query)
+                q = qs.get("q", [""])[0]
+                scope = qs.get("scope", [None])[0] or None
+                limit_s = qs.get("limit", ["20"])[0]
+                limit = int(limit_s) if limit_s.isdecimal() else 20
+                cwd_arg = qs.get("cwd", [""])[0].strip()
+                cwds = [cwd_arg] if cwd_arg and Path(cwd_arg).is_dir() else None
+                try:
+                    return self.send_json(200, codex_native.search_plugins(CODEX, q, scope=scope, limit=limit, cwds=cwds))
+                except codex_native.CodexRpcError as exc:
+                    return self.send_json(502, {"error": str(exc)})
+            if url.path == "/plugins/read":
+                qs = parse_qs(url.query)
+                name = qs.get("name", [""])[0]
+                mp_path = qs.get("marketplace_path", [""])[0] or None
+                rm_name = qs.get("remote_marketplace", [""])[0] or None
+                try:
+                    return self.send_json(200, codex_native.read_plugin(CODEX, name, marketplace_path=mp_path, remote_marketplace=rm_name))
+                except ValueError as exc:
+                    return self.send_json(400, {"error": str(exc)})
+                except codex_native.CodexRpcError as exc:
+                    return self.send_json(502, {"error": str(exc)})
             if url.path == "/models":
                 return self.send_json(200, model_catalog())
             file_match = re.fullmatch(r"/threads/([0-9a-f-]{36})/file", url.path)
@@ -758,8 +970,79 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(404, {"error": "Not found"})
 
     def do_POST(self) -> None:
+        global THREAD_CACHE_AT, PROJECTS_SNAP_AT
         if not self.authorized():
             return self.send_json(403, {"error": "Forbidden"})
+        goal_clear = re.fullmatch(r"/threads/([0-9a-f-]{36})/goal/clear", self.path)
+        if goal_clear:
+            tid = goal_clear.group(1)
+            if GEMINI.has_thread(tid):
+                return self.send_json(400, {"error": "原生 /goal 仅支持 Codex 会话"})
+            if not visible_thread(tid):
+                return self.send_json(404, {"error": "会话不存在"})
+            stop_goal_runner(tid)
+            try:
+                res = codex_native.clear_goal(CODEX, tid)
+                PROJECTS_SNAP_AT = 0.0
+                return self.send_json(200, res)
+            except codex_native.CodexRpcError as exc:
+                return self.send_json(502, {"error": str(exc)})
+        goal_set = re.fullmatch(r"/threads/([0-9a-f-]{36})/goal", self.path)
+        if goal_set:
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            tid = goal_set.group(1)
+            if GEMINI.has_thread(tid):
+                return self.send_json(400, {"error": "原生 /goal 仅支持 Codex 会话"})
+            thread = visible_thread(tid)
+            if not thread:
+                return self.send_json(404, {"error": "会话不存在"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 16384:
+                    raise ValueError("请求体无效")
+                payload = json.loads(self.rfile.read(length))
+                objective = payload.get("objective")
+                if objective is not None:
+                    if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000:
+                        raise ValueError("目标描述需为 1-4000 字")
+                    objective = objective.strip()
+                token_budget = codex_native.UNSET
+                if "token_budget" in payload:
+                    raw_b = payload["token_budget"]
+                    if raw_b is None or raw_b == "":
+                        token_budget = None
+                    else:
+                        token_budget = int(raw_b)
+                        if token_budget <= 0:
+                            raise ValueError("Token 预算必须是正整数")
+                status = payload.get("status")
+                if status is not None and status not in codex_native.VALID_GOAL_STATUSES:
+                    raise ValueError("无效的目标状态")
+                start_flag = bool(payload.get("start"))
+                model = payload.get("model") or None
+            except (ValueError, TypeError) as exc:
+                return self.send_json(400, {"error": str(exc)})
+            if status in ("paused", "complete", "blocked"):
+                stop_goal_runner(tid)
+            try:
+                res = codex_native.set_goal(CODEX, tid, objective=objective, token_budget=token_budget, status=status)
+                PROJECTS_SNAP_AT = 0.0
+            except (ValueError, codex_native.CodexRpcError) as exc:
+                return self.send_json(502, {"error": str(exc)})
+            goal_obj = res.get("goal")
+            started = False
+            note = ""
+            if start_flag and goal_obj and goal_obj.get("status") == "active":
+                desktop_busy = (thread.get("status") or {}).get("type") == "active"
+                if desktop_busy:
+                    note = "目标已同步到正在运行的 Codex 桌面会话（未重复启动新轮次）"
+                else:
+                    cwd = thread.get("cwd") or str(HOME)
+                    if Path(cwd).is_dir():
+                        kickoff = f"请围绕以下原生目标持续推进直到达成或被暂停：\n{goal_obj['objective']}"
+                        started = start_goal_runner(tid, cwd, kickoff, model=model)
+            return self.send_json(200, {"goal": goal_obj, "started": started, "note": note})
         if self.path == "/projects":
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.send_json(415, {"error": "JSON required"})
@@ -782,7 +1065,6 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.send_json(415, {"error": "JSON required"})
             thread_id = delete_match.group(1)
-            global THREAD_CACHE_AT, PROJECTS_SNAP_AT
             if GEMINI.has_thread(thread_id):
                 res = GEMINI.delete_thread(thread_id)
                 PROJECTS_SNAP_AT = 0.0
@@ -807,6 +1089,16 @@ class Handler(BaseHTTPRequestHandler):
                 GEMINI.stop_thread(thread_id)
                 return self.send_json(200, {"stopped": True})
             if visible_thread(thread_id):
+                with GOAL_RUNNERS_LOCK:
+                    had_goal_runner = thread_id in GOAL_RUNNERS
+                if had_goal_runner:
+                    stop_goal_runner(thread_id)
+                    try:
+                        codex_native.set_goal(CODEX, thread_id, status="paused")
+                    except Exception:
+                        pass
+                    PROJECTS_SNAP_AT = 0.0
+                    return self.send_json(200, {"stopped": True})
                 cancelled = []
                 with JOBS_LOCK:
                     waiting_ids = [jid for jid, job in JOBS.items() if job.get("thread_id") == thread_id and job.get("status") == "waiting"]
@@ -884,7 +1176,8 @@ class Handler(BaseHTTPRequestHandler):
             if length < 1 or length > 34000:
                 raise ValueError("Invalid length")
             payload = json.loads(self.rfile.read(length))
-            prompt = payload["text"]
+            mentions = codex_native.validate_mentions(payload.get("mentions"))
+            prompt = codex_native.format_prompt_with_mentions(payload["text"], mentions) if isinstance(payload.get("text"), str) else payload["text"]
             model = payload.get("model") or None
             if model is not None and (not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,100}", model)):
                 raise ValueError("Invalid model")

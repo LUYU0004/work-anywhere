@@ -13,6 +13,7 @@ import sqlite3
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sessions
+import codex_native
 import gemini_import
 from claude_account import ClaudeAccount, CodexAccount, GeminiAccount, gemini_signed_out
 import relays
@@ -232,6 +233,7 @@ def trim_messages():
     """The state file is rewritten on every save, so each thread's own copy of its messages is kept bounded. A Claude or
     Codex session read from its file needs only a recent tail (its running turn, its last reply); the others keep much
     more, cut where a prompt starts: Gemini pairs the bridge's turns with its transcript by their prompts."""
+    goals_by_thread = codex_native.read_goals_sqlite() if MULTI else {}
     for item in STATE['threads'].values():
         messages = item.get('messages')
         if not messages or len(messages) <= NATIVE_MESSAGE_TAIL:
@@ -353,6 +355,7 @@ def catalog():
             for provider in entry.get('providers', ['claude']):
                 if provider == 'claude' or (provider == 'codex' and MULTI) or (provider == 'gemini' and GEMINI):
                     roots.add((provider, root))
+    goals_by_thread = codex_native.read_goals_sqlite() if MULTI else {}
     for item in STATE['threads'].values():
         roots.add((item.get('provider', 'claude'), item.get('cwd', str(ROOT))))
     return {project_id(provider, cwd): {'id': project_id(provider, cwd), 'provider': provider, 'root': cwd,
@@ -394,6 +397,7 @@ def recover_gemini_continuations():
     for job in STATE['jobs'].values():
         prompts.setdefault(job['thread_id'], []).append(job.get('input_text', ''))
     changed = set()
+    goals_by_thread = codex_native.read_goals_sqlite() if MULTI else {}
     for item in STATE['threads'].values():
         if item.get('provider') != 'gemini' or item.get('desktop_only') or item.get('continued_from'):
             continue
@@ -430,6 +434,7 @@ def snapshot():
     for j in STATE['jobs'].values():
         if j['status'] in ('running', 'waiting'):
             jobs_by_thread.setdefault(j['thread_id'], []).append(j)
+    goals_by_thread = codex_native.read_goals_sqlite() if MULTI else {}
     for item in STATE['threads'].values():
         provider = item.get('provider', 'claude')
         cwd = item.get('cwd', str(ROOT))
@@ -465,6 +470,10 @@ def snapshot():
         thread.update(provider=provider, status={'type': 'active' if active else 'idle'},
                       runtime_phase='running' if running else 'waiting' if waiting else 'idle',
                       queued_count=sum(j['status'] == 'waiting' for j in jobs), cwd=cwd)
+        if provider == 'codex':
+            goal = goals_by_thread.get(item.get('native_id') or item['id']) or item.get('goal')
+            if goal:
+                thread['goal'] = goal
         if item.get('permission', 'full') != 'full':
             thread['permission'] = item['permission']
         pending = [a for j in jobs for a in j.get('approvals', ()) if a['status'] == 'pending']
@@ -765,12 +774,15 @@ def submit(thread_id, payload, project=None):
                                      'updated_at': time.time(), 'model': model, 'resumable': False, 'messages': [], 'provider': provider, 'cwd': cwd,
                                      'permission': permission,
                                      **({'continued_from': source_id, 'native_import_source': source_id} if source_id is not None else {})}
+    mentions = codex_native.validate_mentions(payload.get('mentions')) if provider == 'codex' else []
     job_id = uuid.uuid4().hex
     STATE['threads'][thread_id]['permission'] = permission  # the page shows the session's mode; the next turn keeps it
     sent_at = STATE['threads'][thread_id]['last_message_at'] = time.time()
     STATE['jobs'][job_id] = {'id': job_id, 'thread_id': thread_id, 'status': 'waiting',
                              'input_text': text, 'model': model, 'created_at': sent_at, 'permission': permission,
                              **({'speed': speed} if speed else {}),
+                             **({'mentions': mentions} if mentions else {}),
+                             **({'goal_mode': True} if payload.get('goal_mode') else {}),
                              **({'draft_text': draft} if draft is not None else {})}
     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     # A message meant for the running turn that could not go into it waits for the next turn instead, and says so.
@@ -1080,10 +1092,12 @@ def execute(job):
                 with rpc_lock:
                     process.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
                     process.stdin.flush()
-            send_rpc({'id': 1, 'method': 'initialize', 'params': {'clientInfo': {
-                'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'}}})
+            send_rpc({'id': 1, 'method': 'initialize', 'params': {
+                'clientInfo': {'name': 'workanywhere', 'title': 'Work Anywhere', 'version': '0.1.0'},
+                'capabilities': {'experimentalApi': True}}})
             send_rpc({'method': 'initialized'})
             codex_thread_id, turn_id = native_id, None
+            goal_state = {'goal': item.get('goal'), 'awaiting_continuation': False, 'check_due': None}
             steer_lock = threading.Lock()  # held while a steer is written, so none goes to the stdin closed below
             calls_lock = threading.Lock()  # for steer_state and steer_calls; never held while writing
             steer_state = {'open': False, 'next': 100}  # turn/steer request ids start above the fixed ones
@@ -1133,10 +1147,24 @@ def execute(job):
             threading.Thread(target=read_codex, daemon=True).start()
             def codex_lines():
                 while True:
+                    deadlines = [t for t in (answers_due, goal_state['check_due']) if t is not None]
+                    timeout = max(0.05, min(deadlines) - time.monotonic()) if deadlines else None
                     try:
-                        line = codex_out.get(timeout=None if answers_due is None else max(0, answers_due - time.monotonic()))
+                        line = codex_out.get(timeout=timeout)
                     except queue.Empty:
-                        return  # unanswered in time: the task ends, and those messages wait for the next turn
+                        now_m = time.monotonic()
+                        if answers_due is not None and now_m >= answers_due:
+                            return  # unanswered in time: the task ends, and those messages wait for the next turn
+                        if goal_state['check_due'] is not None and now_m >= goal_state['check_due']:
+                            goal_state['check_due'] = None
+                            if job.get('cancel_requested'):
+                                return
+                            # Re-check authoritative goal status on the persistent app-server connection.
+                            try:
+                                send_rpc({'id': 8, 'method': 'thread/goal/get', 'params': {'threadId': codex_thread_id}})
+                            except OSError:
+                                return
+                        continue
                     if line is None:
                         return
                     yield line
@@ -1216,7 +1244,7 @@ def execute(job):
                         save({})
                     turn_params = {
                         'threadId': codex_thread_id,
-                        'input': [{'type': 'text', 'text': job['input_text']}],
+                        'input': codex_native.build_codex_input(job['input_text'], job.get('mentions') or []),
                         'cwd': str(cwd),
                         'approvalPolicy': approval_policy,
                         'sandboxPolicy': sandbox_policy,
@@ -1255,8 +1283,62 @@ def execute(job):
                         if stop_now:
                             handle['interrupt']()
                     continue
+                if event.get('id') == 8:
+                    g = codex_native.normalize_goal((event.get('result') or {}).get('goal')) if 'result' in event else None
+                    goal_state['goal'] = g
+                    with LOCK:
+                        item['goal'] = g
+                        save({'projects': True, 'history': True}, thread_ids={thread_id})
+                    if g and g.get('status') == 'active' and not job.get('cancel_requested'):
+                        # Keep persistent app-server alive while native Goal stays active across turns.
+                        goal_state['awaiting_continuation'] = True
+                        goal_state['check_due'] = time.monotonic() + 12.0
+                        continue
+                    goal_state['awaiting_continuation'] = False
+                    goal_state['check_due'] = None
+                    with calls_lock:
+                        steers_left = bool(steer_calls)
+                    if not steers_left:
+                        break
+                    answers_due = time.monotonic() + STEER_ANSWER_WAIT
+                    continue
                 method = event.get('method')
                 params = event.get('params') or {}
+                if method == 'thread/goal/updated' and params.get('threadId') in (None, codex_thread_id):
+                    g = codex_native.normalize_goal(params.get('goal'))
+                    goal_state['goal'] = g
+                    with LOCK:
+                        item['goal'] = g
+                        item['updated_at'] = time.time()
+                        save({'projects': True, 'history': True}, thread_ids={thread_id})
+                    if goal_state['awaiting_continuation'] and (not g or g.get('status') != 'active'):
+                        goal_state['awaiting_continuation'] = False
+                        goal_state['check_due'] = None
+                        break
+                    continue
+                if method == 'thread/goal/cleared' and params.get('threadId') in (None, codex_thread_id):
+                    goal_state['goal'] = None
+                    with LOCK:
+                        item.pop('goal', None)
+                        item['updated_at'] = time.time()
+                        save({'projects': True, 'history': True}, thread_ids={thread_id})
+                    if goal_state['awaiting_continuation']:
+                        goal_state['awaiting_continuation'] = False
+                        goal_state['check_due'] = None
+                        break
+                    continue
+                if method == 'turn/started' and params.get('threadId') in (None, codex_thread_id):
+                    new_turn_id = (params.get('turn') or {}).get('id')
+                    if new_turn_id:
+                        turn_id = new_turn_id
+                        goal_state['awaiting_continuation'] = False
+                        goal_state['check_due'] = None
+                        interrupt = {'id': 4, 'method': 'turn/interrupt', 'params': {'threadId': codex_thread_id, 'turnId': turn_id}}
+                        with calls_lock:
+                            steer_state['open'] = True
+                        with LOCK:
+                            handle['interrupt'] = lambda intr=interrupt: send_rpc(intr)
+                    continue
                 if method == 'item/started' and (params.get('item') or {}).get('type') == 'fileChange':
                     codex_files[params['item'].get('id') or 'file'] = params['item']  # subagents ask about theirs too
                 if params.get('threadId') not in (None, codex_thread_id):
@@ -1331,6 +1413,16 @@ def execute(job):
                     with calls_lock:
                         steer_state['open'] = False
                         steers_left = bool(steer_calls)
+                    has_active_goal = (
+                        status == 'completed'
+                        and not job.get('cancel_requested')
+                        and (job.get('goal_mode') or (goal_state['goal'] and goal_state['goal'].get('status') == 'active')
+                             or codex_native.read_goals_sqlite().get(codex_thread_id, {}).get('status') == 'active')
+                    )
+                    if has_active_goal:
+                        # Do not mistake a single completed turn for Goal completion: verify via thread/goal/get.
+                        send_rpc({'id': 8, 'method': 'thread/goal/get', 'params': {'threadId': codex_thread_id}})
+                        continue
                     if not steers_left:
                         break
                     answers_due = time.monotonic() + STEER_ANSWER_WAIT  # read on until Codex has answered the steer requests still out
@@ -2060,6 +2152,55 @@ class Handler(BaseHTTPRequestHandler):
                 page['queued_instructions'] = [{'id': j['id'], 'preview': (j.get('draft_text') or j['input_text'])[:240]}
                                                for j in sorted(waiting_jobs, key=lambda j: j.get('created_at', 0))]
             return self.send_json(200, page)
+        if url.path == '/capabilities':
+            force = parse_qs(url.query).get('refresh', [''])[0] == '1'
+            cbin = native_sessions.codex_binary() if MULTI else None
+            return self.send_json(200, codex_native.probe_capabilities(cbin, force=force))
+        goal_match = re.fullmatch(r'/threads/([0-9a-f-]{36})/goal', url.path)
+        if goal_match:
+            with LOCK:
+                item = STATE['threads'].get(goal_match[1])
+                native_id = item.get('native_id', goal_match[1]) if item else None
+                provider = item.get('provider') if item else None
+            if not item:
+                return self.send_json(404, {'error': '会话不存在'})
+            if provider != 'codex':
+                return self.send_json(400, {'error': '原生 /goal 仅支持 Codex 会话'})
+            try:
+                res = codex_native.get_goal(native_sessions.codex_binary(), native_id)
+                with LOCK:
+                    if goal_match[1] in STATE['threads']:
+                        STATE['threads'][goal_match[1]]['goal'] = res.get('goal')
+                return self.send_json(200, res)
+            except codex_native.CodexRpcError as exc:
+                return self.send_json(502, {'error': str(exc)})
+        if url.path == '/plugins/search':
+            if not MULTI:
+                return self.send_json(400, {'error': '当前设备未启用 Codex'})
+            qs = parse_qs(url.query)
+            q = qs.get('q', [''])[0]
+            scope = qs.get('scope', [None])[0] or None
+            limit_s = qs.get('limit', ['20'])[0]
+            limit = int(limit_s) if limit_s.isdecimal() else 20
+            cwd_arg = qs.get('cwd', [''])[0].strip()
+            cwds = [cwd_arg] if cwd_arg and Path(cwd_arg).is_dir() else None
+            try:
+                return self.send_json(200, codex_native.search_plugins(native_sessions.codex_binary(), q, scope=scope, limit=limit, cwds=cwds))
+            except codex_native.CodexRpcError as exc:
+                return self.send_json(502, {'error': str(exc)})
+        if url.path == '/plugins/read':
+            if not MULTI:
+                return self.send_json(400, {'error': '当前设备未启用 Codex'})
+            qs = parse_qs(url.query)
+            name = qs.get('name', [''])[0]
+            mp_path = qs.get('marketplace_path', [''])[0] or None
+            rm_name = qs.get('remote_marketplace', [''])[0] or None
+            try:
+                return self.send_json(200, codex_native.read_plugin(native_sessions.codex_binary(), name, marketplace_path=mp_path, remote_marketplace=rm_name))
+            except ValueError as exc:
+                return self.send_json(400, {'error': str(exc)})
+            except codex_native.CodexRpcError as exc:
+                return self.send_json(502, {'error': str(exc)})
         data = None
         with LOCK:
             if url.path == '/projects':
@@ -2088,6 +2229,98 @@ class Handler(BaseHTTPRequestHandler):
             return RELAYS.proxy(self, 'POST')
         if self.path == '/relays' or re.fullmatch(r'/relays/[a-z0-9-]{1,24}/remove', self.path):
             return self.relay_settings()
+        goal_clear = re.fullmatch(r'/threads/([0-9a-f-]{36})/goal/clear', self.path)
+        if goal_clear:
+            tid = goal_clear[1]
+            with LOCK:
+                item = STATE['threads'].get(tid)
+                native_id = item.get('native_id', tid) if item else None
+                provider = item.get('provider') if item else None
+            if not item:
+                return self.send_json(404, {'error': '会话不存在'})
+            if provider != 'codex':
+                return self.send_json(400, {'error': '原生 /goal 仅支持 Codex 会话'})
+            stop_thread(tid)
+            try:
+                res = codex_native.clear_goal(native_sessions.codex_binary(), native_id)
+                with LOCK:
+                    if tid in STATE['threads']:
+                        STATE['threads'][tid].pop('goal', None)
+                        save({'projects': True, 'history': True}, thread_ids={tid})
+                return self.send_json(200, res)
+            except codex_native.CodexRpcError as exc:
+                return self.send_json(502, {'error': str(exc)})
+        goal_set = re.fullmatch(r'/threads/([0-9a-f-]{36})/goal', self.path)
+        if goal_set:
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.send_json(415, {'error': 'JSON required'})
+            tid = goal_set[1]
+            with LOCK:
+                item = STATE['threads'].get(tid)
+                native_id = item.get('native_id', tid) if item else None
+                provider = item.get('provider') if item else None
+                ext_active = bool(item.get('external_active')) if item else False
+                model = item.get('model') if item else 'default'
+                perm = item.get('permission', 'full') if item else 'full'
+                busy = any(j['thread_id'] == tid and j['status'] in ('running', 'waiting') for j in STATE['jobs'].values())
+            if not item:
+                return self.send_json(404, {'error': '会话不存在'})
+            if provider != 'codex':
+                return self.send_json(400, {'error': '原生 /goal 仅支持 Codex 会话'})
+            if ext_active or (not busy and native_sessions.codex_thread_open(native_id)):
+                return self.send_json(409, {'error': CODEX_OPEN_ELSEWHERE})
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 16384:
+                    raise ValueError('请求体无效')
+                payload = json.loads(self.rfile.read(length))
+                objective = payload.get('objective')
+                if objective is not None:
+                    if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000:
+                        raise ValueError('目标描述需为 1-4000 字')
+                    objective = objective.strip()
+                token_budget = codex_native.UNSET
+                if 'token_budget' in payload:
+                    raw_b = payload['token_budget']
+                    if raw_b is None or raw_b == '':
+                        token_budget = None
+                    else:
+                        token_budget = int(raw_b)
+                        if token_budget <= 0:
+                            raise ValueError('Token 预算必须是正整数')
+                status = payload.get('status')
+                if status is not None and status not in codex_native.VALID_GOAL_STATUSES:
+                    raise ValueError('无效的目标状态')
+                start_flag = bool(payload.get('start'))
+                req_model = payload.get('model') or model
+            except (ValueError, TypeError) as exc:
+                return self.send_json(400, {'error': str(exc)})
+            if status in ('paused', 'complete', 'blocked'):
+                stop_thread(tid)
+            try:
+                res = codex_native.set_goal(native_sessions.codex_binary(), native_id, objective=objective, token_budget=token_budget, status=status)
+            except (ValueError, codex_native.CodexRpcError) as exc:
+                return self.send_json(502, {'error': str(exc)})
+            goal_obj = res.get('goal')
+            with LOCK:
+                if tid in STATE['threads']:
+                    STATE['threads'][tid]['goal'] = goal_obj
+                    save({'projects': True, 'history': True}, thread_ids={tid})
+            started = False
+            note = ''
+            if start_flag and goal_obj and goal_obj.get('status') == 'active':
+                if busy:
+                    note = '目标已更新到当前运行中的会话（未重复启动）'
+                else:
+                    try:
+                        post_turn(tid, {
+                            'confirmed': True, 'mode': 'immediate', 'model': req_model, 'permission': perm, 'goal_mode': True,
+                            'text': f"请围绕以下原生目标持续推进直到达成或被暂停：\n{goal_obj['objective']}",
+                        })
+                        started = True
+                    except (ValueError, RuntimeError) as exc:
+                        note = str(exc)
+            return self.send_json(200, {'goal': goal_obj, 'started': started, 'note': note})
         rename = re.fullmatch(r'/threads/([0-9a-f-]{36})/rename', self.path)
         cancel = re.fullmatch(r'/jobs/([0-9a-f]{32})/cancel', self.path)
         project_request = MULTI and self.path == '/projects'

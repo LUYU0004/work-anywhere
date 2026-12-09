@@ -361,6 +361,38 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
         if path == "/api/codex/usage":
             code, data = self.bridge_request("/usage")
             return self.send_json(code, data)
+        if path == "/api/codex/capabilities":
+            qs = parse_qs(url.query)
+            suffix = "?refresh=1" if qs.get("refresh") == ["1"] else ""
+            code, data = self.bridge_request("/capabilities" + suffix)
+            return self.send_json(code, data)
+        if path == "/api/codex/plugins/search":
+            qs = parse_qs(url.query)
+            q = qs.get("q", [""])[0][:200]
+            scope = qs.get("scope", [""])[0]
+            limit = qs.get("limit", ["20"])[0]
+            cwd_arg = qs.get("cwd", [""])[0][:4096]
+            fwd = {"q": q, "limit": limit if limit.isdecimal() else "20"}
+            if scope in ("global", "workspace", "personal", "installed"):
+                fwd["scope"] = scope
+            if cwd_arg:
+                fwd["cwd"] = cwd_arg
+            code, data = self.bridge_request("/plugins/search?" + urlencode(fwd))
+            return self.send_json(code, data)
+        if path == "/api/codex/plugins/read":
+            qs = parse_qs(url.query)
+            name = qs.get("name", [""])[0][:200]
+            if not name:
+                return self.send_json(400, {"error": "缺少插件名称"})
+            fwd = {"name": name}
+            mp_path = qs.get("marketplace_path", [""])[0][:4096]
+            rm_name = qs.get("remote_marketplace", [""])[0][:200]
+            if mp_path:
+                fwd["marketplace_path"] = mp_path
+            if rm_name:
+                fwd["remote_marketplace"] = rm_name
+            code, data = self.bridge_request("/plugins/read?" + urlencode(fwd))
+            return self.send_json(code, data)
         if path == "/api/codex/models":
             code, data = self.bridge_request("/models")
             return self.send_json(code, data)
@@ -393,6 +425,10 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
                                 for thread in project.get("threads") or []:
                                     if isinstance(thread, dict):
                                         thread.setdefault("provider", project["provider"])
+            return self.send_json(code, data)
+        goal_get = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/goal", path)
+        if goal_get:
+            code, data = self.bridge_request("/threads/" + goal_get.group(1) + "/goal")
             return self.send_json(code, data)
         file_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/file", path)
         if file_match:
@@ -560,6 +596,29 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
             except (KeyError, ValueError, TypeError):
                 return self.send_json(400, {"error": "请输入项目名称或选择目录"})
             return self.send_json(*self.bridge_request("/projects", {"action": action, key: payload[key]}))
+        goal_clear = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/goal/clear", path)
+        if goal_clear:
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            return self.send_json(*self.bridge_request("/threads/" + goal_clear.group(1) + "/goal/clear", {}))
+        goal_set = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/goal", path)
+        if goal_set:
+            if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
+                return self.send_json(403, {"error": "Invalid origin"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.send_json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 16384:
+                    raise ValueError("Invalid length")
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid payload")
+            except (ValueError, TypeError):
+                return self.send_json(400, {"error": "无效的目标参数"})
+            return self.send_json(*self.bridge_request("/threads/" + goal_set.group(1) + "/goal", payload))
         delete_match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/delete", path)
         if delete_match:
             if self.headers.get('Origin') not in (None, ALLOWED_ORIGIN):
