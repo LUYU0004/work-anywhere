@@ -34,3 +34,15 @@
 隔离工作区：`/tmp/workanywhere-account-subscriptions-20261209`。截图、测试日志与发布记录位于 `artifacts/accounts/`。本次未修改主工作目录原有未提交内容。
 
 桥接通过独立用户服务等待连续两次无运行/排队任务后更新；比对实时文件哈希，先备份、再安装，验证原 Fast 能力及三个账号读取状态。错误只回滚代码，不回滚任务数据。云端只通过受限发布通道更新已提交 HTML，记录备份并检查登录和 API 哈希。
+
+### 2026-12-09 09:47 上线记录（UTC+8）
+
+- 功能提交 `97c5454`；合入最新会话恢复修复的集成版本 `4f8634d`；验收记录 `4f47e7a`。已推送 `main` 和 `feature/account-subscriptions`。
+- 网页 HTML SHA256：`230cdbfcd817a58da8a61e0b3f9adb806b443ab9c1401bd3a421fd0f8815cb0a`，上线后再次核对一致；API 保持 `d779c78faa769a94600dd10b727e82c0cdb8d8268d2e286de77f6ab8e326fb94`，登录页前后均为 200。
+- 云端备份：`/opt/voice-ide-backups/jonty-20261209T094718-5dd312/`。
+- 218 已于 09:47:25 更新成功：31 条会话正常、6 条 Gemini 原生导入能力保留、8 个 Codex Fast 模型保留，三个账号读取器均 ready。ready 表示读取成功，Gemini 的订阅级别仍未知。
+- 218 备份：`~/.local/share/workanywhere/backup-20261209-094722-accounts-4f8634d7/`。
+- 217 此时仍有 2 条运行/排队任务，尚未安装；独立服务 `workanywhere-accounts-4f8634d.service` 正在等待空闲，最多三小时。期间原桥接若有其他变更，会停止覆盖。更新完成前页面显示尚不支持。
+- 两台机器的暂存目录：`~/.local/share/workanywhere/deploy-accounts-4f8634d/`，成功后写入 `result.json`；用 `journalctl --user -u workanywhere-accounts-4f8634d.service --no-pager` 查看后续状态。
+- 部署桥接 SHA256：`48ab8fdd6815af99f5eb51461a9c8fdf699392e6a9b854a67407df84f3ecc478`；新增账号模块：`cdd4e1d32642aec8ab9bca6f8ecc6148651ebdeb362afc46d6e11fe388c5df1a`。
+- 回滚时在空闲状态恢复备份中的 `claude_bridge.py`，删除本次新增的 `account_details.py` 并重启桥接；不覆盖当前任务状态。网页通过受限发布通道恢复上述云端备份中的 HTML。
