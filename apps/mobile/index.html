@@ -728,15 +728,15 @@ html.desktop-multi .compose-actions .draft-tool:not([data-state="undo"]) .draft-
 
 /* Claude: ivory paper, charcoal, terracotta and a restrained plum accent. */
 html[data-theme="orange"]{color-scheme:light;--bg:#faf8f4;--sidebar-bg:#eeeae3;--sidebar-border:#ded8ce;--surface:#f3efe8;--surface-hover:#e8e2d9;--surface-strong:#ded7cd;--card:#fffefa;--field-bg:#fffefa;--ink:#302e2b;--ink-2:#59534c;--muted:#797168;--line:#e4ddd3;--line-strong:#c9bfb1;--accent:#aa4d32;--accent-hover:#8c3b25;--on-accent:#fffaf5;--accent-soft:#f1ded2;--on-accent-soft:#783b2b;--ring:#aa4d3224;--primary-bg:#aa4d32;--primary-hover:#8c3b25;--user-bubble:#eee5d9;--on-user-bubble:#40382f;--user-bubble-shadow:none;--user-selection:#aa4d322b;--composer-bg:#fffefa;--composer-border:#ddd4c7;--search-bg:#f9f6f0;--search-border:#d9d0c3;--seg-track:#e5dfd6;--seg-on:#fffefa;--dialog-border:#ddd4c8;--code-bg:#ebe5ee;--code-ink:#66536e;--pre-bg:#302d2b;--pre-ink:#f3ece2;--pre-line:#4c4540;--quote-line:#927899;--quote-bg:#f0ebf2;--table-head:#eae4db;--table-stripe:#f5f1eb;--scrollbar:#c9beb0;--skeleton-a:#e9e3d9;--skeleton-b:#f5f0e9;--text-gradient:linear-gradient(100deg,#b15035,#cc8759);--theme-color:#eeeae3;--warn:#9a4c27;--warn-soft:#f6e6d7;--warn-line:#e6c6a9;--ok:#765a47;--ok-soft:#eee3d6;--ok-dot:#aa7553;--running-ink:#965037;--running-bg:#eee0d3;--running-dot:#c87c55;--secondary:#77607f;--secondary-soft:#eee8f0;--secondary-strong:#d9cddd;--shadow-sm:0 1px 2px #4435270a;--shadow-md:0 6px 20px #4435270c;--shadow-lg:0 18px 60px #30271f26}
-/* Amber Orange: Cozy Red Panda (warm cinnamon parchment, static cute red panda illustration, soft bamboo & paw accents). */
+/* Red Panda: Golden-Hour Sunset Windowsill & Afterglow Clouds. */
 .rp-backdrop{display:none}
-html[data-theme="orange"] body{background:#faf8f4}
-html[data-theme="orange"] .rp-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 82% 8%,rgba(222,158,98,.16) 0,transparent 46%),radial-gradient(circle at 12% 88%,rgba(183,92,61,.08) 0,transparent 44%),#faf8f4}
-html[data-theme="orange"] .rp-bamboo{position:absolute;top:-12px;right:-10px;width:clamp(150px,22vw,260px);height:auto;opacity:.17}
-html[data-theme="orange"] .rp-paws{position:absolute;right:clamp(12px,3vw,42px);top:24%;width:92px;height:auto;opacity:.08}
-html[data-theme="orange"] .rp-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(112px,13.5vw,168px);height:auto;opacity:.45;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 8px 18px rgba(130,68,42,.12))}
+html[data-theme="orange"] body{background:#faf5ee}
+html[data-theme="orange"] .rp-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 82% 20%,rgba(246,166,102,.28) 0,rgba(248,200,144,.14) 28%,transparent 54%),radial-gradient(circle at 20% 76%,rgba(222,146,108,.12) 0,transparent 48%),linear-gradient(180deg,#f7efe8 0%,#fbf3ea 44%,#fbe7d2 78%,#f4d6b8 100%)}
+html[data-theme="orange"] .rp-sky{position:absolute;inset:0;width:100%;height:58%;opacity:.92}
+html[data-theme="orange"] .rp-horizon{position:absolute;left:0;right:0;bottom:0;width:100%;height:clamp(170px,30vh,300px);opacity:.9}
+html[data-theme="orange"] .rp-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(112px,13.5vw,168px);height:auto;opacity:.52;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 8px 18px rgba(130,68,42,.15))}
 html[data-theme="orange"] .shell{position:relative}
-html[data-theme="orange"] .sidebar{background:repeating-linear-gradient(-45deg,transparent 0 7px,rgba(120,96,72,.028) 7px 8px),rgba(238,234,227,.86);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+html[data-theme="orange"] .sidebar{background:radial-gradient(circle at 88% 12%,rgba(244,166,104,.16) 0,transparent 42%),linear-gradient(180deg,rgba(244,236,227,.86) 0%,rgba(242,232,220,.86) 100%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 html[data-theme="orange"] .chat{background:transparent}
 html[data-theme="orange"] .chat-head{background:rgba(250,248,244,.76);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid rgba(170,77,50,.08)}
 html[data-theme="orange"] .composer-wrap{background:transparent}
@@ -806,7 +806,7 @@ html[data-theme="orange"] .usage-inline .usage-week{color:#80638b}
 html[data-theme="orange"] .session-tools .session-action{color:#6c6156}
 html[data-theme="orange"] .copy-message{color:#8c8175}
 html[data-theme="orange"]:where(:not(.cli-mode),.desktop-multi) .copy-message:hover,html[data-theme="orange"] :where(body.can-hover) .copy-message:hover{color:#aa4d32;background:#eee3d7}
-.theme-swatch[data-swatch="orange"]{--sw-main:#faf8f4;--sw-side:#eeeae3;--sw-bubble:#3d3531;--sw-accent:#c45c36;background:repeating-linear-gradient(90deg,#cf6b40 0 8px,#5e2e1e 8px 12px) top left/100% 4px no-repeat,radial-gradient(circle at 76% 32%,rgba(214,116,66,.28) 0,transparent 46%),linear-gradient(135deg,#fbf6ee 0 54%,#e8d6c4 54% 76%,#c66039 76%)}
+.theme-swatch[data-swatch="orange"]{--sw-main:#faf3ea;--sw-side:#f0e5d7;--sw-bubble:#3d3531;--sw-accent:#c45c36;background:radial-gradient(circle at 76% 26%,#f6a961 0 12%,transparent 13%),radial-gradient(circle at 76% 26%,rgba(246,169,97,.36) 0,transparent 44%),linear-gradient(180deg,#f7ece2 0 48%,#f6d8b9 72%,#c98562 100%)}
 
 /* Compact form footer; empty feedback must not reserve space. */
 .question-form{padding-top:12px;padding-bottom:12px}
@@ -1110,20 +1110,51 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
 </head>
 <body>
 <div class="rp-backdrop" aria-hidden="true">
-  <svg class="rp-bamboo" viewBox="0 0 240 200" fill="none">
-    <path d="M228 -4C198 34 166 72 126 116" stroke="#6c8961" stroke-width="4" stroke-linecap="round"/>
-    <path d="M188 40C160 32 132 39 112 56C139 58 168 54 188 40Z" fill="#77966b"/>
-    <path d="M168 64C144 69 124 85 110 108C136 99 158 84 168 64Z" fill="#638059"/>
-    <path d="M202 24C212 52 210 80 198 104C190 77 190 48 202 24Z" fill="#7f9d73"/>
-    <path d="M150 86C116 84 86 95 62 114C94 114 126 105 150 86Z" fill="#77966b"/>
-    <path d="M132 108C128 136 114 162 92 180C100 152 112 126 132 108Z" fill="#638059"/>
-    <path d="M214 6C184 2 154 12 134 28C164 28 192 20 214 6Z" fill="#89a67d"/>
+  <svg class="rp-sky" viewBox="0 0 1200 500" preserveAspectRatio="xMaxYMin slice" fill="none">
+    <defs>
+      <radialGradient id="rpSunGlow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#ffca84" stop-opacity=".55"/>
+        <stop offset="48%" stop-color="#f5a66c" stop-opacity=".18"/>
+        <stop offset="100%" stop-color="#f5a66c" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="rpSunDisc" cx="42%" cy="38%" r="65%">
+        <stop offset="0%" stop-color="#fff2d2"/>
+        <stop offset="68%" stop-color="#f8b774"/>
+        <stop offset="100%" stop-color="#e58c58"/>
+      </radialGradient>
+      <linearGradient id="rpCloudWarm" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#e9a17e" stop-opacity="0"/>
+        <stop offset="28%" stop-color="#eeb088" stop-opacity=".36"/>
+        <stop offset="72%" stop-color="#f7cca2" stop-opacity=".42"/>
+        <stop offset="100%" stop-color="#f7cca2" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="rpCloudSoft" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#e49a7c" stop-opacity="0"/>
+        <stop offset="35%" stop-color="#e6a082" stop-opacity=".28"/>
+        <stop offset="78%" stop-color="#f5c59c" stop-opacity=".32"/>
+        <stop offset="100%" stop-color="#f5c59c" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <circle cx="1012" cy="148" r="168" fill="url(#rpSunGlow)"/>
+    <circle cx="1012" cy="148" r="46" fill="url(#rpSunDisc)" opacity=".88"/>
+    <path d="M520 112C600 94 690 92 786 106C846 115 918 112 996 100C1062 90 1134 96 1196 114C1124 132 1030 134 940 128C832 121 710 132 588 128C554 127 532 120 520 112Z" fill="url(#rpCloudWarm)"/>
+    <path d="M120 168C220 144 334 146 444 162C536 175 642 168 746 156C826 147 908 154 966 172C880 188 760 190 648 184C510 177 368 192 224 186C174 184 140 178 120 168Z" fill="url(#rpCloudSoft)"/>
+    <path d="M680 214C768 196 868 198 968 210C1042 219 1122 214 1192 204C1130 228 1034 234 934 230C842 226 752 232 680 214Z" fill="url(#rpCloudWarm)" opacity=".82"/>
+    <g stroke="#8e5e46" stroke-width="1.6" stroke-linecap="round" opacity=".34">
+      <path d="M846 112q6-6 12 0q6-6 12 0"/>
+      <path d="M884 134q5-5 10 0q5-5 10 0"/>
+      <path d="M812 138q4-4 8 0q4-4 8 0"/>
+    </g>
   </svg>
-  <svg class="rp-paws" viewBox="0 0 110 280" fill="#a85636">
-    <g transform="translate(46,16) rotate(-14)"><ellipse cx="16" cy="24" rx="10" ry="8"/><circle cx="6" cy="11" r="4"/><circle cx="13" cy="6" r="4.2"/><circle cx="21" cy="7" r="4.2"/><circle cx="27" cy="13" r="3.8"/></g>
-    <g transform="translate(14,96) rotate(12)"><ellipse cx="16" cy="24" rx="10" ry="8"/><circle cx="6" cy="11" r="4"/><circle cx="13" cy="6" r="4.2"/><circle cx="21" cy="7" r="4.2"/><circle cx="27" cy="13" r="3.8"/></g>
-    <g transform="translate(54,174) rotate(-10)"><ellipse cx="16" cy="24" rx="10" ry="8"/><circle cx="6" cy="11" r="4"/><circle cx="13" cy="6" r="4.2"/><circle cx="21" cy="7" r="4.2"/><circle cx="27" cy="13" r="3.8"/></g>
-    <g transform="translate(22,240) rotate(14)"><ellipse cx="16" cy="24" rx="9" ry="7.2"/><circle cx="6" cy="12" r="3.6"/><circle cx="13" cy="7" r="3.8"/><circle cx="21" cy="8" r="3.8"/><circle cx="26" cy="13" r="3.4"/></g>
+  <svg class="rp-horizon" viewBox="0 0 1440 320" preserveAspectRatio="xMidYMax slice" fill="none">
+    <path d="M0 218Q210 154 440 194T900 172T1300 156L1440 176V320H0Z" fill="#dfb99f" opacity=".32"/>
+    <path d="M0 248Q170 202 360 228T780 214T1180 204T1440 228V320H0Z" fill="#ce9c7e" opacity=".3"/>
+    <path d="M0 248L188 196L212 212L174 218V320H0Z" fill="#9c6c52" opacity=".2"/>
+    <path d="M1440 232L1236 184L1214 200L1254 206V320H1440Z" fill="#9c6c52" opacity=".22"/>
+    <path d="M1236 184L1440 232" stroke="#7d503a" stroke-width="3" opacity=".26"/>
+    <path d="M188 196L0 248" stroke="#7d503a" stroke-width="3" opacity=".24"/>
+    <rect x="0" y="294" width="1440" height="26" fill="#b48364" opacity=".22"/>
+    <line x1="0" y1="294" x2="1440" y2="294" stroke="#8f5d42" stroke-width="2" opacity=".24"/>
   </svg>
   <img class="rp-corner" src="/assets/redpanda.png?v=2" alt="" loading="lazy" decoding="async">
 </div>
