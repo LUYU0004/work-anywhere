@@ -23,7 +23,7 @@ from web_sessions import SessionStore
 from meetings import MeetingMixin
 from rewrite import RewriteMixin
 from inbox import InboxMixin
-from team_share import SHARED_MACHINE_PREFIX, TeamShareMixin, TeamShareStore
+from team_share import SHARED_MACHINE_PREFIX, TeamShareMixin, TeamShareStore, effective_project_name
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -257,7 +257,7 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
         for proj in data["projects"]:
             if not isinstance(proj, dict):
                 continue
-            if proj.get("name") in hidden_projects:
+            if self.team_store.is_hidden_host_project(proj.get("name", ""), hidden_projects):
                 continue
             threads = proj.get("threads")
             if isinstance(threads, list) and hidden_threads:
@@ -269,7 +269,7 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
     def _prepare_guest_projects(self, login, machine, code, data):
         share = machine["shared_share"]
         allowed_provs = set(share["providers"])
-        sandbox = share["project_name"]
+        sandbox = effective_project_name(share, login)
         if code == 200 and isinstance(data, dict):
             existing = data.get("projects") if isinstance(data.get("projects"), list) else []
             has_sandbox = any(
@@ -695,7 +695,7 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
             code, data = self.bridge_request("/jobs/" + match.group(1) + "?after=" + after)
             share = m_chk.get("shared_share")
             if share and code == 200 and isinstance(data, dict) and data.get("thread_id"):
-                self.team_store.record_thread(data["thread_id"], share, share["providers"][0])
+                self.team_store.record_thread(data["thread_id"], share, share["providers"][0], guest_user=self.workspace()[0])
             return self.send_json(code, data)
         if path == "/assets/markdown-it.min.js":
             return self.send_file(ROOT / "apps" / "mobile" / "vendor" / "markdown-it.min.js",
@@ -924,7 +924,7 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
             code, data = self.bridge_request('/threads/' + fork_match.group(1) + '/' + fork_match.group(2), {'title': title.strip()})
             share = m_chk.get("shared_share")
             if share and fork_match.group(2) == 'fork' and code == 200 and isinstance(data, dict) and data.get('thread_id'):
-                self.team_store.record_thread(data['thread_id'], share, share['providers'][0])
+                self.team_store.record_thread(data['thread_id'], share, share['providers'][0], guest_user=self.workspace()[0])
             return self.send_json(code, data)
         queue_action = re.fullmatch(r"/api/codex/jobs/([0-9a-f]{32})/(cancel|run)", path)
         if queue_action:
@@ -1015,7 +1015,8 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
                     proj_list = p_data.get("projects") if p_code == 200 and isinstance(p_data, dict) else []
                     target_proj = next((p for p in proj_list if isinstance(p, dict) and p.get("id") == new_match.group(1)), None)
                     p_prov = (target_proj.get("provider") if target_proj else None) or (p_data.get("provider") if isinstance(p_data, dict) else None) or "codex"
-                    if not target_proj or target_proj.get("name") != share["project_name"] or p_prov not in share["providers"]:
+                    sandbox = effective_project_name(share, self.workspace()[0])
+                    if not target_proj or target_proj.get("name") != sandbox or p_prov not in share["providers"]:
                         return self.send_json(403, {"error": "只能在团队共享工作区内新建会话"})
                     chosen_provider = p_prov
                 elif quick_chat:
@@ -1029,11 +1030,12 @@ class Handler(TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin,
                            "/projects/" + new_match.group(1) + "/threads")
             code, data = self.bridge_request(bridge_path, payload)
             if share and code in (200, 202) and isinstance(data, dict):
+                caller = self.workspace()[0]
                 tid = data.get("thread_id") or (match.group(1) if match else "")
                 if tid:
-                    self.team_store.record_thread(tid, share, chosen_provider)
+                    self.team_store.record_thread(tid, share, chosen_provider, guest_user=caller)
                 if data.get("job_id"):
-                    self.team_store.record_job(data["job_id"], share, tid)
+                    self.team_store.record_job(data["job_id"], share, tid, guest_user=caller)
             return self.send_json(code, data)
         if path != "/api/tasks":
             return self.send_json(404, {"error": "Not found"})
@@ -1138,7 +1140,7 @@ def push_fetch(machine, path):
         if hidden_t or hidden_p:
             kept = []
             for proj in data["projects"]:
-                if not isinstance(proj, dict) or proj.get("name") in hidden_p:
+                if not isinstance(proj, dict) or Handler.team_store.is_hidden_host_project(proj.get("name", ""), hidden_p):
                     continue
                 if isinstance(proj.get("threads"), list) and hidden_t:
                     proj = {**proj, "threads": [t for t in proj["threads"] if not (isinstance(t, dict) and t.get("id") in hidden_t)]}

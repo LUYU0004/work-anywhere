@@ -106,6 +106,37 @@ class TeamShareTests(unittest.TestCase):
                 self.assertEqual(h_rev.last[0], 200)
                 self.assertEqual(len(h_rev.last[1]["outgoing"]), 0)
 
+    def test_wildcard_all_users_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = team_share.TeamShareStore(Path(tmp) / "team.sqlite3")
+            share = store.upsert_share("wanli", "default", "*", ["gemini"], "Team Gemini")
+            self.assertEqual(share["guest_user"], "*")
+            self.assertEqual(team_share.effective_project_name(share, "yuhao"), "wa-team-yuhao")
+            self.assertEqual(team_share.effective_project_name(share, "jontyhuang"), "wa-team-jontyhuang")
+
+            # All other users see it; host does not see own share in incoming
+            self.assertEqual(len(store.list_incoming("yuhao")), 1)
+            self.assertEqual(len(store.list_incoming("jontyhuang")), 1)
+            self.assertEqual(len(store.list_incoming("wanli")), 0)
+
+            # Separate thread isolation between two guests under the same '*' share
+            t_y = "11111111-1111-4111-8111-111111111111"
+            t_j = "22222222-2222-4222-8222-222222222222"
+            store.record_thread(t_y, share, "gemini", guest_user="yuhao")
+            store.record_thread(t_j, share, "gemini", guest_user="jontyhuang")
+            self.assertTrue(store.owns_thread("yuhao", share["id"], t_y))
+            self.assertFalse(store.owns_thread("yuhao", share["id"], t_j))
+            self.assertTrue(store.owns_thread("jontyhuang", share["id"], t_j))
+            self.assertFalse(store.owns_thread("jontyhuang", share["id"], t_y))
+
+            # Host hides all wa-team-* projects and both guest threads
+            hidden_p = store.host_hidden_project_names("wanli", "default")
+            self.assertTrue(store.is_hidden_host_project("wa-team-yuhao", hidden_p))
+            self.assertTrue(store.is_hidden_host_project("wa-team-someone-new", hidden_p))
+            self.assertFalse(store.is_hidden_host_project("knowyou", hidden_p))
+            hidden_t = store.host_hidden_thread_ids("wanli", "default")
+            self.assertEqual(hidden_t, {t_y, t_j})
+
 
 if __name__ == "__main__":
     unittest.main()

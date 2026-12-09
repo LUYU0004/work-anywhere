@@ -32,6 +32,12 @@ def sandbox_project_name(guest_user: str) -> str:
     return f"wa-team-{_safe_slug(guest_user)}"
 
 
+def effective_project_name(share: dict, guest_user: str) -> str:
+    if share.get("guest_user") == "*":
+        return sandbox_project_name(guest_user)
+    return share.get("project_name") or sandbox_project_name(guest_user)
+
+
 class TeamShareStore:
     def __init__(self, path: Path | str):
         self.path = Path(path)
@@ -122,7 +128,7 @@ class TeamShareStore:
         if not clean_provs:
             raise ValueError("请至少选择一个可共享的 AI 工具")
         clean_label = (label or "").strip()[:28] or f"{host_user} · 团队共享"
-        proj_name = sandbox_project_name(guest_user)
+        proj_name = "wa-team-*" if guest_user == "*" else sandbox_project_name(guest_user)
         now = int(time.time())
         with self._lock, self._connect() as conn:
             existing = conn.execute(
@@ -160,8 +166,8 @@ class TeamShareStore:
             return None
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM team_shares WHERE id=? AND guest_user=?",
-                (share_id, guest_user),
+                "SELECT * FROM team_shares WHERE id=? AND (guest_user=? OR (guest_user='*' AND host_user!=?))",
+                (share_id, guest_user, guest_user),
             ).fetchone()
             return self._row_to_share(row) if row else None
 
@@ -182,20 +188,27 @@ class TeamShareStore:
     def list_incoming(self, guest_user: str) -> list[dict]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT s.*, (SELECT COUNT(*) FROM team_threads t WHERE t.share_id = s.id) AS thread_count "
-                "FROM team_shares s WHERE s.guest_user=? ORDER BY s.created_at ASC",
-                (guest_user,),
+                "SELECT s.*, (SELECT COUNT(*) FROM team_threads t WHERE t.share_id = s.id AND t.guest_user = ?) AS thread_count "
+                "FROM team_shares s WHERE s.guest_user=? OR (s.guest_user='*' AND s.host_user!=?) "
+                "ORDER BY CASE WHEN s.guest_user='*' THEN 1 ELSE 0 END, s.created_at ASC",
+                (guest_user, guest_user, guest_user),
             ).fetchall()
             out = []
+            seen_host_machine = set()
             for r in rows:
+                hm = (r["host_user"], r["host_machine"])
+                if hm in seen_host_machine:
+                    continue
+                seen_host_machine.add(hm)
                 d = self._row_to_share(r)
                 d["thread_count"] = int(r["thread_count"] or 0)
                 out.append(d)
             return out
 
-    def record_thread(self, thread_id: str, share: dict, provider: str = "gemini") -> None:
+    def record_thread(self, thread_id: str, share: dict, provider: str = "gemini", guest_user: str | None = None) -> None:
         if not thread_id or not isinstance(thread_id, str):
             return
+        actual_guest = guest_user or share["guest_user"]
         now = int(time.time())
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -206,7 +219,7 @@ class TeamShareStore:
                     share["id"],
                     share["host_user"],
                     share["host_machine"],
-                    share["guest_user"],
+                    actual_guest,
                     provider if provider in VALID_PROVIDERS else "gemini",
                     now,
                 ),
@@ -254,7 +267,6 @@ class TeamShareStore:
                 (host_user, host_machine),
             ).fetchall()
             names = {r["project_name"] for r in rows}
-            # Also keep sandbox folders hidden even after a share is revoked if threads existed
             trows = conn.execute(
                 "SELECT DISTINCT guest_user FROM team_threads WHERE host_user=? AND host_machine=?",
                 (host_user, host_machine),
@@ -263,15 +275,23 @@ class TeamShareStore:
                 names.add(sandbox_project_name(r["guest_user"]))
             return names
 
-    def record_job(self, job_id: str, share: dict, thread_id: str = "") -> None:
+    def is_hidden_host_project(self, project_name: str, hidden_names: set[str]) -> bool:
+        if not project_name:
+            return False
+        if project_name in hidden_names:
+            return True
+        return "wa-team-*" in hidden_names and project_name.startswith("wa-team-")
+
+    def record_job(self, job_id: str, share: dict, thread_id: str = "", guest_user: str | None = None) -> None:
         if not job_id or not isinstance(job_id, str):
             return
+        actual_guest = guest_user or share["guest_user"]
         now = int(time.time())
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO team_jobs (job_id, share_id, guest_user, thread_id, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (job_id, share["id"], share["guest_user"], thread_id or "", now),
+                (job_id, share["id"], actual_guest, thread_id or "", now),
             )
             # Prune old job records (>7 days)
             conn.execute("DELETE FROM team_jobs WHERE created_at < ?", (now - 7 * 86400,))
@@ -354,7 +374,7 @@ class TeamShareMixin:
                 return True
             guest_user = body.get("guest_user")
             known = self._team_known_users()
-            if not isinstance(guest_user, str) or guest_user not in known or guest_user == login:
+            if not isinstance(guest_user, str) or (guest_user != "*" and (guest_user not in known or guest_user == login)):
                 self.send_json(400, {"error": "请选择有效的队友账号"})
                 return True
             host_machine = body.get("host_machine") or own_machines[0]["id"]
