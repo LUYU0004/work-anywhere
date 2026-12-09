@@ -354,7 +354,7 @@
     :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .provider-switch button:not([aria-pressed="true"]):not(:disabled):hover{background:var(--surface-hover);color:var(--ink)}
     .provider-switch button{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:8px 4px;min-height:36px}
     .provider-switch svg{width:16px;height:16px;flex:none}
-    .machine-switch button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:0;padding:8px 10px;white-space:nowrap;text-align:center;scroll-snap-align:start}.provider-switch.machine-switch[data-banner="1"] button{flex:0 0 auto;padding:8px 12px}.machine-switch .running{color:var(--ok)}.machine-switch .unread{color:var(--accent)}.machine-switch .offline{color:var(--warn)}
+    .machine-switch button{flex:1 0 112px;min-width:112px;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:0;padding:8px 10px;white-space:nowrap;text-align:center;scroll-snap-align:start}.provider-switch.machine-switch[data-banner="1"] button{flex:0 0 112px;width:112px;padding:8px 10px}.machine-switch .machine-dot{flex:none}.machine-switch .machine-text{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:clip}.machine-switch .machine-text span{overflow:visible;text-overflow:clip}.machine-switch .machine-text[data-clipped="1"]{-webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 16px),transparent 100%)}.machine-switch .running{color:var(--ok)}.machine-switch .unread{color:var(--accent)}.machine-switch .offline{color:var(--warn)}
     .machine-dot{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--line-strong);vertical-align:middle}.machine-dot[data-state=online]{background:var(--ok-dot)}.machine-dot[data-state=offline]{background:var(--warn)}.machine-dot[data-state=pending]{animation:stream-pulse 1.2s ease-in-out infinite}
     .provider-switch button span{min-width:0;overflow:hidden;text-overflow:ellipsis}
     .provider-switch button:disabled{opacity:.4}
@@ -3167,7 +3167,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       if(state==='offline')parts.push(['离线','offline']);
       else{if(running)parts.push(['运行 '+running,'running']);if(unread)parts.push([unread+' 新','unread'])}
       dot.className='machine-dot';dot.dataset.state=state;dot.setAttribute('aria-hidden','true');button.append(dot);
-      for(const [index,[text,kind]] of parts.entries()){const span=document.createElement('span');span.textContent=(index?' · ':'')+text;if(kind)span.className=kind;button.append(span)}
+      const textWrap=document.createElement('span');textWrap.className='machine-text';
+      for(const [index,[text,kind]] of parts.entries()){const span=document.createElement('span');span.textContent=(index?' · ':'')+text;if(kind)span.className=kind;textWrap.append(span)}
+      button.append(textWrap);
       button.type='button';button.dataset.machine=machine.id;button.setAttribute('aria-pressed',String(selected));
       button.title=parts.map(([text])=>text).join(' · ')+(parts.length>1?'':{online:' · 已连接',pending:' · 正在连接'}[state]||'')+(single?selected&&state==='offline'?'，点按重试':'':state==='offline'?'，点按重试':multi?'（可多选）':'');
       button.setAttribute('aria-label',button.title);
@@ -3181,6 +3183,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const bar=$('machineSwitch');if(!bar||typeof bar.scrollWidth!=='number')return;
     const overflow=bar.scrollWidth-bar.clientWidth>2;
     if(overflow)bar.dataset.banner='1';else delete bar.dataset.banner;
+    if(typeof bar.querySelectorAll==='function')for(const el of bar.querySelectorAll('.machine-text')){
+      if(el.scrollWidth-el.clientWidth>1)el.dataset.clipped='1';else delete el.dataset.clipped;
+    }
     if(!overflow){delete bar.dataset.overflow;return}
     const left=bar.scrollLeft>2,right=bar.scrollLeft+bar.clientWidth<bar.scrollWidth-2;
     if(left&&right)bar.dataset.overflow='both';
