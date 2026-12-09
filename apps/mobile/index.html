@@ -119,7 +119,10 @@
     .thread-provider svg{width:13px;height:13px;flex:none}
     .thread-provider[data-provider="gemini"] svg{color:var(--prov-gemini)}
     .thread-provider[data-provider="claude"] svg{color:var(--prov-claude)}
-    .thread-project-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .thread-project-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+    .thread-device-sep{flex:none;opacity:.65}
+    .thread-device{flex:none;max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .project-device{flex:none;max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:var(--muted)}
     .thread-project .thread-desktop{flex:none;line-height:16px}
     .thread.running .thread-title{font-weight:500}
     .task-label{display:inline-flex;align-items:center;gap:5px;padding:0 8px 0 7px;border-radius:999px;background:var(--ok-soft);font-size:11px;font-weight:600;line-height:20px;white-space:nowrap;flex:none;color:var(--ok)}
@@ -330,9 +333,19 @@
     .copy-message{position:absolute;top:0;right:0;display:grid;place-items:center;width:32px;height:32px;min-height:32px;padding:7px;border:0;border-radius:50%;background:transparent;color:var(--muted)}
     .copy-message svg{width:18px;height:18px}
     :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .copy-message:hover{background:var(--surface-hover);color:var(--ink)}
-    .provider-switch{display:flex;gap:2px;margin:0 16px 10px;padding:3px;background:var(--seg-track);border-radius:999px}
-    .provider-switch button{flex:1 1 auto;min-width:0;border:0;border-radius:999px;padding:8px 4px;background:transparent;color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
-    .provider-switch button[aria-pressed="true"]{background:var(--seg-on);color:var(--ink);font-weight:600;box-shadow:var(--shadow-sm)}
+    .provider-switch{display:flex;gap:4px;margin:0 16px 10px;padding:3px;background:var(--seg-track);border-radius:999px}
+    .machine-row{display:flex;align-items:center;gap:6px;margin:0 16px 10px}
+    .machine-row .machine-switch{flex:1;min-width:0;margin:0}
+    .provider-switch.machine-switch{flex-wrap:wrap;border-radius:18px}
+    .machine-share-btn{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;min-height:42px;padding:0;border:0;border-radius:999px;background:var(--seg-track);color:var(--ink-2);transition:background .15s,color .15s}
+    .machine-share-btn svg{width:17px;height:17px}
+    .machine-share-btn.is-sharing{background:var(--accent-soft);color:var(--on-accent-soft)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .machine-share-btn:hover{background:var(--surface-hover);color:var(--ink)}
+    .machine-share-badge{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:10px;font-weight:700;line-height:16px;text-align:center}
+    #teamShareDialog{width:min(460px,calc(100vw - 24px))}
+    #teamShareDialog .relay-hint{margin-top:4px}
+    .provider-switch button{flex:1 1 auto;min-width:0;border:0;border-radius:999px;padding:8px 6px;background:transparent;color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
+    .provider-switch button[aria-pressed="true"]{background:var(--seg-on);color:var(--ink);font-weight:600;box-shadow:var(--shadow-sm),inset 0 0 0 1px var(--line)}
     :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .provider-switch button:not([aria-pressed="true"]):not(:disabled):hover{background:var(--surface-hover);color:var(--ink)}
     .provider-switch button{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:8px 4px;min-height:36px}
     .provider-switch svg{width:16px;height:16px;flex:none}
@@ -359,7 +372,7 @@
     #signOut{width:100%;min-height:44px;margin-top:16px;background:var(--surface)}#signOut[hidden]{display:none}
     #settingsAuthStatus:empty{display:none}
     #settingsDialog{width:min(92vw,440px)}
-    #accountSettings{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;padding:12px 14px;margin:0 0 20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);text-align:left;gap:10px}
+    #accountSettings,#teamShareSettingsBtn{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;padding:12px 14px;margin:0 0 20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);text-align:left;gap:10px}
     #accountSettings strong{font-size:14px;font-weight:600}#accountSettings small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
     #accountsDialog{width:min(92vw,480px)}#accountsDialog .settings-head{margin-bottom:8px}
     .account-experiment{font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 5px;vertical-align:middle}
@@ -409,6 +422,12 @@
     #machineNameStatus[data-error]{color:var(--warn)}
     #machineSwitch button{overflow:hidden;text-overflow:ellipsis}
     .relay-hint{margin:0 0 10px;font-size:12px;line-height:1.6;color:var(--muted)}
+    .team-share-form{display:grid;gap:8px;margin-top:8px}
+    .team-share-row{display:flex;gap:8px;align-items:center}
+    .team-share-row select,.team-share-row input{flex:1;min-width:0;min-height:38px;padding:7px 10px;border:1px solid var(--line-strong);border-radius:12px;background:var(--field-bg);color:var(--ink);font-size:13px}
+    .team-share-tools{display:flex;flex-wrap:wrap;gap:8px 14px;padding:4px 2px;font-size:13px;color:var(--ink-2)}
+    .team-share-tools label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+    .team-incoming-title{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--ink-2)}
     .relay-list{display:grid;gap:6px;margin:0 0 10px;padding:0;list-style:none}
     .relay-list li{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 6px 6px 12px;border:1px solid var(--line);border-radius:14px;font-size:14px}
     .relay-text{display:grid;flex:1;min-width:0;line-height:1.4}
@@ -1072,7 +1091,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     <g transform="translate(54,174) rotate(-10)"><ellipse cx="16" cy="24" rx="10" ry="8"/><circle cx="6" cy="11" r="4"/><circle cx="13" cy="6" r="4.2"/><circle cx="21" cy="7" r="4.2"/><circle cx="27" cy="13" r="3.8"/></g>
     <g transform="translate(22,240) rotate(14)"><ellipse cx="16" cy="24" rx="9" ry="7.2"/><circle cx="6" cy="12" r="3.6"/><circle cx="13" cy="7" r="3.8"/><circle cx="21" cy="8" r="3.8"/><circle cx="26" cy="13" r="3.4"/></g>
   </svg>
-  <img class="rp-corner" src="/assets/redpanda.png" alt="" loading="lazy" decoding="async">
+  <img class="rp-corner" src="/assets/redpanda.png?v=2" alt="" loading="lazy" decoding="async">
 </div>
 <div class="shell" id="shell">
   <aside class="sidebar">
@@ -1082,7 +1101,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       
     </div>
     <div aria-live="assertive"><button id="sendFailure" class="compose-error send-failure hidden" type="button"></button><div id="archiveFailure" class="compose-error send-failure hidden"></div></div>
-    <div id="machineSwitch" class="provider-switch machine-switch hidden" role="group" aria-label="机器"></div>
+    <div id="machineRow" class="machine-row"><div id="machineSwitch" class="provider-switch machine-switch" role="group" aria-label="设备"></div><button id="teamShareQuick" class="machine-share-btn" type="button" aria-haspopup="dialog" aria-controls="teamShareDialog" title="团队共享（Team）" aria-label="团队共享（Team）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49"/></svg><span id="teamShareBadge" class="machine-share-badge hidden" aria-hidden="true"></span></button></div>
     <div id="providerSwitch" class="provider-switch hidden" role="group" aria-label="AI 工具"></div>
     <div class="search-action-row"><div id="sessionSearchBox" class="session-search"><input id="sessionSearch" type="search" placeholder="搜索会话或项目" aria-label="搜索会话或项目" autocomplete="off" enterkeyhint="search"></div><div class="session-tools"><button id="newButton" class="session-action action-new" type="button" title="新建会话" aria-label="新建会话"></button><button id="refresh" class="session-action action-refresh" type="button" aria-label="刷新会话" title="刷新会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6"/><path d="M4.8 9a7.5 7.5 0 0 1 12.4-3L20 10M4 14l2.8 4A7.5 7.5 0 0 0 19.2 15"/></svg></button></div></div>
     <nav id="projects" class="projects" aria-label="Codex 项目和会话"></nav>
@@ -1145,7 +1164,32 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     <div class="machine-name-edit"><input id="machineNameInput" maxlength="32" placeholder="例如：训练服务器" autocomplete="off"><button id="machineNameSave" class="primary" type="submit">保存</button></div>
     <div class="machine-name-note"><span id="machineNameStatus" role="status">名称会同步到你的其他设备。</span><button id="machineNameReset" type="button" class="secondary hidden">恢复默认名称</button></div>
   </form>
-</section><section id="pushSettings" class="relay-settings cli-only" aria-labelledby="pushTitle"><h3 id="pushTitle">手机通知</h3><p class="relay-hint">AI 等你批准、任务跑完时，这台设备会收到通知，点一下就打开那条会话。</p><div class="push-row"><span id="pushStatus" class="push-status" role="status">未开启</span><button id="pushToggle" class="primary" type="button">开启通知</button></div></section><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
+</section><button id="teamShareSettingsBtn" type="button" aria-haspopup="dialog" aria-controls="teamShareDialog" style="margin-top:16px"><span><strong>团队共享（Team）</strong><small>共享你的设备与 AI 通道给队友，会话隔离不互见</small></span><span aria-hidden="true">›</span></button><section id="pushSettings" class="relay-settings cli-only" aria-labelledby="pushTitle"><h3 id="pushTitle">手机通知</h3><p class="relay-hint">AI 等你批准、任务跑完时，这台设备会收到通知，点一下就打开那条会话。</p><div class="push-row"><span id="pushStatus" class="push-status" role="status">未开启</span><button id="pushToggle" class="primary" type="button">开启通知</button></div></section><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
+<dialog id="teamShareDialog" tabindex="-1" aria-labelledby="teamShareTitle">
+  <div class="settings-head"><h2 id="teamShareTitle">团队共享（Team）</h2><button id="teamShareClose" type="button" aria-label="关闭团队共享"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <p class="relay-hint">把你电脑的 AI 通道授权给所有用户或指定队友使用。对方的会话只出现在对方列表，你这边彻底不显示。</p>
+  <ul id="teamShareList" class="relay-list"></ul>
+  <form id="teamShareForm" class="team-share-form">
+    <div class="team-share-row">
+      <select id="teamShareUser" aria-label="选择队友" required></select>
+      <select id="teamShareMachine" aria-label="共享哪台设备"></select>
+    </div>
+    <div class="team-share-tools" role="group" aria-label="允许使用的工具">
+      <label><input type="checkbox" name="teamProvider" value="gemini" checked><span>Gemini</span></label>
+      <label><input type="checkbox" name="teamProvider" value="codex"><span>Codex</span></label>
+      <label><input type="checkbox" name="teamProvider" value="claude"><span>Claude Code</span></label>
+    </div>
+    <div class="team-share-row">
+      <input id="teamShareLabel" maxlength="28" placeholder="对方看到的设备名称（可选）" autocomplete="off">
+      <button id="teamShareAdd" class="primary" type="submit">授权共享</button>
+    </div>
+  </form>
+  <p id="teamShareStatus" class="settings-note" role="status"></p>
+  <div id="teamIncomingWrap" class="hidden">
+    <div class="team-incoming-title">已获授权的团队通道</div>
+    <ul id="teamIncomingList" class="relay-list"></ul>
+  </div>
+</dialog>
 <dialog id="accountsDialog" tabindex="-1" aria-labelledby="accountsTitle">
   <div class="settings-head"><h2 id="accountsTitle">账号与订阅 <span class="account-experiment">实验</span></h2><button id="accountsClose" class="secondary" type="button" aria-label="关闭账号与订阅">关闭</button></div>
   <p class="account-note">查看这台机器上各编程工具的默认登录账号和订阅。</p>
@@ -1282,10 +1326,14 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     try{const key=machineKey('workanywhere-swr-projects'),saved=JSON.parse(localStorage.getItem(key)||'null');if(saved){saved.archived_projects=[...archivedProjects];localStorage.setItem(key,JSON.stringify(saved))}}catch{}
   }
   const formNotices=readActivity('workanywhere-form-notices'),formNoticeSeen=readActivity('workanywhere-form-notice-seen');
-  function hasPendingForm(id){const key=machineKey('form:'+id);return Boolean(formNotices[key]&&formNotices[key]!==formNoticeSeen[key])}
+  function threadMachineOf(id){return selectedThread?.id===id?(selectedThread._machine??currentMachine):(findThread(id)?.thread._machine??currentMachine)}
+  function hasPendingForm(id,mId=threadMachineOf(id)){const key=machineKey('form:'+id,mId);return Boolean(formNotices[key]&&formNotices[key]!==formNoticeSeen[key])}
   // A running turn that waits for 允许 / 拒绝 (permission below full access) needs the user like a form does.
   function awaitingApproval(id){return projects.some(project=>project.threads.some(thread=>thread.id===id&&thread.approvals_pending>0))}
-  function hasThreadNotice(id){return Boolean(completionUnread[id])||hasPendingForm(id)||awaitingApproval(id)}
+  function isThreadUnread(id,mId=threadMachineOf(id)){const st=activityStateFor(mId);return Boolean(st?.unread[id]||(mId===currentMachine&&completionUnread[id]))}
+  function hasThreadNotice(id,mId=threadMachineOf(id)){return isThreadUnread(id,mId)||hasPendingForm(id,mId)||awaitingApproval(id)}
+  // 待回答 on a row: the CLI workspace keeps it while the question waits, the desktop workspace until the session is seen.
+  function awaitsAnswer(id,mId=threadMachineOf(id)){return cliBridge()?Boolean(formNotices[machineKey('form:'+id)]):hasPendingForm(id,mId)}
   function lastFormBoundary(messages){
     let boundary=-1;
     messages.forEach((item,index)=>{if((item.role==='user'&&!item.pending)||['turn_completed','turn_failed','turn_interrupted'].includes(item.phase))boundary=index});
@@ -1296,7 +1344,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const messages=entry.messages||[],answered=readActivity('workanywhere-answered-questions');
     const lastUser=lastFormBoundary(messages);
     const ids=messages.filter((item,index)=>index>=lastUser&&item.questions?.length&&!answered[item.id]).map(item=>item.id).sort();
-    const key=machineKey('form:'+id),next=ids.join('|');
+    const key=machineKey('form:'+id,threadMachineOf(id)),next=ids.join('|');
     if((formNotices[key]||'')===next)return;
     if(next)formNotices[key]=next;else delete formNotices[key];
     try{localStorage.setItem('workanywhere-form-notices',JSON.stringify(formNotices))}catch{}
@@ -1306,8 +1354,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // refresh replaces an out-of-date copy too, keeping replies the computer has not confirmed; the open session is left to its own sync.
   function prefetchThread(id,refresh=false){
     if(!id||prefetchCache.has(id)||document.hidden||(refresh?id===selectedThread?.id||cacheFresh(id):threadCache.has(id)))return null;
-    const listed=listedTime(id);
-    const req=api(historyPath(id,'?limit='+initialHistoryLimit))
+    const listed=listedTime(id),mId=threadMachineOf(id);
+    const req=api(historyPath(id,'?limit='+initialHistoryLimit),cliBridge()?{}:{machine:mId})
       .then(data=>{
         if(data&&Array.isArray(data.messages)&&(refresh?selectedThread?.id!==id:!threadCache.has(id))){
           const messages=usesComposerQueue(id)?withoutWaitingCopies(data.messages,waitingInstructions(data)):data.messages;
@@ -1464,23 +1512,42 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   const copyIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',copySuccessIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>',copyErrorIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v7m0 3v2"/></svg>';
   let agentName='Codex',workspaceProvider='codex',activeProvider='claude',providerFallback=null,usageData=null;
+  // The CLI workspace (claude_bridge.py) shows one tool at a time and remembers it; the desktop workspace (the admin's page) picks
+  // several tools and remembers the list. The CLI never reads that list, so a choice made on the desktop page cannot pull it over.
   try{activeProvider=localStorage.getItem('workanywhere-provider')||'claude'}catch{}
-  // The 217 workspace runs CLI tools through claude_bridge.py ('multi'); the Windows workspace runs Codex Desktop.
-  // Only the CLI workspace gets the simplified flows; the Codex Desktop page stays as it was.
+  let selectedProviders=new Set(),providersInitialized=false;
+  try{
+    const savedList=JSON.parse(localStorage.getItem('workanywhere-providers')||'null');
+    if(Array.isArray(savedList)&&savedList.length){
+      selectedProviders=new Set(savedList.filter(p=>['codex','gemini','claude'].includes(p)));
+      if(selectedProviders.size)providersInitialized=true;
+    }
+  }catch{}
+  function saveProviderChoices(){
+    try{
+      const arr=[...selectedProviders];
+      if(arr.length){localStorage.setItem('workanywhere-providers',JSON.stringify(arr));localStorage.setItem('workanywhere-provider',arr[0])}
+    }catch{}
+  }
   function cliMode(){return workspaceProvider==='multi'}
   // The admin's Windows bridge may list several tools as well ('multi') yet asks for his desktop page (desktop_ui): there
   // cliMode() keeps what his page does in a multi workspace, and only the CLI bridges (claude_bridge.py) get the rest.
   function cliBridge(){return cliMode()&&!document.documentElement.classList.contains('desktop-multi')}
-  // The CLI workspace lists the projects of the tool picked in the top bar.
-  function visibleProjects(){return cliMode()?projects.filter(p=>p.provider===activeProvider):projects}
+  // A projects answer from a CLI bridge: several tools and no desktop page.
+  function cliData(data){return data?.provider==='multi'&&!data.desktop_ui}
+  // The CLI workspace lists the projects of the tool picked in the top bar; the desktop workspace those of every tool picked.
+  function visibleProjects(){return cliBridge()?projects.filter(p=>p.provider===activeProvider):selectedProviders.size?projects.filter(p=>selectedProviders.has(p.provider||'codex')):projects}
   function visibleThreadEntries(){return visibleProjects().flatMap(project=>project.threads.map(thread=>({project,thread})))}
-  function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog(true);return}const select=$('newProject'),previous=select.value,list=visibleProjects().filter(p=>!p.plain_chat);select.replaceChildren();for(const project of list)select.add(new Option(project.name,project.id));if(list.some(p=>p.id===previous))select.value=previous;else if(list.some(p=>p.id===selectedProject?.id))select.value=selectedProject.id}
+  // A project in the new-task dialog: the desktop workspace lists several machines' projects, so its options name the machine too.
+  function projectOptionKey(project){return cliBridge()?project?.id||'':(project?._machine||'')+'\u0000'+(project?.id||'')}
+  function findProjectByOption(val){return projects.find(p=>projectOptionKey(p)===val)||projects.find(p=>p.id===val)}
+  function refreshNewProjects(){if(cliMode()){if($('newDialog').open)fillNewDialog(true);return}const select=$('newProject'),previous=select.value,list=visibleProjects().filter(p=>!p.plain_chat),showDev=activeMachineIds().length>1;select.replaceChildren();for(const project of list)select.add(new Option(project.name+(showDev&&project._machineLabel?' · '+project._machineLabel:''),projectOptionKey(project)));if(list.some(p=>projectOptionKey(p)===previous))select.value=previous;else if(list.some(p=>projectOptionKey(p)===projectOptionKey(selectedProject)))select.value=projectOptionKey(selectedProject)}
   // CLI workspaces pick the tool, project and model in the new-task dialog and start without a confirmation step.
   let newTool=null,newRoot=null,projectEditRevision=0,projectDeviceLabel='';
-  function toolProjects(tool){return projects.filter(p=>p.provider===tool).sort((a,b)=>latestActivity(b)-latestActivity(a))}
+  function toolProjects(tool){return projects.filter(p=>(p.provider||'codex')===tool).sort((a,b)=>latestActivity(b)-latestActivity(a))}
   // A folder's display name, with its parent directory when another listed folder has the same name.
   function folderLabels(list){
-    const roots=new Map();for(const item of list){const set=roots.get(item.name)||new Set();set.add(item.root||item.id);roots.set(item.name,set)}
+    const roots=new Map();for(const item of list){const set=roots.get(item.name)||new Set();set.add((item._machine||'')+':'+(item.root||item.id));roots.set(item.name,set)}
     return item=>roots.get(item.name)?.size>1&&item.root?item.root.split('/').filter(Boolean).slice(-2).join('/'):item.name;
   }
   function renderNewTools(){
@@ -1490,9 +1557,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // Opening the dialog or picking a tool applies the default; a background refresh (keep) leaves the chosen project alone.
   function fillNewDialog(keep=false){
     renderNewTools();
-    const list=toolProjects(newTool),label=folderLabels(list),select=$('newProject'),previous=select.value;
-    select.replaceChildren();for(const project of list)select.add(new Option(label(project),project.id));
-    const chosen=(keep&&list.find(p=>p.id===previous))||list.find(p=>p.root&&p.root===newRoot)||list[0];if(chosen)select.value=chosen.id;
+    const list=toolProjects(newTool),label=folderLabels(list),select=$('newProject'),previous=select.value,showDev=activeMachineIds().length>1;
+    select.replaceChildren();for(const project of list)select.add(new Option(label(project)+(showDev&&project._machineLabel?' · '+project._machineLabel:''),projectOptionKey(project)));
+    const chosen=(keep&&list.find(p=>projectOptionKey(p)===previous))||list.find(p=>p.root&&p.root===newRoot&&(p._machine||'')===currentMachine)||list.find(p=>p.root&&p.root===newRoot)||list[0];if(chosen)select.value=projectOptionKey(chosen);
     fillNewModels();
   }
   function fillNewModels(){
@@ -1508,12 +1575,36 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   const providerIcons={codex:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',gemini:'<path d="M12 2c1.2 6 4 8.8 10 10-6 1.2-8.8 4-10 10-1.2-6-4-8.8-10-10 6-1.2 8.8-4 10-10Z"/>',claude:'<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21 16 3"/>'};
   let workspaceFingerprint='',workspaceTools=[];
   function setWorkspaceMode(provider){workspaceProvider=provider;document.documentElement.classList.toggle('cli-mode',cliMode());refreshHint()}
+  function mergedProviderInfo(primaryData,only=false){
+    const ids=only?[]:activeMachineIds();
+    const sources=ids.map(id=>machinePayloads.get(id)?.data).filter(Boolean);
+    if(!sources.length&&primaryData)sources.push(primaryData);
+    return ['codex','gemini','claude'].map(id=>{
+      let ready=false,status='';
+      for(const d of sources){
+        const found=d.providers?.find(p=>p.id===id);
+        if(found){
+          if(found.ready)ready=true;
+          else if(!status&&found.status)status=found.status;
+        }else if((d.provider||'codex')===id){
+          ready=true;
+        }
+      }
+      return {id,name:providerNames[id],ready,status};
+    });
+  }
+  // A CLI bridge's answer configures the page from that machine alone (one machine at a time); the desktop workspace merges
+  // the tools of every machine picked.
   function configureWorkspace(data){
-    document.documentElement.classList.toggle('desktop-multi',Boolean(data.desktop_ui));setWorkspaceMode(data.provider||'codex');
-    projectDeviceLabel=data.device||'';
-    $('manageProjects').classList.toggle('hidden', !data.can_manage_projects);
+    const single=cliData(data),primary=single?data:machinePayloads.get(currentMachine)?.data||data||{};
+    const available=mergedProviderInfo(primary,single);
+    workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
+    const anyMulti=single||activeMachineIds().some(id=>machinePayloads.get(id)?.data?.provider==='multi')||primary.provider==='multi'||workspaceTools.length>1;
+    document.documentElement.classList.toggle('desktop-multi',Boolean(primary.desktop_ui));
+    setWorkspaceMode(anyMulti?'multi':(primary.provider||'codex'));
+    projectDeviceLabel=single?primary.device||'':primary.device||projectDeviceLabel||'';
+    $('manageProjects').classList.toggle('hidden', !primary.can_manage_projects);
     const bar=$('providerSwitch');bar.classList.remove('hidden');
-    const available=['codex','gemini','claude'].map(id=>data.providers?.find(p=>p.id===id)||{id,name:providerNames[id],ready:id===workspaceProvider});workspaceTools=available.filter(p=>p.ready).map(p=>p.id);
     // In the CLI workspace a tool that is out (e.g. Gemini signed out) hands over to another for now and comes back once ready, unless the
     // user picks a tool meanwhile or has a session open. Not read from storage, so another tab's choice never pulls this one over.
     if(cliBridge()){
@@ -1521,11 +1612,48 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       if(providerFallback&&!selectedThread&&available.some(p=>p.id===providerFallback&&p.ready)){activeProvider=providerFallback;providerFallback=null}
       if(!available.some(p=>p.id===activeProvider&&p.ready)){providerFallback=providerFallback||activeProvider;activeProvider=available.find(p=>p.ready)?.id||'codex'}
       if(activeProvider!==previous)projectFingerprint='';
-    }else{providerFallback=null;if(!available.some(p=>p.id===activeProvider&&p.ready))activeProvider=available.find(p=>p.ready)?.id||'codex'}
-    const nextFingerprint=JSON.stringify([workspaceProvider,activeProvider,available.map(p=>[p.id,p.ready,p.status])]);
+      selectedProviders=new Set([activeProvider]);
+    }else if(!providersInitialized&&workspaceTools.length){
+      selectedProviders=new Set(workspaceTools);
+    }else{
+      const valid=[...selectedProviders].filter(id=>workspaceTools.includes(id));
+      if(valid.length)selectedProviders=new Set(valid);
+      else if(workspaceTools.length)selectedProviders=new Set(workspaceTools);
+      else selectedProviders=new Set(['codex']);
+    }
+    if(!cliBridge()){providerFallback=null;activeProvider=[...selectedProviders][0]||workspaceTools[0]||'codex'}
+    const nextFingerprint=JSON.stringify([workspaceProvider,[...selectedProviders].sort(),available.map(p=>[p.id,p.ready,p.status])]);
     if(nextFingerprint!==workspaceFingerprint){
       workspaceFingerprint=nextFingerprint;
-      bar.replaceChildren();for(const provider of available){const button=document.createElement('button');button.type='button';button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);button.dataset.offline=provider.status==='signed_out'?' · 待登录':' · 未接入';if(cliBridge()&&!provider.ready){const state=document.createElement('small');state.className='tool-state';state.textContent=button.dataset.offline.slice(3);button.append(state)}button.title=providerNames[provider.id]+(provider.ready?'':button.dataset.offline);button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;button.setAttribute('aria-pressed',String(provider.id===activeProvider));button.onclick=()=>{if(activeProvider===provider.id){if(providerFallback){providerFallback=null;try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}}return}providerFallback=null;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button)}
+      bar.replaceChildren();
+      for(const provider of available){
+        const button=document.createElement('button');button.type='button';
+        button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[provider.id]+'</svg>';
+        const label=document.createElement('span');label.textContent=providerNames[provider.id];button.append(label);
+        button.dataset.offline=provider.status==='signed_out'?' · 待登录':' · 未接入';
+        if(cliBridge()&&!provider.ready){const state=document.createElement('small');state.className='tool-state';state.textContent=button.dataset.offline.slice(3);button.append(state)}
+        button.title=providerNames[provider.id]+(provider.ready?cliBridge()?'':'（可多选）':button.dataset.offline);
+        button.setAttribute('aria-label',button.title);button.dataset.provider=provider.id;button.disabled=!provider.ready;
+        button.setAttribute('aria-pressed',String(selectedProviders.has(provider.id)));
+        // CLI workspace: one tool at a time; pressing another switches to it (a session open on screen closes).
+        if(cliBridge()){button.onclick=()=>{if(activeProvider===provider.id){if(providerFallback){providerFallback=null;try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}}return}providerFallback=null;activeProvider=provider.id;selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;sessionStorage.removeItem(machineKey('working996-thread'));try{localStorage.setItem('workanywhere-provider',activeProvider)}catch{}configureWorkspace(data);renderSidebar();refreshNewProjects();refreshModelPicker();resetChatPane()};bar.append(button);continue}
+        button.onclick=()=>{
+          if(!provider.ready)return;
+          providersInitialized=true;
+          if(selectedProviders.has(provider.id)){
+            if(selectedProviders.size<=1)return;
+            selectedProviders.delete(provider.id);
+          }else{
+            selectedProviders.add(provider.id);
+          }
+          activeProvider=[...selectedProviders][0]||provider.id;
+          saveProviderChoices();
+          workspaceFingerprint='';
+          configureWorkspace(primary);
+          renderSidebar();refreshNewProjects();refreshModelPicker();
+        };
+        bar.append(button);
+      }
     }
     configureProvider({provider:selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)});
   }
@@ -1971,7 +2099,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // With several machines the status line is hidden and each machine's button shows this state instead.
   let connectionState='';
   function setConnection(text,kind){
-    connectionState=kind;if(multiMachine())renderMachineSwitch();
+    connectionState=kind;renderMachineSwitch();
     const node=$('connection'),retry=cliMode()&&kind==='offline';
     node.textContent=retry?offlineMachineText()+' · 重试':text;node.className='status '+kind+(retry?' retry':'');
     if(retry){node.setAttribute('role','button');node.tabIndex=0}else if(cliMode()){node.removeAttribute('role');node.removeAttribute('tabindex')}
@@ -1983,10 +2111,49 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function latestContinuation(id){let found=null;for(const project of projects)for(const thread of project.threads||[])if(thread.continued_from===id&&(!found||activityTime(thread)>activityTime(found.thread)))found={project,thread};return found}
   // Machines of this login, as the cloud last listed them. Each machine keeps its own caches and unread marks;
   // the first machine keeps the old key names, so nothing is lost when a second machine is added.
-  let machines=[],currentMachine='',machineEpoch=0;const machineRequests=new Set(),machineNotes=new Map();
-  try{const saved=JSON.parse(localStorage.getItem('workanywhere-machines')||'[]');if(Array.isArray(saved))machines=saved.filter(m=>m&&typeof m.id==='string');currentMachine=localStorage.getItem('workanywhere-machine')||''}catch{}
-  if(!multiMachine())currentMachine='';else if(!machines.some(m=>m.id===currentMachine))currentMachine=machines[0].id;
+  let machines=[],currentMachine='',machineEpoch=0;const machineRequests=new Set(),machineNotes=new Map(),machinePayloads=new Map(),machineActivities=new Map();
+  let selectedMachines=new Set(),machinesSelectionInitialized=false;
+  try{
+    const saved=JSON.parse(localStorage.getItem('workanywhere-machines')||'[]');
+    if(Array.isArray(saved))machines=saved.filter(m=>m&&typeof m.id==='string');
+    currentMachine=localStorage.getItem('workanywhere-machine')||'';
+    const savedSel=JSON.parse(localStorage.getItem('workanywhere-selected-machines')||'null');
+    if(Array.isArray(savedSel)&&savedSel.length){
+      selectedMachines=new Set(savedSel.filter(id=>typeof id==='string'&&machines.some(m=>m.id===id)));
+      if(selectedMachines.size)machinesSelectionInitialized=true;
+    }
+  }catch{}
+  if(!multiMachine()){currentMachine='';selectedMachines.clear()}
+  else{
+    if(!machines.some(m=>m.id===currentMachine))currentMachine=machines[0].id;
+    if(!selectedMachines.size)selectedMachines=new Set(machines.map(m=>m.id));
+  }
   function multiMachine(){return machines.length>1}
+  // The machines whose sessions are listed: the CLI workspace shows one machine at a time, the one on screen; the desktop
+  // workspace every machine picked in the machine bar.
+  function activeMachineIds(){
+    if(!multiMachine()||cliBridge())return [currentMachine];
+    const valid=[...selectedMachines].filter(id=>machines.some(m=>m.id===id));
+    return valid.length?valid:[currentMachine||machines[0]?.id||''];
+  }
+  function machineShown(id){return cliBridge()?id===currentMachine:selectedMachines.has(id)}
+  function saveSelectedMachines(){
+    try{if(multiMachine()&&selectedMachines.size)localStorage.setItem('workanywhere-selected-machines',JSON.stringify([...selectedMachines]))}catch{}
+  }
+  function threadMachineLabel(project,thread){
+    const mId=thread?._machine??project?._machine??currentMachine;
+    const label=machineLabel(mId);
+    if(label)return label;
+    return thread?._machineLabel||project?._machineLabel||projectDeviceLabel||'';
+  }
+  function threadSubtitle(project,thread,suffix=''){
+    const parts=[project?.name||agentName];
+    // The CLI workspace shows one machine at a time, named in the machine bar; the desktop workspace names each session's.
+    const dev=cliBridge()?'':threadMachineLabel(project,thread);
+    if(dev)parts.push(dev);
+    if(suffix)parts.push(suffix);
+    return parts.join(' · ');
+  }
   function machineKey(base,id=currentMachine){return !id||id===machines[0]?.id?base:base+':'+id}
   // The archive is one list per login: the first machine keeps a group's id, another machine puts its own id in front.
   function archiveKey(group,id=currentMachine){return !id||id===machines[0]?.id?group:id+':'+group}
@@ -1998,8 +2165,17 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function readActivity(key){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
   function loadActivity(id=currentMachine){return {seen:readActivity(machineKey('working996-seen',id)),unread:readActivity(machineKey('working996-unread',id)),runtime:new Map(Object.entries(readActivity(machineKey('working996-runtime',id))))}}
   function storeActivity(state,id=currentMachine){try{localStorage.setItem(machineKey('working996-seen',id),JSON.stringify(state.seen));localStorage.setItem(machineKey('working996-unread',id),JSON.stringify(state.unread));localStorage.setItem(machineKey('working996-runtime',id),JSON.stringify(Object.fromEntries(state.runtime)))}catch{}}
-  let {seen:completionSeen,unread:completionUnread,runtime:lastRuntime}=loadActivity();
-  function saveActivity(){storeActivity({seen:completionSeen,unread:completionUnread,runtime:lastRuntime})}
+  function activityStateFor(id=currentMachine){
+    const key=id||'';
+    if(!machineActivities.has(key))machineActivities.set(key,loadActivity(id));
+    return machineActivities.get(key);
+  }
+  let {seen:completionSeen,unread:completionUnread,runtime:lastRuntime}=activityStateFor(currentMachine);
+  function syncCurrentActivityRef(){
+    const st=activityStateFor(currentMachine);
+    completionSeen=st.seen;completionUnread=st.unread;lastRuntime=st.runtime;
+  }
+  function saveActivity(id=currentMachine){storeActivity(activityStateFor(id),id)}
   const modelPreferences=readActivity('workanywhere-model-drafts');
   let modelList=null,modelRequest=null;
   function modelPreference(key){
@@ -2191,11 +2367,18 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }
     for(const id of Object.keys(unread))if(!present.has(id))delete unread[id];
   }
-  function updateActivity(next){applyActivity(next,{seen:completionSeen,unread:completionUnread,runtime:lastRuntime});saveActivity()}
+  function updateActivity(next,mId=currentMachine){
+    const st=activityStateFor(mId);
+    applyActivity(next,st);storeActivity(st,mId);
+    if(mId===currentMachine)syncCurrentActivityRef();
+  }
   function markViewed(id){
-    if(document.hidden||!$('shell').classList.contains('chat-open')||selectedThread?.id!==id||!hasThreadNotice(id))return;
-    if(hasPendingForm(id)){const key=machineKey('form:'+id);formNoticeSeen[key]=formNotices[key];try{localStorage.setItem('workanywhere-form-notice-seen',JSON.stringify(formNoticeSeen))}catch{}}
-    if(completionUnread[id]){completionSeen[id]=completionUnread[id];delete completionUnread[id];saveActivity()}renderSidebar();
+    const mId=threadMachineOf(id);
+    if(document.hidden||!$('shell').classList.contains('chat-open')||selectedThread?.id!==id||!hasThreadNotice(id,mId))return;
+    if(hasPendingForm(id,mId)){const key=machineKey('form:'+id,mId);formNoticeSeen[key]=formNotices[key];try{localStorage.setItem('workanywhere-form-notice-seen',JSON.stringify(formNoticeSeen))}catch{}}
+    const st=activityStateFor(mId);
+    if(st.unread[id]){st.seen[id]=st.unread[id];delete st.unread[id];storeActivity(st,mId);if(mId===currentMachine)syncCurrentActivityRef()}
+    renderSidebar();renderMachineSwitch();
   }
   function renderActivity(){
     // Renaming follows the bridge's capability; older desktop bridges retain their existing controls.
@@ -2300,17 +2483,20 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function threadButton(project,thread,showProject=false,toolIcon=false,time=activityTime(thread)){
     const button=document.createElement('button'),name=document.createElement('span'),archived=(thread.title||'').endsWith(archivedSuffix);
     button.type='button';button.dataset.threadId=thread.id;button.className='thread'+(thread.id===selectedThread?.id?' active':'')+(isRunning(thread)?' running':'')+(archived?' archived':'');
-    name.className='thread-name';if(showProject&&!thread.plain_chat&&!project?.plain_chat){const context=document.createElement('span'),projectLabel=document.createElement('span');context.className='thread-project';projectLabel.className='thread-project-name';projectLabel.textContent=project.name;context.append(providerBadge(project,thread),projectLabel);name.append(context)}const title=document.createElement('span');title.className='thread-title';title.textContent=archived?thread.title.slice(0,-archivedSuffix.length):thread.title;if(toolIcon)title.prepend(providerBadge(project,thread));name.append(title);
+    // The CLI workspace's rows as they were: the project line only where asked (lists across projects), the tool's icon
+    // before the title in a folder (toolIcon). The desktop workspace's rows always name the tool, project and machine.
+    const cli=cliBridge(),withContext=!cli||showProject&&!thread.plain_chat&&!project?.plain_chat;
+    name.className='thread-name';if(withContext){const context=document.createElement('span'),projectLabel=document.createElement('span'),devName=cli?'':threadMachineLabel(project,thread),projText=(thread.plain_chat||project?.plain_chat)?'普通会话':(project?.name||'');context.className='thread-project';projectLabel.className='thread-project-name';projectLabel.textContent=projText;context.append(providerBadge(project,thread),projectLabel);if(devName){const sep=document.createElement('span'),dev=document.createElement('span');sep.className='thread-device-sep';sep.textContent='·';dev.className='thread-device';dev.textContent=devName;context.append(sep,dev)}name.append(context)}const title=document.createElement('span');title.className='thread-title';title.textContent=archived?thread.title.slice(0,-archivedSuffix.length):thread.title;if(cli&&toolIcon)title.prepend(providerBadge(project,thread));name.append(title);
     const meta=document.createElement('span');meta.className='thread-meta';let state='';
     if(time){const stamp=document.createElement('span');stamp.className='thread-time';stamp.dataset.time=String(time);stamp.textContent=relativeTime(time);meta.append(stamp)}
     if(archived){const tag=document.createElement('span');tag.className='thread-archived';tag.textContent='已归档';meta.append(tag)}
     // Made in the Antigravity desktop app: opening it offers a web continuation rather than a reply.
     // A row that names its project has room on that line, which leaves the title its width.
-    if(thread.desktop_only){const tag=document.createElement('span');tag.className='thread-desktop';tag.textContent='桌面版';tag.title='在 Antigravity 桌面版中创建';(showProject?name.firstChild:meta).append(tag)}
-    const awaitingReply=Boolean(formNotices[machineKey('form:'+thread.id)]),approval=thread.approvals_pending>0;
+    if(thread.desktop_only){const tag=document.createElement('span');tag.className='thread-desktop';tag.textContent='桌面版';tag.title='在 Antigravity 桌面版中创建';(withContext?name.firstChild:meta).append(tag)}
+    const mId=thread._machine??project?._machine??currentMachine,awaitingReply=awaitsAnswer(thread.id,mId),formNews=hasPendingForm(thread.id,mId),approval=thread.approvals_pending>0;
     if(approval||awaitingReply||isRunning(thread)){const label=document.createElement('span');label.className='task-label';label.textContent=approval?'等你批准':awaitingReply?'待回答':thread.runtime_phase==='waiting'?'等待执行':'运行中'+(thread.queued_count?' · '+thread.queued_count+' 待执行':'');meta.append(label);state='，'+label.textContent}
     if(meta.childNodes.length)name.append(meta);button.append(name);button.title=thread.title;
-    if(hasPendingForm(thread.id)||(!isRunning(thread)&&completionUnread[thread.id])){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title=hasPendingForm(thread.id)?'有新消息':'任务已结束，尚未查看';button.append(dot);state='，'+dot.title}
+    if(formNews||(!isRunning(thread)&&isThreadUnread(thread.id,mId))){const dot=document.createElement('span');dot.className='done-dot';dot.textContent='1';dot.title=formNews?'有新消息':'任务已结束，尚未查看';button.append(dot);state='，'+dot.title}
     button.setAttribute('aria-label',thread.title+(thread.desktop_only?'，桌面版':'')+state);
     let hoverTimer=null;
     button.addEventListener('pointerenter',()=>{if(!threadCache.has(thread.id))hoverTimer=setTimeout(()=>prefetchThread(thread.id),70)});
@@ -2336,7 +2522,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function byRecent(a,b){return activityTime(b)-activityTime(a)}
   function latestActivity(project){return project.threads.reduce((latest,thread)=>Math.max(latest,activityTime(thread)),0)}
   // Running sessions and sessions with news share one section above the projects; list each only there.
-  function listedAbove(thread){return isRunning(thread)||hasThreadNotice(thread.id)}
+  function listedAbove(thread){return isRunning(thread)||hasThreadNotice(thread.id,thread._machine)}
   // Open and fully listed project groups survive redraws and searches. Only the user's own click opens or
   // closes a group: opening a session, a task finishing or a list refresh never expands its project.
   const openProjects=new Set(),expandedProjects=new Set(),groupPreview=8;
@@ -2373,7 +2559,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     group.append(frag);
   }
   function renderSearchResults(fragment,query){
-    const matches=visibleProjects().flatMap(project=>project.threads.filter(thread=>(thread.title||'').toLowerCase().includes(query)||project.name.toLowerCase().includes(query)).map(thread=>({project,thread}))).sort((a,b)=>byRecent(a.thread,b.thread));
+    const matches=visibleProjects().flatMap(project=>project.threads.filter(thread=>(thread.title||'').toLowerCase().includes(query)||project.name.toLowerCase().includes(query)||!cliBridge()&&threadMachineLabel(project,thread).toLowerCase().includes(query)).map(thread=>({project,thread}))).sort((a,b)=>byRecent(a.thread,b.thread));
     const emptyFolders=$('manageProjects').classList.contains('hidden')?[]:folderProjects(visibleProjects()).filter(p=>!p.threads.length&&p.name.toLowerCase().includes(query));
     const section=document.createElement('section'),head=document.createElement('div');section.className='activity-section';section.id='searchResults';head.className='activity-heading';head.textContent='搜索结果 · '+(matches.length+emptyFolders.length);section.append(head);
     for(const {project,thread} of matches.slice(0,80))section.append(threadButton(project,thread,true));
@@ -2384,15 +2570,17 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function projectsByActivity(list){return [...list].sort((a,b)=>latestActivity(b)-latestActivity(a))}
   // One collapsible group per project; null when every task of the project is already listed above.
   function hasProjectGroup(project){return !project.threads.length||project.threads.some(thread=>!listedAbove(thread))}
+  function projectArchiveKey(project){return archiveKey(project._rawId||project.id,project._machine??currentMachine)}
   function splitProjects(list){
     const groups=projectsByActivity(list).filter(hasProjectGroup);
-    return {listed:groups.filter(p=>!archivedProjects.has(archiveKey(p.id))),archived:groups.filter(p=>archivedProjects.has(archiveKey(p.id)))};
+    return {listed:groups.filter(p=>!archivedProjects.has(projectArchiveKey(p))),archived:groups.filter(p=>archivedProjects.has(projectArchiveKey(p)))};
   }
   function projectGroup(project){
     if(!hasProjectGroup(project))return null;
     const listed=project.threads.filter(thread=>!listedAbove(thread));
-    const group=document.createElement('details'),head=document.createElement('summary'),label=document.createElement('span'),count=document.createElement('span'),latest=latestActivity(project);group.className='project';group.dataset.projectId=project.id;
+    const group=document.createElement('details'),head=document.createElement('summary'),label=document.createElement('span'),count=document.createElement('span'),latest=latestActivity(project);group.className='project';group.dataset.projectId=project.id;group.dataset.archiveKey=projectArchiveKey(project);
     group.open=openProjects.has(project.id);label.className='project-name';label.textContent=project.name;count.className='project-count';count.textContent=String(listed.length);head.append(label);
+    if(activeMachineIds().length>1&&project._machineLabel){const dev=document.createElement('span');dev.className='project-device';dev.textContent='· '+project._machineLabel;head.append(dev)}
     if(latest){const time=document.createElement('span');time.className='project-time';time.dataset.time=String(latest);time.textContent=relativeTime(latest);head.append(time)}
     if(cliBridge())head.append(archiveButton(project));
     head.append(count);group.append(head);
@@ -2414,8 +2602,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function folderProjects(source=projects){
     const folders=new Map();
     for(const project of source){
-      const key=project.root||project.id;let folder=folders.get(key);
-      if(!folder){folder={id:'folder:'+key,name:project.name,root:project.root,threads:[],owners:new Map()};folders.set(key,folder)}
+      const mId=project._machine??currentMachine,rawKey=project.root||project.id,key=mId+'::'+rawKey;
+      let folder=folders.get(key);
+      if(!folder){folder={id:(mId&&!cliBridge()?mId+':':'')+'folder:'+rawKey,_rawId:'folder:'+rawKey,_machine:mId,_machineLabel:project._machineLabel||'',name:project.name,root:project.root,threads:[],owners:new Map()};folders.set(key,folder)}
       for(const thread of project.threads){folder.threads.push(thread);folder.owners.set(thread.id,project)}
     }
     const list=[...folders.values()],label=folderLabels(list),names=list.map(label);
@@ -2424,7 +2613,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   // Phones: count other unread sessions within the picked tool, like the list.
   function renderBackLabel(){
-    const unread=new Set(visibleThreadEntries().filter(({thread})=>thread.id!==selectedThread?.id&&hasThreadNotice(thread.id)).map(({thread})=>thread.id)).size;
+    const unread=new Set(visibleThreadEntries().filter(({thread})=>thread.id!==selectedThread?.id&&hasThreadNotice(thread.id,thread._machine)).map(({thread})=>thread.id)).size;
     $('back').textContent=unread?'‹ 会话 · '+unread:'‹ 会话';
     $('back').setAttribute('aria-label',unread?'返回会话列表，'+unread+' 个会话有新消息':'返回会话列表');
   }
@@ -2432,8 +2621,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // shows without switching to it. Same rules as the 运行与未读 section.
   function renderToolBadges(){
     for(const button of $('providerSwitch').querySelectorAll('button[data-provider]')){
-      const tool=button.dataset.provider,threads=projects.filter(p=>p.provider===tool).flatMap(p=>p.threads);
-      const unread=threads.filter(thread=>hasThreadNotice(thread.id)).length,running=threads.filter(isRunning).length;
+      const tool=button.dataset.provider,threads=projects.filter(p=>(p.provider||'codex')===tool).flatMap(p=>p.threads);
+      const unread=threads.filter(thread=>hasThreadNotice(thread.id,thread._machine)).length,running=threads.filter(isRunning).length;
       // In the button's top-right corner, like an app badge, so the tool's name keeps its room.
       let flags=button.querySelector('.tool-flags');
       if(!flags){flags=document.createElement('span');flags.className='tool-flags';flags.setAttribute('aria-hidden','true');flags.innerHTML='<span class="tool-running hidden"></span><span class="tool-unread hidden"></span>';button.append(flags)}
@@ -2447,7 +2636,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const nav=$('projects'),prevScroll=nav.scrollTop||0,query=$('sessionSearch').value.trim().toLowerCase();
     const fragment=document.createDocumentFragment();
     const entries=visibleThreadEntries();
-    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>hasThreadNotice(thread.id)&&!isRunning(thread)),notices=entries.filter(({thread})=>hasThreadNotice(thread.id));
+    const running=entries.filter(({thread})=>isRunning(thread)),done=entries.filter(({thread})=>hasThreadNotice(thread.id,thread._machine)&&!isRunning(thread)),notices=entries.filter(({thread})=>hasThreadNotice(thread.id,thread._machine));
     // 最近 (top right of a conversation, every workspace): recent sessions to jump between, with how many run and the news.
     $('runningLabel').textContent='最近'+(running.length?' · 运行 '+running.length:'');
     $('runningSummary').setAttribute('aria-label','最近会话'+(running.length?'，'+running.length+' 个任务正在运行':'')+(notices.length?'，'+notices.length+' 个会话有新消息':''));
@@ -2496,7 +2685,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   let projectMenu=null,menuKeyAt=0;
   const projectMenuOpen=()=>!$('projectMenu').classList.contains('hidden');
   function openProjectMenu(head,event){
-    const menu=$('projectMenu'),group=head.parentElement.dataset.projectId,key=archiveKey(group),keyboard=event.button!==2||Date.now()-menuKeyAt<1000;
+    const menu=$('projectMenu'),group=head.parentElement.dataset.projectId,key=head.parentElement.dataset.archiveKey||archiveKey(group),keyboard=event.button!==2||Date.now()-menuKeyAt<1000;
     projectMenu={group,key,archive:!archivedProjects.has(key)};$('projectMenuItem').textContent=projectMenu.archive?'归档项目':'取消归档';
     menu.classList.remove('hidden');
     const width=menu.offsetWidth,height=menu.offsetHeight,row=head.getBoundingClientRect();
@@ -2522,7 +2711,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // action as the phone's slide. The row that moves up under the pointer ignores a quick second click (keys have detail 0).
   let archiveClickAt=0;
   function archiveButton(project){
-    const key=archiveKey(project.id),archive=!archivedProjects.has(key),button=document.createElement('button');
+    const key=projectArchiveKey(project),archive=!archivedProjects.has(key),button=document.createElement('button');
     button.type='button';button.className='project-archive';button.textContent=archive?'归档':'取消归档';button.setAttribute('aria-label',button.textContent+' '+project.name);
     button.onclick=event=>{
       event.preventDefault();if(event.detail){if(Date.now()-archiveClickAt<400)return;archiveClickAt=Date.now()}
@@ -2537,7 +2726,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function swipeTo(head,offset,animate){
     const group=head.parentElement;
     if(!group.classList.contains('swiping')){
-      group.classList.add('swiping');const key=archiveKey(group.dataset.projectId),archive=!archivedProjects.has(key),button=document.createElement('button');
+      group.classList.add('swiping');const key=group.dataset.archiveKey||archiveKey(group.dataset.projectId),archive=!archivedProjects.has(key),button=document.createElement('button');
       button.type='button';button.className='project-swipe';button.tabIndex=-1;button.textContent=archive?'归档':'取消归档';
       button.onclick=event=>{event.preventDefault();closeSwipe();void setArchived(key,archive)};head.append(button);
     }
@@ -2694,24 +2883,47 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     usageNote(said);
   }
   let hydratedFromSwr=false,bootHistory=null;
+  function tagMachineProjects(mId,data){
+    const wsProv=data?.provider||'codex',devLabel=machineLabel(mId)||data?.device||'';
+    return (data?.projects||[]).map(p=>{
+      const prov=p.provider||(wsProv==='multi'?'codex':wsProv);
+      const threads=(p.threads||[]).map(t=>({...t,provider:t.provider||prov,_machine:mId,_machineLabel:devLabel}));
+      return {...p,provider:prov,_machine:mId,_machineLabel:devLabel,_workspaceProvider:wsProv,_desktopUi:Boolean(data?.desktop_ui),_canManageProjects:Boolean(data?.can_manage_projects),threads};
+    });
+  }
+  function rebuildMergedProjects(){
+    const merged=[];
+    for(const id of activeMachineIds()){
+      const entry=machinePayloads.get(id);
+      if(entry?.projects?.length)merged.push(...entry.projects);
+    }
+    projects=merged;
+    syncCurrentActivityRef();
+  }
   function hydrateFromCache(){
     try{
-      const savedProj=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-projects'))||'null');
+      let anyData=null;
+      for(const mId of activeMachineIds()){
+        const savedProj=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-projects',mId))||'null');
+        if(Array.isArray(savedProj?.projects)){
+          machinePayloads.set(mId,{data:savedProj,projects:tagMachineProjects(mId,savedProj),offline:false,cached:true});
+          applyArchived(savedProj.archived_projects);
+          if(mId===currentMachine||!anyData)anyData=savedProj;
+        }
+      }
+      rebuildMergedProjects();
+      if(anyData)configureWorkspace(anyData);
       const savedThread=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-thread'))||'null');
       if(savedThread?.id&&Array.isArray(savedThread.messages)){
-        // Older snapshots did not record truncation. Only a complete snapshot owns its paging cursor.
         const partial=savedThread.partial!==false;
         threadCache.set(savedThread.id,{messages:savedThread.messages,partial,rev:savedThread.rev||0,nextCursor:partial?null:savedThread.nextCursor||null});
       }
-      if(Array.isArray(savedProj?.projects)){
-        projects=savedProj.projects;applyArchived(savedProj.archived_projects);configureWorkspace(savedProj);
-      }
       const remembered=sessionStorage.getItem(machineKey('working996-thread'));
-      // A large workspace may have no cached list, or a list from before this session existed.
       if(remembered&&savedThread?.id===remembered&&savedThread.thread?.id===remembered&&savedThread.project?.id&&!findThread(remembered)){
-        const project=projects.find(p=>p.id===savedThread.project.id);
-        if(project)project.threads.push(savedThread.thread);
-        else projects.push({...savedThread.project,threads:[savedThread.thread]});
+        const t={...savedThread.thread,_machine:currentMachine,_machineLabel:machineLabel(currentMachine)||projectDeviceLabel};
+        const p=projects.find(item=>item.id===savedThread.project.id&&(item._machine??currentMachine)===currentMachine);
+        if(p)p.threads.push(t);
+        else projects.push({...savedThread.project,_machine:currentMachine,_machineLabel:machineLabel(currentMachine)||projectDeviceLabel,threads:[t]});
       }
       if(!projects.length)return;
       const found=findThread(remembered);
@@ -2720,7 +2932,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       if(found){
         hydratedFromSwr=true;
         $('shell').classList.add('chat-open');$('threadTitle').textContent=found.thread.title;
-        $('threadProject').textContent=(found.project?.name||agentName)+' · 同步中…';
+        $('threadProject').textContent=threadSubtitle(found.project,found.thread,'同步中…');
         $('empty').classList.add('hidden');$('composerWrap').classList.remove('hidden');
         const cached=cachedConversation(found.thread.id);
         if(cached){
@@ -2733,42 +2945,122 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }catch{}
   }
   function adoptMachines(list,active){
-    // The cloud lists this login's machines on every project answer; an older cloud lists none (one machine).
     const next=Array.isArray(list)?list.filter(m=>m&&typeof m.id==='string'):[];
     // The machine that just answered stays, though the list may lack it for a moment (a relayed device after the cloud restarts).
     if(active&&active===currentMachine&&!next.some(m=>m.id===active)){const kept=machines.find(m=>m.id===active);if(kept)next.push(kept)}
+    const prevIds=new Set(machines.map(m=>m.id));
     if(JSON.stringify(next)!==JSON.stringify(machines)){
       machines=next;try{localStorage.setItem('workanywhere-machines',JSON.stringify(next))}catch{}
       if($('settingsDialog').open)renderMachineNames();
     }
-    const wanted=!multiMachine()?'':machines.some(m=>m.id===currentMachine)?currentMachine:machines.some(m=>m.id===active)?active:machines[0].id;
-    // A first answer without ?machine= comes from the first machine, so it is already the right data.
-    if(wanted!==currentMachine){if(wanted===active&&!currentMachine){currentMachine=wanted;saveMachineChoice()}else enterMachine(wanted)}
+    // CLI workspace: one machine at a time. A first answer without ?machine= comes from the first machine, so it is already the right data.
+    if(cliBridge()){
+      const wanted=!multiMachine()?'':machines.some(m=>m.id===currentMachine)?currentMachine:machines.some(m=>m.id===active)?active:machines[0].id;
+      if(wanted!==currentMachine){if(wanted===active&&!currentMachine){currentMachine=wanted;saveMachineChoice();syncCurrentActivityRef()}else enterMachine(wanted)}
+      renderMachineSwitch();return;
+    }
+    if(!multiMachine()){
+      currentMachine='';selectedMachines.clear();
+    }else{
+      const validIds=new Set(machines.map(m=>m.id));
+      for(const id of [...selectedMachines])if(!validIds.has(id))selectedMachines.delete(id);
+      if(!machinesSelectionInitialized){
+        selectedMachines=new Set(machines.map(m=>m.id));
+      }else{
+        for(const m of machines)if(!prevIds.has(m.id))selectedMachines.add(m.id);
+        if(!selectedMachines.size)selectedMachines=new Set([machines.some(m=>m.id===active)?active:machines[0].id]);
+      }
+      if(!selectedMachines.has(currentMachine)){
+        currentMachine=selectedMachines.has(active)?active:[...selectedMachines][0];
+        saveMachineChoice();syncCurrentActivityRef();
+      }
+    }
+    renderMachineSwitch();
+  }
+  function activateThreadMachine(id){
+    if(id===undefined||id===null||id===currentMachine)return;
+    machineEpoch++;for(const controller of machineRequests)controller.abort();machineRequests.clear();
+    currentMachine=id;saveMachineChoice();syncCurrentActivityRef();
+    eventStream?.close();eventStream=null;eventThread=null;
+    modelList=null;modelRequest=null;
+    usageCheckedAt=0;stopUsageRetry();usageRetries=0;usageSaid='';
+    const kept=cliBridge()&&usageByMachine.get(usageSlot(id));
+    usageData=kept?kept.data:null;usageFailure=kept?kept.failure:null;
+    const entry=machinePayloads.get(id)?.data;
+    if(entry){workspaceFingerprint='';configureWorkspace(entry)}
+    if(cliBridge())showUsage();
+    void loadUsage(false);
     renderMachineSwitch();
   }
   function useMachine(id){
-    // Everything on screen belongs to one machine: drop the old machine's reads, live events and state.
+    // Everything on screen belongs to one machine in the CLI workspace: drop the old machine's reads, live events and state.
     $('manageProjects').classList.add('hidden');
     if($('projectDialog').open)$('projectDialog').close();
     if($('newDialog').open)$('newDialog').close();
-    machineEpoch++;for(const controller of machineRequests)controller.abort();machineRequests.clear();
-    currentMachine=id;saveMachineChoice();
-    ({seen:completionSeen,unread:completionUnread,runtime:lastRuntime}=loadActivity());
-    eventStream?.close();eventStream=null;eventThread=null;
+    if(cliBridge()){
+      machineEpoch++;for(const controller of machineRequests)controller.abort();machineRequests.clear();
+      currentMachine=id;saveMachineChoice();
+      machineActivities.delete(id||'');syncCurrentActivityRef();
+      eventStream?.close();eventStream=null;eventThread=null;
+      selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;
+      projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;machinePayloads.clear();
+      // The old machine's prefetch round and reopened session end here; stored sessions of every machine come back into memory, keyed by their UUIDs.
+      prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;threadDbLoaded=loadStoredThreads();
+      usageCheckedAt=0;stopUsageRetry();usageRetries=0;usageSaid='';$('usage').textContent='';$('usage').title='';$('quota').textContent='';$('quota').title='';$('usageDetail').textContent='';$('usageDetail').title='';
+      // The CLI workspace shows this machine's last reading (or failure) at once, else 读取中, until its own answer comes.
+      const kept=usageByMachine.get(usageSlot(id));usageData=kept?kept.data:null;usageFailure=kept?kept.failure:null;showUsage();
+      return;
+    }
+    activateThreadMachine(id);
     selectedThread=null;selectedProject=null;pendingNewJobId=null;pendingNewThreadId=null;
-    projects=[];projectFingerprint='';threadCache.clear();prefetchCache.clear();modelList=null;
-    // The old machine's prefetch round and reopened session end here; stored sessions of every machine come back into memory, keyed by their UUIDs.
-    prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;threadDbLoaded=loadStoredThreads();
-    usageCheckedAt=0;stopUsageRetry();usageRetries=0;usageSaid='';$('usage').textContent='';$('usage').title='';$('quota').textContent='';$('quota').title='';$('usageDetail').textContent='';$('usageDetail').title='';
-    // The CLI workspace shows this machine's last reading (or failure) at once, else 读取中, until its own answer comes.
-    const kept=cliBridge()&&usageByMachine.get(usageSlot(id));usageData=kept?kept.data:null;usageFailure=kept?kept.failure:null;if(cliBridge())showUsage();
+    projectFingerprint='';prefetchCache.clear();prefetchQueue=[];hydratedFromSwr=false;bootHistory=null;
   }
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.
     useMachine(id);sessionStorage.removeItem(machineKey('working996-thread'));
-    resetChatPane();hydrateFromCache();
+    resetChatPane();if(cliBridge())hydrateFromCache();else{rebuildMergedProjects();renderSidebar()}
   }
+  async function toggleMachine(id){
+    cancelRewrite();
+    if(!machines.some(m=>m.id===id)||directBusy)return;
+    machinesSelectionInitialized=true;
+    const wasSelected=selectedMachines.has(id);
+    if(wasSelected){
+      if(selectedMachines.size<=1){
+        const entry=machinePayloads.get(id);
+        if(entry?.offline||connectionState==='offline')await loadProjects(false);
+        return;
+      }
+      selectedMachines.delete(id);
+      saveSelectedMachines();
+      if(selectedThread&&(selectedThread._machine??currentMachine)===id){
+        const nextId=[...selectedMachines][0];
+        useMachine(nextId);clearAttachedMentions();hideSlashMenu();renderGoalCard(null);resetChatPane();
+      }else if(currentMachine===id){
+        activateThreadMachine([...selectedMachines][0]);
+      }
+      rebuildMergedProjects();projectFingerprint='';workspaceFingerprint='';
+      configureWorkspace(machinePayloads.get(currentMachine)?.data||{});
+      renderMachineSwitch();renderSidebar();refreshNewProjects();refreshModelPicker();
+      return;
+    }
+    selectedMachines.add(id);
+    saveSelectedMachines();
+    if(!machinePayloads.has(id)){
+      try{
+        const saved=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-projects',id))||'null');
+        if(Array.isArray(saved?.projects))machinePayloads.set(id,{data:saved,projects:tagMachineProjects(id,saved),offline:false,cached:true});
+      }catch{}
+    }
+    rebuildMergedProjects();projectFingerprint='';workspaceFingerprint='';
+    configureWorkspace(machinePayloads.get(currentMachine)?.data||{});
+    renderMachineSwitch();renderSidebar();refreshNewProjects();
+    for(let i=0;i<50&&projectBusy;i++)await new Promise(resolve=>setTimeout(resolve,20));
+    await loadProjects(false);void loadCapabilities(false);
+  }
+  // Pressing another machine: the CLI workspace switches to it, the desktop workspace adds it to (or drops it from) the list.
   async function switchMachine(id){
+    if(!cliBridge())return toggleMachine(id);
     cancelRewrite();
     if(id===currentMachine||!machines.some(m=>m.id===id)||directBusy)return;
     enterMachine(id);clearAttachedMentions();hideSlashMenu();renderGoalCard(null);
@@ -2779,38 +3071,58 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     await loadProjects(false);void loadCapabilities(false);void pollOtherMachines();
   }
   function renderMachineSwitch(){
-    const bar=$('machineSwitch');bar.classList.toggle('hidden',!multiMachine());$('connection').hidden=multiMachine();
-    bar.replaceChildren(...(multiMachine()?machines:[]).map(machine=>{
-      // A dot shows whether each machine is connected: the one on screen from its last list read, another from the
-      // background poll. Another machine also shows what is running or finished; an offline one says so.
-      const current=machine.id===currentMachine,note=current?null:machineNotes.get(machine.id);
-      const state=current?(['online','pending','offline'].includes(connectionState)?connectionState:'unknown'):note?(note.offline?'offline':'online'):'unknown';
-      const button=document.createElement('button'),dot=document.createElement('span'),parts=[[machine.label,'']];
+    const row=$('machineRow'),bar=$('machineSwitch');
+    const list=multiMachine()?machines:(machines.length?machines:[{id:'',label:projectDeviceLabel||'这台电脑'}]);
+    row.classList.toggle('hidden',!list.length);
+    $('connection').hidden=list.length>0;
+    bar.replaceChildren(...list.map(machine=>{
+      // single: the CLI workspace with several machines, the one on screen pressed. Its dot shows its last list read; another
+      // machine's dot, what is running or finished there, or that it is offline come from the background poll.
+      const multi=multiMachine(),single=multi&&cliBridge();
+      const selected=!multi||machineShown(machine.id);
+      const keyId=multi?machine.id:currentMachine;
+      const entry=machinePayloads.get(keyId),note=single&&selected?null:machineNotes.get(machine.id);
+      let state='unknown';
+      if(single){
+        state=selected?(['online','pending','offline'].includes(connectionState)?connectionState:'unknown'):note?(note.offline?'offline':'online'):'unknown';
+      }else if(!multi){
+        state=['online','pending','offline'].includes(connectionState)?connectionState:(entry?(entry.offline?'offline':'online'):'pending');
+      }else if(selected){
+        if(entry&&!entry.cached)state=entry.offline?'offline':'online';
+        else if(projectBusy)state='pending';
+        else if(entry?.cached)state='online';
+        else state=note?(note.offline?'offline':'online'):'pending';
+      }else{
+        state=note?(note.offline?'offline':'online'):'unknown';
+      }
+      const running=!single&&selected&&entry?entry.projects.reduce((c,p)=>c+p.threads.filter(isRunning).length,0):(note?.running||0);
+      const unread=!single&&selected?Object.keys(activityStateFor(keyId).unread).length:(note?.unread||0);
+      const dispLabel=machineLabel(machine.id)||machine.label||projectDeviceLabel||'这台电脑';
+      const button=document.createElement('button'),dot=document.createElement('span'),parts=[[dispLabel,'']];
       if(state==='offline')parts.push(['离线','offline']);
-      else{if(note?.running)parts.push(['运行 '+note.running,'running']);if(note?.unread)parts.push([note.unread+' 新','unread'])}
+      else{if(running)parts.push(['运行 '+running,'running']);if(unread)parts.push([unread+' 新','unread'])}
       dot.className='machine-dot';dot.dataset.state=state;dot.setAttribute('aria-hidden','true');button.append(dot);
       for(const [index,[text,kind]] of parts.entries()){const span=document.createElement('span');span.textContent=(index?' · ':'')+text;if(kind)span.className=kind;button.append(span)}
-      button.type='button';button.dataset.machine=machine.id;button.setAttribute('aria-pressed',String(current));
-      button.title=parts.map(([text])=>text).join(' · ')+(parts.length>1?'':{online:' · 已连接',pending:' · 正在连接'}[state]||'')+(current&&state==='offline'?'，点按重试':'');
+      button.type='button';button.dataset.machine=machine.id;button.setAttribute('aria-pressed',String(selected));
+      button.title=parts.map(([text])=>text).join(' · ')+(parts.length>1?'':{online:' · 已连接',pending:' · 正在连接'}[state]||'')+(single?selected&&state==='offline'?'，点按重试':'':state==='offline'?'，点按重试':multi?'（可多选）':'');
       button.setAttribute('aria-label',button.title);
       // Pressing the machine on screen retries it when it is offline, as the status line did.
-      button.onclick=()=>machine.id===currentMachine?(connectionState==='offline'&&void loadProjects(false)):void switchMachine(machine.id);
+      button.onclick=()=>{if(single){if(selected){if(connectionState==='offline')void loadProjects(false)}else void switchMachine(machine.id);return}if(!multi){if(state==='offline')void loadProjects(false);return}void toggleMachine(machine.id)};
       return button;
     }));
   }
   let machinePollBusy=false;
   async function pollOtherMachines(){
-    // While the page is visible, read the other machines' lists to update their buttons; the sidebar is untouched.
     if(machinePollBusy||document.hidden||!multiMachine())return;
     machinePollBusy=true;
     try{
       for(const machine of machines){
-        if(machine.id===currentMachine)continue;
+        if(machineShown(machine.id))continue;
         let note;
         try{
           const data=await api('/api/codex/projects',{machine:machine.id}),next=data.projects||[];
-          if(machine.id===currentMachine)continue;
-          const state=loadActivity(machine.id);applyActivity(next,state);storeActivity(state,machine.id);
+          if(machineShown(machine.id))continue;
+          const state=activityStateFor(machine.id);applyActivity(next,state);storeActivity(state,machine.id);
           note={running:next.reduce((count,project)=>count+project.threads.filter(isRunning).length,0),unread:Object.keys(state.unread).length};
         }catch{note={offline:true}}
         machineNotes.set(machine.id,note);
@@ -2825,26 +3137,98 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     projectBusy=true;
     const editRevision=projectEditRevision,namesVersion=machineNamesVersion,epoch=machineEpoch;
     try{
-      const data=await api('/api/codex/projects');
+      // The CLI workspace reads the one machine on screen as its own request, so a machine switch drops the answer; the desktop
+      // workspace reads every machine picked. A first answer (no workspace remembered yet) from a CLI workspace is read as one.
+      const single=cliBridge(),ids=single?[currentMachine]:activeMachineIds();
+      const results=await Promise.allSettled(ids.map(id=>api('/api/codex/projects',single?{}:{machine:id}).then(data=>({id,data}))));
+      if(single&&results[0].status==='rejected')throw results[0].reason;
       if(editRevision!==projectEditRevision){queueSync({projects:true});return}
-      const next=data.projects||[];if(namesVersion===machineNamesVersion)adoptMachines(data.machines,data.machine);
-      // adoptMachines moved to another machine: this answer is the old machine's, so it is dropped and the new one read.
-      if(epoch!==machineEpoch){queueSync({projects:true});return}
-      configureWorkspace(data);
-      applyArchived(data.archived_projects);persistWorkspaceSnapshot(data);
-      updateActivity(next);
-      // The set of archived groups is part of the fingerprint: another device can archive a group, and a task can empty one.
-      // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
-      const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id],t.approvals_pending,t.approval_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
-      const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=connectionLabel(data.device);setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
+      let changed;
+      if(single||(ids.length===1&&results[0].status==='fulfilled'&&cliData(results[0].value.data))){
+        const data=results[0].value.data,next=data.projects||[];if(!single){document.documentElement.classList.remove('desktop-multi');setWorkspaceMode('multi')}
+        if(namesVersion===machineNamesVersion)adoptMachines(data.machines,data.machine);
+        // adoptMachines moved to another machine: this answer is the old machine's, so it is dropped and the new one read.
+        if(epoch!==machineEpoch){queueSync({projects:true});return}
+        machinePayloads.set(currentMachine,{data,projects:next,offline:false,cached:false});configureWorkspace(data);
+        applyArchived(data.archived_projects);persistWorkspaceSnapshot(data);
+        updateActivity(next);
+        // The set of archived groups is part of the fingerprint: another device can archive a group, and a task can empty one.
+        // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
+        const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
+        const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id],t.approvals_pending,t.approval_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+        changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=connectionLabel(data.device);setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
+      }else{
+        let anyOk=false,primaryData=null,lastErr=null;
+        for(let i=0;i<ids.length;i++){
+          const id=ids[i],res=results[i];
+          if(res.status==='fulfilled'){
+            anyOk=true;
+            const data=res.value.data;
+            if(namesVersion===machineNamesVersion&&Array.isArray(data.machines))adoptMachines(data.machines,data.machine);
+            applyArchived(data.archived_projects);
+            const tagged=tagMachineProjects(id,data);
+            machinePayloads.set(id,{data,projects:tagged,offline:false,cached:false});
+            updateActivity(tagged,id);
+            const st=activityStateFor(id);
+            machineNotes.set(id,{running:tagged.reduce((c,p)=>c+p.threads.filter(isRunning).length,0),unread:Object.keys(st.unread).length});
+            try{
+              const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,can_manage_projects:data.can_manage_projects,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
+              if(payload.length<=131072)localStorage.setItem(machineKey('workanywhere-swr-projects',id),payload);
+            }catch{}
+            if(id===currentMachine||!primaryData)primaryData=data;
+          }else{
+            lastErr=res.reason;
+            const prev=machinePayloads.get(id);
+            machinePayloads.set(id,{data:prev?.data||res.reason?.data||{},projects:prev?.projects||[],offline:true,cached:false});
+            machineNotes.set(id,{offline:true});
+            if(namesVersion===machineNamesVersion&&Array.isArray(res.reason?.data?.machines))adoptMachines(res.reason.data.machines,res.reason.status===404?null:res.reason.data.machine);
+            if(applyArchived(res.reason?.data?.archived_projects))persistArchived();
+          }
+        }
+        const afterIds=activeMachineIds().filter(id=>!ids.includes(id));
+        if(afterIds.length){
+          const extra=await Promise.allSettled(afterIds.map(id=>api('/api/codex/projects',{machine:id}).then(data=>({id,data}))));
+          for(let i=0;i<afterIds.length;i++){
+            const id=afterIds[i],res=extra[i];
+            if(res.status==='fulfilled'){
+              anyOk=true;
+              const data=res.value.data;
+              applyArchived(data.archived_projects);
+              const tagged=tagMachineProjects(id,data);
+              machinePayloads.set(id,{data,projects:tagged,offline:false,cached:false});
+              updateActivity(tagged,id);
+              const st=activityStateFor(id);
+              machineNotes.set(id,{running:tagged.reduce((c,p)=>c+p.threads.filter(isRunning).length,0),unread:Object.keys(st.unread).length});
+            }else{
+              machinePayloads.set(id,{data:res.reason?.data||{},projects:[],offline:true,cached:false});
+              machineNotes.set(id,{offline:true});
+            }
+          }
+        }
+        if(!anyOk&&lastErr)throw lastErr;
+        rebuildMergedProjects();
+        if(primaryData){
+          try{localStorage.setItem('workanywhere-workspace-provider',primaryData.provider||'codex');localStorage.setItem('workanywhere-desktop-ui',primaryData.desktop_ui?'1':'')}catch{}
+        }
+        configureWorkspace(primaryData||{});
+        const scopedNext=visibleProjects();
+        const fingerprint=JSON.stringify([
+          activeMachineIds(),
+          [...selectedProviders].sort(),
+          projects.map(p=>[p._machine||'',p.id,p.name,p.provider,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,lastMessageTime(t),isThreadUnread(t.id,t._machine),t.approvals_pending,t.approval_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),
+          splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>projectArchiveKey(p)).sort(),
+          projects.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0)
+        ]);
+        changed=fingerprint!==projectFingerprint;projectFingerprint=fingerprint;
+        const machineName=connectionLabel(primaryData?.device||'');
+        setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
+        renderMachineSwitch();
+      }
       const prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0,prevApprovals=selectedThread?.approvals_pending||0;
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){
         selectedProject=found.project;selectedThread=found.thread;
-        if(background||hydratedFromSwr)$('threadTitle').textContent=found.thread.title;
-        // Whenever the open thread's updated_at advances, its status changes (e.g. active->idle), or cache is stale,
-        // ALWAYS sync its messages so a finished turn can never sit unrefreshed on screen.
+        if(background||hydratedFromSwr){$('threadTitle').textContent=found.thread.title;if(!cliBridge())$('threadProject').textContent=threadSubtitle(found.project,found.thread,'自动同步中')}
         if($('shell').classList.contains('chat-open')){
           const nowUpdated=activityTime(found.thread),nowStatus=found.thread.status?.type;
           if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)||(found.thread.approvals_pending||0)!==prevApprovals){
@@ -2860,16 +3244,21 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       void prefetchRecent();
     }catch(error){
       if(error.stale)return;
-      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(epoch!==machineEpoch){queueSync({projects:true});return}}
-      // A 404 from the machine still on screen (a relayed device just removed) is retried after a pause, like an offline one.
+      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(cliBridge()?epoch!==machineEpoch:error.status===404){queueSync({projects:true});return}}
+      // CLI workspace: a 404 from the machine still on screen (a relayed device just removed) is retried after a pause, like an offline one.
       // The cloud answers with the archive even while the computer is offline.
       if(error.data?.providers)configureWorkspace(error.data);
       if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();redrawArchive()}
-      setConnection(offlineMachineText(),'offline');if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';retrySync({projects:true})}
+      setConnection(offlineMachineText(),'offline');renderMachineSwitch();
+      if(!background&&!projects.length)$('projects').textContent=cliMode()?'电脑未连接。':'打开装有 Codex 的电脑后点击刷新。';
+      retrySync({projects:true})}
     finally{projectBusy=false;scheduleSync()}
   }
   async function openThread(project,thread){
     cancelRewrite();
+    // The desktop workspace lists several machines' sessions: opening one moves to its machine. The CLI lists one machine's.
+    const targetMachine=thread?._machine??project?._machine??currentMachine;
+    if(!cliBridge()&&targetMachine!==undefined&&targetMachine!==currentMachine)activateThreadMachine(targetMachine);
     pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;sessionStorage.setItem(machineKey('working996-thread'),thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);if(cliMode())renderBackLabel();await showThread()}
   async function showThread(clearDraft=true){
     if(!selectedThread)return;
@@ -2877,7 +3266,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     historyVersion++;startEvents();renderActivity();clearAttachedMentions();renderGoalCard(selectedThread.goal||null);void refreshThreadGoal(selectedThread.id);void loadCapabilities(false);
     refreshModelPicker();void loadModels();
     $('shell').classList.add('chat-open');$('threadTitle').textContent=selectedThread.title;
-    $('threadProject').textContent=(selectedProject?.name||'Codex')+' · 自动同步中';
+    $('threadProject').textContent=threadSubtitle(selectedProject,selectedThread,'自动同步中');
     $('empty').classList.add('hidden');$('composerWrap').classList.remove('hidden');
     composeError('');if(clearDraft){$('reply').value='';resizeReply()}
     const failed=clearDraft&&failedSends.get(selectedThread.id);
@@ -3040,13 +3429,13 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function renderActivityPopup(onlyTimes=false){
     const entries=[...new Map(visibleThreadEntries().filter(({project,thread})=>!thread.plain_chat&&!project?.plain_chat).map(entry=>[entry.thread.id,entry])).values()];
     entries.sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread));
-    const items=entries.filter(({thread},index)=>index<10||isRunning(thread)||hasThreadNotice(thread.id)||formNotices[machineKey('form:'+thread.id)]);
+    const items=entries.filter(({thread},index)=>index<10||isRunning(thread)||hasThreadNotice(thread.id,thread._machine)||awaitsAnswer(thread.id,thread._machine));
     const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread),thread.approvals_pending,thread.approval_at]));
     if(onlyTimes&&times===recentTimes)return;
     recentTimes=times;
     $('activityTitle').textContent='近期会话';
     const list=$('activityItems');list.replaceChildren();
-    for(const {project,thread} of items){const button=threadButton(project,thread,true,false,lastMessageTime(thread));button.querySelectorAll('.task-label,.done-dot').forEach(node=>node.remove());const activityState=thread.approvals_pending>0?'等你批准':formNotices[machineKey('form:'+thread.id)]?'待回答':isRunning(thread)?'运行中':completionUnread[thread.id]?'已完成':'';if(activityState){const badge=document.createElement('span');badge.className='completion-unread';badge.textContent=activityState;button.append(badge)}button.onclick=()=>{$('activityDialog').close();openThread(project,thread)};list.append(button)}
+    for(const {project,thread} of items){const button=threadButton(project,thread,true,false,lastMessageTime(thread));button.querySelectorAll('.task-label,.done-dot').forEach(node=>node.remove());const mId=thread._machine??project?._machine??currentMachine;const activityState=thread.approvals_pending>0?'等你批准':awaitsAnswer(thread.id,mId)?'待回答':isRunning(thread)?'运行中':isThreadUnread(thread.id,mId)?'已完成':'';if(activityState){const badge=document.createElement('span');badge.className='completion-unread';badge.textContent=activityState;button.append(badge)}button.onclick=()=>{$('activityDialog').close();openThread(project,thread)};list.append(button)}
     if(!items.length){const empty=document.createElement('div');empty.className='activity-empty';empty.textContent='暂无近期会话';list.append(empty)}
   }
   function showActivityPopup(){renderActivityPopup();$('activityDialog').showModal();$('activityDialog').focus({preventScroll:true})}
@@ -3187,7 +3576,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   $('machineNameForm').onsubmit=event=>{event.preventDefault();void saveMachineName(false)};
   $('machineNameReset').onclick=()=>void saveMachineName(true);
-  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;for(const input of $('settingsDialog').querySelectorAll('input[name="runningSend"]'))input.checked=input.value===runningSend();const mode=sendMode();for(const input of $('settingsDialog').querySelectorAll('input[name="sendMode"]'))input.checked=input.value===mode;for(const input of $('settingsDialog').querySelectorAll('input[name="fastDelivery"]'))input.checked=input.value===fastDelivery();$('fastDeliveryOptions').classList.toggle('hidden',mode!=='fast');$('runningSendOptions').classList.toggle('hidden',mode!=='fast');$('settingsDialog').showModal();$('settingsDialog').focus({preventScroll:true});renderMachineNames(currentMachine,true);refreshLoginState();relayStatus('');void loadRelays();void renderPush()};
+  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;for(const input of $('settingsDialog').querySelectorAll('input[name="runningSend"]'))input.checked=input.value===runningSend();const mode=sendMode();for(const input of $('settingsDialog').querySelectorAll('input[name="sendMode"]'))input.checked=input.value===mode;for(const input of $('settingsDialog').querySelectorAll('input[name="fastDelivery"]'))input.checked=input.value===fastDelivery();$('fastDeliveryOptions').classList.toggle('hidden',mode!=='fast');$('runningSendOptions').classList.toggle('hidden',mode!=='fast');$('settingsDialog').showModal();$('settingsDialog').focus({preventScroll:true});renderMachineNames(currentMachine,true);refreshLoginState();relayStatus('');teamShareStatus('');void loadTeamShares();void loadRelays();void renderPush()};
   async function refreshLoginState(){
     try{const session=await api('/api/auth/session');$('signOut').hidden=!session.remembered}catch{}
   }
@@ -3290,12 +3679,14 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     let problem='';
     if(target!==currentMachine){
       if(!machines.some(m=>m.id===target))problem='机器列表里没有 '+target;
+      // The desktop workspace lists that machine too (pressing it would drop it if listed); opening the session moves there.
+      else if(!cliBridge()){if(!selectedMachines.has(target)){for(let i=0;i<200&&directBusy;i++)await sleep(100);await toggleMachine(target);if(!selectedMachines.has(target))problem=(directBusy?'还在发送，':'')+'没能打开 '+machineLabel(target)}}
       else{for(let i=0;i<200&&directBusy;i++)await sleep(100);await switchMachine(target);if(target!==currentMachine)problem=(directBusy?'还在发送，':'')+'没能切换到 '+machineLabel(target)}
     }
     if(!problem){
       for(let i=0;i<50&&!findThread(threadId);i++)await sleep(100);
       const found=findThread(threadId);if(found){await openThread(found.project,found.thread);return}
-      problem=(machineLabel()?machineLabel()+' 上':'')+'没有找到这条会话';
+      problem=(machineLabel(target)?machineLabel(target)+' 上':'')+'没有找到这条会话';
     }
     const text='打不开通知里的会话：'+problem;
     if(selectedThread&&$('shell').classList.contains('chat-open'))composeError(text);else showListFailure(threadId,text);
@@ -3304,9 +3695,80 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
     navigator.serviceWorker.addEventListener('message',event=>{if(event.data?.type==='open-thread')void openFromNotification(event.data.thread,event.data.machine)});
   }
+  // 团队共享（Team）：由设备主人自主授权给指定队友，对方会话只出现在对方列表，宿主机彻底不显示。
+  function teamShareStatus(text,kind=''){$('teamShareStatus').textContent=text;$('teamShareStatus').dataset.kind=kind}
+  function renderTeamShares(data){
+    const users=data?.users||[],myMachines=data?.my_machines||[],outgoing=data?.outgoing||[],incoming=data?.incoming||[];
+    const userSel=$('teamShareUser'),machSel=$('teamShareMachine'),prevUser=userSel.value,prevMach=machSel.value;
+    userSel.replaceChildren(new Option('所有用户（全员共享）','*'),...users.map(u=>new Option(u.label,u.id)));
+    if(prevUser==='*'||users.some(u=>u.id===prevUser))userSel.value=prevUser;
+    machSel.replaceChildren(...myMachines.map(m=>new Option(m.label,m.id)));
+    machSel.hidden=myMachines.length<2;
+    if(myMachines.some(m=>m.id===prevMach))machSel.value=prevMach;
+    const canShare=myMachines.length>0;
+    $('teamShareForm').classList.toggle('hidden',!canShare);
+    $('teamShareList').replaceChildren(...(outgoing.length?outgoing:[null]).map(item=>{
+      const li=document.createElement('li');
+      if(!item){li.className='relay-empty';li.textContent=myMachines.length?'暂未向队友共享任何通道':'当前账号未绑定本机设备，无法对外共享';return li}
+      const text=document.createElement('span'),name=document.createElement('span'),meta=document.createElement('span'),btn=document.createElement('button');
+      text.className='relay-text';name.className='relay-name';meta.className='relay-meta';
+      const who=item.guest_user==='*'?'所有用户':item.guest_user;
+      name.textContent=who+' · '+(item.providers||[]).map(p=>providerNames[p]||p).join(' / ');
+      meta.textContent=(item.host_machine_label||item.host_machine)+' · 显示名「'+item.label+'」'+(item.thread_count?' · '+item.thread_count+' 条会话':'');
+      btn.type='button';btn.className='secondary';btn.textContent='收回授权';
+      btn.onclick=async()=>{
+        if(!confirm('收回「'+who+'」的共享授权？对方将立即无法继续访问。'))return;
+        btn.disabled=true;teamShareStatus('');
+        try{
+          const next=await api('/api/team/shares/'+encodeURIComponent(item.id)+'/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+          renderTeamShares(next);teamShareStatus('已收回 '+who+' 的共享授权');
+        }catch(error){teamShareStatus('收回失败：'+error.message,'error');btn.disabled=false}
+      };
+      text.append(name,meta);li.append(text,btn);return li;
+    }));
+    const badge=$('teamShareBadge'),qBtn=$('teamShareQuick');if(badge&&qBtn){badge.textContent=outgoing.length>99?'99+':String(outgoing.length);badge.classList.toggle('hidden',!outgoing.length);qBtn.classList.toggle('is-sharing',outgoing.length>0);qBtn.title=outgoing.length?'团队共享（已授权 '+outgoing.length+' 项）':'团队共享（Team）';qBtn.setAttribute('aria-label',qBtn.title)}
+    $('teamIncomingWrap').classList.toggle('hidden',!incoming.length);
+    $('teamIncomingList').replaceChildren(...incoming.map(item=>{
+      const li=document.createElement('li'),text=document.createElement('span'),name=document.createElement('span'),meta=document.createElement('span');
+      text.className='relay-text';name.className='relay-name';meta.className='relay-meta';
+      name.textContent=item.label;
+      meta.textContent='来自 '+item.host_user+' · '+(item.providers||[]).map(p=>providerNames[p]||p).join(' / ');
+      text.append(name,meta);li.append(text);return li;
+    }));
+  }
+  async function loadTeamShares(silent=false){
+    try{const data=await api('/api/team/shares');renderTeamShares(data)}
+    catch(error){if(!silent)teamShareStatus('读取团队共享配置失败：'+error.message,'error')}
+  }
+  function openTeamShareDialog(){
+    teamShareStatus('');
+    $('teamShareDialog').showModal();
+    $('teamShareDialog').focus({preventScroll:true});
+    void loadTeamShares();
+  }
+  $('teamShareQuick').onclick=()=>openTeamShareDialog();
+  $('teamShareSettingsBtn').onclick=()=>openTeamShareDialog();
+  $('teamShareClose').onclick=()=>$('teamShareDialog').close();
+  $('teamShareDialog').addEventListener('click',event=>{if(event.target===$('teamShareDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()}});
+  $('teamShareForm').onsubmit=async event=>{
+    event.preventDefault();
+    const guest_user=$('teamShareUser').value,host_machine=$('teamShareMachine').value,label=$('teamShareLabel').value.trim();
+    const providers=[...$('teamShareForm').querySelectorAll('input[name="teamProvider"]:checked')].map(el=>el.value);
+    if(!guest_user){teamShareStatus('请选择队友','error');return}
+    if(!providers.length){teamShareStatus('请至少勾选一个 AI 工具','error');return}
+    const btn=$('teamShareAdd');btn.disabled=true;teamShareStatus('正在保存授权…');
+    try{
+      const data=await api('/api/team/shares',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({guest_user,host_machine,providers,label})});
+      $('teamShareLabel').value='';
+      renderTeamShares(data);
+      const who=guest_user==='*'?'所有用户':guest_user;
+      teamShareStatus('已授权给 '+who+'（对方刷新页面后即可在设备栏看到共享通道）');
+    }catch(error){teamShareStatus(error.message||'授权失败','error')}
+    finally{btn.disabled=false}
+  };
   // 内网设备: machines only one of the user's computers reaches. That computer's bridge keeps an SSH forward and the
   // device's token; the cloud then lists the device in the machine switch as "<computer>/<device>".
-  const relayHosts=()=>(machines.length?machines:[{id:'',label:machineLabel()||'这台电脑'}]).filter(m=>!m.id.includes('/'));
+  const relayHosts=()=>(machines.length?machines:[{id:'',label:machineLabel()||'这台电脑'}]).filter(m=>!m.id.includes('/')&&!m.shared);
   function relayStatus(text,kind=''){$('relayStatus').textContent=text;$('relayStatus').dataset.kind=kind}
   async function loadRelays(){
     if(!cliMode())return;
@@ -3332,7 +3794,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         try{await api('/api/codex/relays/'+encodeURIComponent(relay.id)+'/remove',{machine:host.id,method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});relayStatus('已删除 '+label)}
         catch(error){relayStatus('删除失败：'+error.message,'error');remove.disabled=false;return}
         // The device on screen is gone: its host takes its place at once, instead of reading the device until it 404s.
-        await loadRelays();if(currentMachine===host.id+'/'+relay.id&&machines.some(m=>m.id===host.id)&&!directBusy)await switchMachine(host.id);else void loadProjects(true);
+        await loadRelays();if(cliBridge()&&currentMachine===host.id+'/'+relay.id&&machines.some(m=>m.id===host.id)&&!directBusy)await switchMachine(host.id);else void loadProjects(true);
       };
       const text=document.createElement('span');text.className='relay-text';text.append(name,meta);item.append(dot,text,remove);return item;
     }));
@@ -3354,7 +3816,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('older').onclick=()=>loadHistory(true);$('refresh').onclick=()=>loadProjects(false);$('back').onclick=()=>{pendingNewJobId=null;pendingNewThreadId=null;$('shell').classList.remove('chat-open');leaveThread();updateJumpButton()};
   // Going back to the list closes the conversation, so a later refresh or page reload stays on the list.
   function leaveThread(){cancelRewrite();selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
-  $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length||!$('manageProjects').classList.contains('hidden')?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();$('newProject').value=visibleProjects().some(p=>p.id===selectedProject?.id)?selectedProject.id:visibleProjects()[0].id;configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
+  $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length||!$('manageProjects').classList.contains('hidden')?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();const list=visibleProjects().filter(p=>!p.plain_chat);if(list.length)$('newProject').value=list.some(p=>projectOptionKey(p)===projectOptionKey(selectedProject))?projectOptionKey(selectedProject):projectOptionKey(list[0]);configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
   $('newClear').onclick=()=>{if($('newReview').disabled)return;const field=newField();field.value='';newError('');field.focus()};
   let projectMode='create', directoryPath='', directoryVersion=0;
   function projectError(message){
@@ -3429,9 +3891,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     try{
       const result=await api('/api/codex/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(epoch!==machineEpoch)return;
-      for(const row of result.projects)if(!projects.some(p=>p.id===row.id))projects.push(row);
+      for(const row of result.projects){const tagged={...row,provider:row.provider||'codex',_machine:currentMachine,_machineLabel:machineLabel(currentMachine)||projectDeviceLabel};if(!projects.some(p=>p.id===tagged.id&&(p._machine??currentMachine)===currentMachine))projects.push(tagged);}
       projectEditRevision++;newRoot=result.root;
-      if(cliMode())fillNewDialog();else{refreshNewProjects();const added=result.projects.find(p=>p.provider==='codex')||result.projects[0];if(added)$('newProject').value=added.id}
+      if(cliMode())fillNewDialog();else{refreshNewProjects();const added=result.projects.find(p=>p.provider==='codex')||result.projects[0];if(added)$('newProject').value=projectOptionKey({_machine:currentMachine,id:added.id})}
       renderSidebar();newError('');queueSync({projects:true});
       $('projectDialog').close();newField().focus();
     }catch(error){if(epoch===machineEpoch)projectError(error.message)}
@@ -3447,7 +3909,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // sent from the composer like any other. Left unnamed, it is 新会话 until that message names it.
   let creatingSession=false;
   async function createSession(){
-    const project=projects.find(p=>p.id===$('newProject').value),title=$('newTitle').value.trim(),model=$('newModel').value,button=$('newReview');
+    const project=findProjectByOption($('newProject').value),title=$('newTitle').value.trim(),model=$('newModel').value,button=$('newReview');
     if(!project){newError('请选择项目');return}
     if(creatingSession)return;creatingSession=true;newError('');button.disabled=true;
     const permission=currentPermission({provider:project.provider}),machine=currentMachine;
@@ -3455,7 +3917,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       const data=await api('/api/codex/projects/'+project.id+'/threads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,...(model?{model}:{}),...(permission!=='full'?{permission}:{})})});
       $('newDialog').close();$('newTitle').value='';if(machine!==currentMachine)return;
       // Listed and opened at once; the next refresh brings the bridge's own entry.
-      const owner=projects.find(p=>p.id===project.id)||project;
+      const owner=projects.find(p=>projectOptionKey(p)===projectOptionKey(project))||project;
       if(!owner.threads.some(t=>t.id===data.thread_id))owner.threads=[{id:data.thread_id,title:data.title||title||'新会话',provider:project.provider,model:model||'default',status:{type:'idle'},runtime_phase:'idle',queued_count:0,updated_at:Date.now()/1000,cwd:project.root,can_rename:true,can_cancel_queued:true,...(permission!=='full'?{permission}:{})},...owner.threads];
       if(project.provider!==activeProvider)$('providerSwitch').querySelector('[data-provider="'+project.provider+'"]').click();else renderSidebar();
       const found=findThread(data.thread_id);if(found)await openThread(found.project,found.thread);
@@ -3463,8 +3925,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }catch(error){if(!error.stale)newError('创建失败：'+error.message)}
     finally{creatingSession=false;button.disabled=false}
   }
-  // A tool picked in the dialog becomes the page's tool only once its task starts or its session is created, as if picked in the top bar.
-  $('newReview').onclick=()=>{if(cliBridge()){void createSession();return}if(cliMode()){const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value='';if(cliBridge()&&project.provider!==activeProvider)$('providerSwitch').querySelector('[data-provider="'+project.provider+'"]').click()});return}const project=projects.find(p=>p.id===$('newProject').value),text=$('newTask').value.trim();if(!project||!text){alert('请选择项目并填写任务');return}pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
+  // A tool picked in the dialog becomes the page's tool (CLI) or joins the tools picked (desktop) only once its task starts or
+  // its session is created, as if picked in the top bar.
+  $('newReview').onclick=()=>{if(cliBridge()){void createSession();return}const project=findProjectByOption($('newProject').value),text=$('newTask').value.trim();if(cliMode()){if(!project){newError('请选择项目');return}if(!text){newError('请填写任务内容');$('newTask').focus();return}if(project._machine!==undefined&&project._machine!==currentMachine)activateThreadMachine(project._machine);pending={kind:'new',projectId:project.id,projectName:project.name,text,model:$('newModel').value};void submitDirect($('newReview'),newError,'immediate',()=>{$('newDialog').close();$('newTask').value='';if(project.provider&&!selectedProviders.has(project.provider)){providersInitialized=true;selectedProviders.add(project.provider);saveProviderChoices();workspaceFingerprint='';configureWorkspace(machinePayloads.get(currentMachine)?.data||{});renderSidebar()}});return}if(!project||!text){alert('请选择项目并填写任务');return}if(project._machine!==undefined&&project._machine!==currentMachine)activateThreadMachine(project._machine);pending={kind:'new',projectId:project.id,projectName:project.name,text};showConfirmation()};
   // Draft editing is independent of task submission and never queues a command. 整理 in the composer rewrites the open
   // conversation's box; 整理表达 in the confirmation dialog the text about to be confirmed there. One rewrite at a time.
   function rewriteError(text){$('rewriteError').textContent=text;$('rewriteError').classList.toggle('hidden',!text)}
@@ -3542,7 +4005,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('draftActionsDialog').addEventListener('click',event=>{if(event.target===$('draftActionsDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()}});
   for(const [button,source] of [['draftActionsRewrite','rewriteDraft'],['draftActionsClear','clear']])$(button).onclick=()=>{$('draftActionsDialog').close();$(source).click()};
 
-  $('reply').addEventListener('input',()=>{cancelRewrite();resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newTitle').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=projects.find(p=>p.id===$('newProject').value)?.root||null});
+  $('reply').addEventListener('input',()=>{cancelRewrite();resizeReply();composeError('');refreshComposerMode()});$('newTask').addEventListener('input',()=>newError(''));$('newTitle').addEventListener('input',()=>newError(''));$('newProject').addEventListener('change',()=>{if(cliMode())newRoot=findProjectByOption($('newProject').value)?.root||null});
   // On a computer plain Enter sends and Shift+Enter adds a line; phone keyboards keep Enter as a newline. So do touch tablets
   // (an iPad): a page cannot tell a keyboard case from the on-screen keyboard, and a stray Enter would send half an
   // instruction to a running session. Ctrl/⌘+Enter sends everywhere, and the CLI workspace's hint says so on a touch screen.
@@ -3992,7 +4455,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const syncOnConnect=()=>{
       if(eventStream!==stream)return;
       lastEventAt=Date.now();
-      if(selectedThread)$('threadProject').textContent=(selectedProject?.name||agentName)+' · 自动同步中';
+      if(selectedThread)$('threadProject').textContent=threadSubtitle(selectedProject,selectedThread,'自动同步中');
       if(openedOnce&&!streamNeedCatchup)return;
       openedOnce=true;
       const recovering=streamNeedCatchup;streamNeedCatchup=false;
@@ -4272,7 +4735,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // Start in CLI mode when the last answer came from a CLI workspace, even when its list was too large to cache.
   // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
   try{if(localStorage.getItem('workanywhere-desktop-ui')==='1')document.documentElement.classList.add('desktop-multi');if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
-  renderMachineSwitch();hydrateFromCache();
+  renderMachineSwitch();hydrateFromCache();void loadTeamShares(true);
   let threadDbLoaded=loadStoredThreads();
   // The reopened session is requested alongside the list instead of after it.
   if(hydratedFromSwr)bootHistory=loadHistory(false,true);
