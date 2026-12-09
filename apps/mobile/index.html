@@ -413,6 +413,12 @@
     #machineNameStatus[data-error]{color:var(--warn)}
     #machineSwitch button{overflow:hidden;text-overflow:ellipsis}
     .relay-hint{margin:0 0 10px;font-size:12px;line-height:1.6;color:var(--muted)}
+    .team-share-form{display:grid;gap:8px;margin-top:8px}
+    .team-share-row{display:flex;gap:8px;align-items:center}
+    .team-share-row select,.team-share-row input{flex:1;min-width:0;min-height:38px;padding:7px 10px;border:1px solid var(--line-strong);border-radius:12px;background:var(--field-bg);color:var(--ink);font-size:13px}
+    .team-share-tools{display:flex;flex-wrap:wrap;gap:8px 14px;padding:4px 2px;font-size:13px;color:var(--ink-2)}
+    .team-share-tools label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+    .team-incoming-title{margin:12px 0 6px;font-size:12px;font-weight:600;color:var(--ink-2)}
     .relay-list{display:grid;gap:6px;margin:0 0 10px;padding:0;list-style:none}
     .relay-list li{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 6px 6px 12px;border:1px solid var(--line);border-radius:14px;font-size:14px}
     .relay-text{display:grid;flex:1;min-width:0;line-height:1.4}
@@ -1148,6 +1154,30 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     <div class="machine-name-edit"><input id="machineNameInput" maxlength="32" placeholder="例如：训练服务器" autocomplete="off"><button id="machineNameSave" class="primary" type="submit">保存</button></div>
     <div class="machine-name-note"><span id="machineNameStatus" role="status">名称会同步到你的其他设备。</span><button id="machineNameReset" type="button" class="secondary hidden">恢复默认名称</button></div>
   </form>
+</section><section id="teamShareSettings" class="relay-settings" aria-labelledby="teamShareTitle">
+  <h3 id="teamShareTitle">团队共享（Team）</h3>
+  <p class="relay-hint">把你电脑的 AI 通道授权给指定队友使用。对方的会话只出现在对方列表，你这边彻底不显示。</p>
+  <ul id="teamShareList" class="relay-list"></ul>
+  <form id="teamShareForm" class="team-share-form">
+    <div class="team-share-row">
+      <select id="teamShareUser" aria-label="选择队友" required></select>
+      <select id="teamShareMachine" aria-label="共享哪台设备"></select>
+    </div>
+    <div class="team-share-tools" role="group" aria-label="允许使用的工具">
+      <label><input type="checkbox" name="teamProvider" value="gemini" checked><span>Gemini</span></label>
+      <label><input type="checkbox" name="teamProvider" value="codex"><span>Codex</span></label>
+      <label><input type="checkbox" name="teamProvider" value="claude"><span>Claude Code</span></label>
+    </div>
+    <div class="team-share-row">
+      <input id="teamShareLabel" maxlength="28" placeholder="对方看到的设备名称（可选）" autocomplete="off">
+      <button id="teamShareAdd" class="primary" type="submit">授权共享</button>
+    </div>
+  </form>
+  <p id="teamShareStatus" class="settings-note" role="status"></p>
+  <div id="teamIncomingWrap" class="hidden">
+    <div class="team-incoming-title">已获授权的团队通道</div>
+    <ul id="teamIncomingList" class="relay-list"></ul>
+  </div>
 </section><section id="pushSettings" class="relay-settings cli-only" aria-labelledby="pushTitle"><h3 id="pushTitle">手机通知</h3><p class="relay-hint">AI 等你批准、任务跑完时，这台设备会收到通知，点一下就打开那条会话。</p><div class="push-row"><span id="pushStatus" class="push-status" role="status">未开启</span><button id="pushToggle" class="primary" type="button">开启通知</button></div></section><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
 <dialog id="accountsDialog" tabindex="-1" aria-labelledby="accountsTitle">
   <div class="settings-head"><h2 id="accountsTitle">账号与订阅 <span class="account-experiment">实验</span></h2><button id="accountsClose" class="secondary" type="button" aria-label="关闭账号与订阅">关闭</button></div>
@@ -3426,7 +3456,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   $('machineNameForm').onsubmit=event=>{event.preventDefault();void saveMachineName(false)};
   $('machineNameReset').onclick=()=>void saveMachineName(true);
-  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;for(const input of $('settingsDialog').querySelectorAll('input[name="runningSend"]'))input.checked=input.value===runningSend();const mode=sendMode();for(const input of $('settingsDialog').querySelectorAll('input[name="sendMode"]'))input.checked=input.value===mode;for(const input of $('settingsDialog').querySelectorAll('input[name="fastDelivery"]'))input.checked=input.value===fastDelivery();$('fastDeliveryOptions').classList.toggle('hidden',mode!=='fast');$('runningSendOptions').classList.toggle('hidden',mode!=='fast');$('settingsDialog').showModal();$('settingsDialog').focus({preventScroll:true});renderMachineNames(currentMachine,true);refreshLoginState();relayStatus('');void loadRelays();void renderPush()};
+  $('settingsButton').onclick=()=>{const current=document.documentElement.dataset.themeSetting||'gemini-light';for(const input of $('settingsDialog').querySelectorAll('input[name="theme"]'))input.checked=input.value===current;for(const input of $('settingsDialog').querySelectorAll('input[name="runningSend"]'))input.checked=input.value===runningSend();const mode=sendMode();for(const input of $('settingsDialog').querySelectorAll('input[name="sendMode"]'))input.checked=input.value===mode;for(const input of $('settingsDialog').querySelectorAll('input[name="fastDelivery"]'))input.checked=input.value===fastDelivery();$('fastDeliveryOptions').classList.toggle('hidden',mode!=='fast');$('runningSendOptions').classList.toggle('hidden',mode!=='fast');$('settingsDialog').showModal();$('settingsDialog').focus({preventScroll:true});renderMachineNames(currentMachine,true);refreshLoginState();relayStatus('');teamShareStatus('');void loadTeamShares();void loadRelays();void renderPush()};
   async function refreshLoginState(){
     try{const session=await api('/api/auth/session');$('signOut').hidden=!session.remembered}catch{}
   }
@@ -3530,9 +3560,67 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
     navigator.serviceWorker.addEventListener('message',event=>{if(event.data?.type==='open-thread')void openFromNotification(event.data.thread,event.data.machine)});
   }
+  // 团队共享（Team）：由设备主人自主授权给指定队友，对方会话只出现在对方列表，宿主机彻底不显示。
+  function teamShareStatus(text,kind=''){$('teamShareStatus').textContent=text;$('teamShareStatus').dataset.kind=kind}
+  function renderTeamShares(data){
+    const users=data?.users||[],myMachines=data?.my_machines||[],outgoing=data?.outgoing||[],incoming=data?.incoming||[];
+    const userSel=$('teamShareUser'),machSel=$('teamShareMachine'),prevUser=userSel.value,prevMach=machSel.value;
+    userSel.replaceChildren(...(users.length?users.map(u=>new Option(u.label,u.id)):[new Option('暂无其他用户','')]));
+    if(users.some(u=>u.id===prevUser))userSel.value=prevUser;
+    machSel.replaceChildren(...myMachines.map(m=>new Option(m.label,m.id)));
+    machSel.hidden=myMachines.length<2;
+    if(myMachines.some(m=>m.id===prevMach))machSel.value=prevMach;
+    const canShare=myMachines.length>0&&users.length>0;
+    $('teamShareForm').classList.toggle('hidden',!canShare);
+    $('teamShareList').replaceChildren(...(outgoing.length?outgoing:[null]).map(item=>{
+      const li=document.createElement('li');
+      if(!item){li.className='relay-empty';li.textContent=myMachines.length?'暂未向队友共享任何通道':'当前账号未绑定本机设备，无法对外共享';return li}
+      const text=document.createElement('span'),name=document.createElement('span'),meta=document.createElement('span'),btn=document.createElement('button');
+      text.className='relay-text';name.className='relay-name';meta.className='relay-meta';
+      name.textContent=item.guest_user+' · '+(item.providers||[]).map(p=>providerNames[p]||p).join(' / ');
+      meta.textContent=(item.host_machine_label||item.host_machine)+' · 显示名「'+item.label+'」'+(item.thread_count?' · '+item.thread_count+' 条会话':'');
+      btn.type='button';btn.className='secondary';btn.textContent='收回授权';
+      btn.onclick=async()=>{
+        if(!confirm('收回「'+item.guest_user+'」的共享授权？对方将立即无法继续访问。'))return;
+        btn.disabled=true;teamShareStatus('');
+        try{
+          const next=await api('/api/team/shares/'+encodeURIComponent(item.id)+'/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+          renderTeamShares(next);teamShareStatus('已收回 '+item.guest_user+' 的共享授权');
+        }catch(error){teamShareStatus('收回失败：'+error.message,'error');btn.disabled=false}
+      };
+      text.append(name,meta);li.append(text,btn);return li;
+    }));
+    $('teamIncomingWrap').classList.toggle('hidden',!incoming.length);
+    $('teamIncomingList').replaceChildren(...incoming.map(item=>{
+      const li=document.createElement('li'),text=document.createElement('span'),name=document.createElement('span'),meta=document.createElement('span');
+      text.className='relay-text';name.className='relay-name';meta.className='relay-meta';
+      name.textContent=item.label;
+      meta.textContent='来自 '+item.host_user+' · '+(item.providers||[]).map(p=>providerNames[p]||p).join(' / ');
+      text.append(name,meta);li.append(text);return li;
+    }));
+  }
+  async function loadTeamShares(){
+    try{const data=await api('/api/team/shares');renderTeamShares(data)}
+    catch(error){teamShareStatus('读取团队共享配置失败：'+error.message,'error')}
+  }
+  $('teamShareForm').onsubmit=async event=>{
+    event.preventDefault();
+    const guest_user=$('teamShareUser').value,host_machine=$('teamShareMachine').value,label=$('teamShareLabel').value.trim();
+    const providers=[...$('teamShareForm').querySelectorAll('input[name="teamProvider"]:checked')].map(el=>el.value);
+    if(!guest_user){teamShareStatus('请选择队友','error');return}
+    if(!providers.length){teamShareStatus('请至少勾选一个 AI 工具','error');return}
+    const btn=$('teamShareAdd');btn.disabled=true;teamShareStatus('正在保存授权…');
+    try{
+      const data=await api('/api/team/shares',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({guest_user,host_machine,providers,label})});
+      $('teamShareLabel').value='';
+      renderTeamShares(data);
+      teamShareStatus('已授权给 '+guest_user+'（对方刷新页面后即可在设备栏看到共享通道）');
+    }catch(error){teamShareStatus(error.message||'授权失败','error')}
+    finally{btn.disabled=false}
+  };
   // 内网设备: machines only one of the user's computers reaches. That computer's bridge keeps an SSH forward and the
   // device's token; the cloud then lists the device in the machine switch as "<computer>/<device>".
-  const relayHosts=()=>(machines.length?machines:[{id:'',label:machineLabel()||'这台电脑'}]).filter(m=>!m.id.includes('/'));
+  const relayHosts=()=>(machines.length?machines:[{id:'',label:machineLabel()||'这台电脑'}]).filter(m=>!m.id.includes('/')&&!m.shared);
   function relayStatus(text,kind=''){$('relayStatus').textContent=text;$('relayStatus').dataset.kind=kind}
   async function loadRelays(){
     if(!cliMode())return;
