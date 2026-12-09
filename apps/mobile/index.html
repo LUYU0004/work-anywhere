@@ -782,7 +782,7 @@ html[data-theme="gemini-dark"] .composer{position:relative;background:rgba(15,22
 html[data-theme="gemini-dark"] .composer::before{content:"";position:absolute;top:-4px;right:37px;transform:translateX(50%);width:30px;height:41px;background:url('/assets/owl-hang.png') center top/contain no-repeat;pointer-events:none;z-index:2;opacity:.92;filter:drop-shadow(0 3px 8px rgba(176,208,255,.16))}
 html[data-theme="gemini-dark"] #reply,html[data-theme="gemini-dark"] #quickReply{padding-right:64px}
 html[data-theme="gemini-dark"] #queuedInstructions:not(.hidden)+.composer::before{display:none}
-@media(max-width:700px){html[data-theme="gemini-dark"] .owl-forest{height:285px}html[data-theme="gemini-dark"] .composer::before{top:-4px;right:37px;transform:translateX(50%);width:28px;height:38px}html[data-theme="gemini-dark"] #reply,html[data-theme="gemini-dark"] #quickReply{padding-right:58px}}
+@media(max-width:700px){html[data-theme="gemini-dark"] .owl-forest{height:300px}html[data-theme="gemini-dark"] .composer::before{top:-4px;right:37px;transform:translateX(50%);width:28px;height:38px}html[data-theme="gemini-dark"] #reply,html[data-theme="gemini-dark"] #quickReply{padding-right:58px}}
 html[data-theme="gemini-dark"] .composer:focus-within{border-color:rgba(242,207,117,.58);box-shadow:0 8px 28px rgba(0,0,0,.46),0 0 0 2px rgba(242,207,117,.18)}
 html[data-theme="gemini-dark"] .compose-actions #send,html[data-theme="gemini-dark"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#f5dc93,#dfb24f);color:#131a26;font-weight:700;border:0;box-shadow:0 4px 14px rgba(242,207,117,.26)}
 html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{box-shadow:0 6px 18px rgba(242,207,117,.38)}
@@ -1131,8 +1131,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   <svg class="owl-sky" viewBox="0 0 1200 500" preserveAspectRatio="xMaxYMin slice" fill="none">
     <defs>
       <radialGradient id="owlMoonGlow" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stop-color="#fff4cc" stop-opacity=".46"/>
-        <stop offset="45%" stop-color="#f5df9c" stop-opacity=".14"/>
+        <stop offset="0%" stop-color="#fff4cc" stop-opacity=".44"/>
+        <stop offset="42%" stop-color="#f5df9c" stop-opacity=".14"/>
         <stop offset="100%" stop-color="#f5df9c" stop-opacity="0"/>
       </radialGradient>
       <radialGradient id="owlMoonDisc" cx="38%" cy="34%" r="65%">
@@ -1140,74 +1140,114 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         <stop offset="72%" stop-color="#f5df9c"/>
         <stop offset="100%" stop-color="#d8be7c"/>
       </radialGradient>
+      <linearGradient id="owlMistBand" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#9ec4e6" stop-opacity="0"/>
+        <stop offset="35%" stop-color="#9ec4e6" stop-opacity=".09"/>
+        <stop offset="70%" stop-color="#c4ddf4" stop-opacity=".12"/>
+        <stop offset="100%" stop-color="#9ec4e6" stop-opacity="0"/>
+      </linearGradient>
     </defs>
-    <circle cx="1054" cy="112" r="142" fill="url(#owlMoonGlow)"/>
-    <circle cx="1054" cy="112" r="44" fill="url(#owlMoonDisc)"/>
-    <circle cx="1040" cy="100" r="8" fill="#dfc482" opacity=".38"/>
-    <circle cx="1068" cy="126" r="11" fill="#d5b874" opacity=".32"/>
-    <circle cx="1070" cy="96" r="5" fill="#dfc482" opacity=".3"/>
+    <circle cx="1048" cy="112" r="154" fill="url(#owlMoonGlow)"/>
+    <circle cx="1048" cy="112" r="68" fill="#f5df9c" opacity=".06"/>
+    <circle cx="1048" cy="112" r="44" fill="url(#owlMoonDisc)"/>
+    <circle cx="1034" cy="100" r="8" fill="#dfc482" opacity=".36"/>
+    <circle cx="1062" cy="126" r="11" fill="#d5b874" opacity=".3"/>
+    <circle cx="1064" cy="96" r="5" fill="#dfc482" opacity=".28"/>
+    <path d="M580 144C690 132 820 134 940 146C1020 154 1110 146 1190 136C1130 162 1010 166 890 162C770 158 660 164 580 144Z" fill="url(#owlMistBand)"/>
     <g fill="#e8f1ff">
       <circle cx="140" cy="72" r="1.4" opacity=".55"/><circle cx="248" cy="128" r="1.1" opacity=".4"/>
       <circle cx="380" cy="58" r="1.6" opacity=".6"/><circle cx="496" cy="144" r="1.2" opacity=".45"/>
       <circle cx="622" cy="82" r="1.5" opacity=".55"/><circle cx="744" cy="166" r="1.1" opacity=".4"/>
       <circle cx="836" cy="64" r="1.7" opacity=".68"/><circle cx="918" cy="148" r="1.2" opacity=".48"/>
-      <circle cx="956" cy="54" r="1.3" opacity=".52"/><circle cx="1148" cy="74" r="1.4" opacity=".56"/>
-      <circle cx="1132" cy="212" r="1.2" opacity=".42"/><circle cx="786" cy="224" r="1" opacity=".35"/>
+      <circle cx="956" cy="54" r="1.3" opacity=".52"/><circle cx="1144" cy="74" r="1.4" opacity=".56"/>
+      <circle cx="1128" cy="212" r="1.2" opacity=".42"/><circle cx="786" cy="224" r="1" opacity=".35"/>
       <circle cx="564" cy="210" r="1.1" opacity=".36"/><circle cx="312" cy="196" r="1.2" opacity=".38"/>
       <path d="M884 86l2.4 6.2 6.2 2.4-6.2 2.4-2.4 6.2-2.4-6.2-6.2-2.4 6.2-2.4Z" fill="#fff4cf" opacity=".62"/>
       <path d="M446 92l1.8 4.6 4.6 1.8-4.6 1.8-1.8 4.6-1.8-4.6-4.6-1.8 4.6-1.8Z" fill="#d8ecff" opacity=".48"/>
     </g>
-    <g transform="translate(822 184) rotate(-17) scale(.92)" opacity=".88">
-      <g fill="#f9e3a2">
-        <circle cx="-40" cy="40" r="1.1" opacity=".2"/><circle cx="-26" cy="36" r="1.4" opacity=".32"/>
-        <circle cx="-14" cy="42" r="1.2" opacity=".42"/><circle cx="-4" cy="34" r="1.7" opacity=".52"/>
-      </g>
-      <g fill="#1a2c47" stroke="#9ec4e6" stroke-opacity=".35" stroke-width=".9" stroke-linejoin="round">
-        <path d="M8 38C8 29 15 26 24 27L44 29C50 30 53 34 50 40H12Z"/>
-        <path d="M11 29C9 19 20 16 25 22L24 30Z"/>
-        <path d="M24 29C25 20 35 20 37 29Z"/>
-        <circle cx="31.5" cy="17.5" r="4.2"/>
-        <path d="M27 15C28 9 21 8 17.5 11.5C22 12 26 14 34 14Z"/>
-      </g>
-      <circle cx="17" cy="11.5" r="1.8" fill="#f5e3b0" opacity=".85"/>
-      <path d="M4 44C14 48 44 48 55 42C58 40 59 37 56 36" stroke="#c8ddf2" stroke-opacity=".55" stroke-width="1.8" stroke-linecap="round"/>
-      <path d="M16 40V45M40 40V45" stroke="#c8ddf2" stroke-opacity=".45" stroke-width="1.4" stroke-linecap="round"/>
-      <path d="M36 24Q64 28 92 22Q120 26 144 19" stroke="#f5df9c" stroke-opacity=".42" stroke-width="1.1" stroke-linecap="round"/>
-      <g transform="translate(86 6)">
-        <path d="M0 24C6 18 21 18 27 22C29 24 26 29 18 29L6 28Z" fill="#1a2c47" stroke="#9ec4e6" stroke-opacity=".35" stroke-width=".8"/>
-        <path d="M22 20L28 11L34 12C36 13 35 16 32 16L27 16L25 23Z" fill="#1a2c47" stroke="#9ec4e6" stroke-opacity=".35" stroke-width=".8"/>
-        <path d="M28 11L25 4M27 8L22 6M30 11L31 4M30 7L34 5M24 27L31 34M21 27L26 36M6 27L-2 34M9 27L3 36M1 22L-3 19" stroke="#9ec4e6" stroke-opacity=".5" stroke-width="1.3" stroke-linecap="round"/>
-      </g>
-      <g transform="translate(136 0)">
-        <path d="M0 24C6 18 21 18 27 22C29 24 26 29 18 29L6 28Z" fill="#1a2c47" stroke="#9ec4e6" stroke-opacity=".38" stroke-width=".8"/>
-        <path d="M22 20L28 11L34 12C36 13 35 16 32 16L27 16L25 23Z" fill="#1a2c47" stroke="#9ec4e6" stroke-opacity=".38" stroke-width=".8"/>
-        <path d="M28 11L25 4M27 8L22 6M30 11L31 4M30 7L34 5M24 27L31 34M21 27L26 36M6 27L-2 34M9 27L3 36M1 22L-3 19" stroke="#9ec4e6" stroke-opacity=".55" stroke-width="1.3" stroke-linecap="round"/>
-        <circle cx="35.5" cy="13.5" r="1.5" fill="#f29b68"/>
-      </g>
-    </g>
   </svg>
-  <svg class="owl-forest" viewBox="0 0 1440 340" preserveAspectRatio="xMidYMax slice" fill="none">
-    <path d="M0 198Q260 132 560 174T1120 136T1440 162V340H0Z" fill="#1b314e" opacity=".68"/>
-    <path d="M0 226Q320 198 680 176T1440 132V340H0Z" fill="#152842" opacity=".88"/>
-    <g fill="#0e1e34">
-      <path d="M74 218L94 168L114 218Z M80 186L94 148L108 186Z"/>
-      <path d="M180 212L198 166L216 212Z M185 182L198 148L211 182Z"/>
-      <path d="M320 202L342 146L364 202Z M326 168L342 126L358 168Z"/>
-      <path d="M460 194L478 148L496 194Z M465 166L478 132L491 166Z"/>
-      <path d="M590 184L614 122L638 184Z M597 148L614 104L631 148Z"/>
-      <path d="M652 180L670 134L688 180Z M657 152L670 118L683 152Z"/>
-      <path d="M726 174L752 108L778 174Z M734 134L752 88L770 134Z"/>
-      <path d="M792 170L810 124L828 170Z M797 142L810 108L823 142Z"/>
-      <path d="M858 166L882 104L906 166Z M865 128L882 86L899 128Z"/>
-      <path d="M936 160L958 106L980 160Z M942 128L958 90L974 128Z"/>
-      <path d="M1010 156L1036 92L1062 156Z M1018 118L1036 74L1054 118Z"/>
-      <path d="M1082 150L1102 102L1122 150Z M1088 120L1102 84L1116 120Z"/>
-      <path d="M1156 146L1182 84L1208 146Z M1164 108L1182 66L1200 108Z"/>
-      <path d="M1238 142L1260 88L1282 142Z M1244 110L1260 72L1276 110Z"/>
-      <path d="M1320 138L1346 78L1372 138Z M1328 102L1346 60L1364 102Z"/>
+  <svg class="owl-forest" viewBox="0 0 1440 360" preserveAspectRatio="xMidYMax slice" fill="none">
+    <defs>
+      <linearGradient id="owlHillFar" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stop-color="#223b5e" stop-opacity=".76"/>
+        <stop offset="55%" stop-color="#152842" stop-opacity=".86"/>
+        <stop offset="100%" stop-color="#0d1b30" stop-opacity=".95"/>
+      </linearGradient>
+      <linearGradient id="owlHillMain" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stop-color="#1b3252"/>
+        <stop offset="38%" stop-color="#11223a"/>
+        <stop offset="100%" stop-color="#091322"/>
+      </linearGradient>
+      <linearGradient id="owlHillFront" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stop-color="#0d1b30"/>
+        <stop offset="100%" stop-color="#070e1b"/>
+      </linearGradient>
+      <radialGradient id="owlCrestGlow" cx="50%" cy="20%" r="55%">
+        <stop offset="0%" stop-color="#8ab8e6" stop-opacity=".18"/>
+        <stop offset="65%" stop-color="#5d8ec2" stop-opacity=".06"/>
+        <stop offset="100%" stop-color="#5d8ec2" stop-opacity="0"/>
+      </radialGradient>
+      <g id="owlPineA">
+        <path d="M0 -84 C3 -74 9 -64 16 -58 C11 -57 7 -58 5 -59 C10 -48 18 -38 25 -32 C19 -31 14 -32 10 -34 C16 -22 25 -12 31 -6 C21 -4 11 -5 4 -7 V4 H-4 V-7 C-11 -5 -21 -4 -31 -6 C-25 -12 -16 -22 -10 -34 C-14 -32 -19 -31 -25 -32 C-18 -38 -10 -48 -5 -59 C-7 -58 -11 -57 -16 -58 C-9 -64 -3 -74 0 -84 Z"/>
+      </g>
+      <g id="owlPineB">
+        <path d="M0 -72 C2.5 -63 7.5 -55 13 -50 C9 -49 6 -50 4 -51 C8 -42 15 -34 21 -28 C16 -27 11 -28 8 -30 C13 -19 20 -11 25 -5 C17 -3 9 -4 3.5 -6 V4 H-3.5 V-6 C-9 -4 -17 -3 -25 -5 C-20 -11 -13 -19 -8 -30 C-11 -28 -16 -27 -21 -28 C-15 -34 -8 -42 -4 -51 C-6 -50 -9 -49 -13 -50 C-7.5 -55 -2.5 -63 0 -72 Z"/>
+      </g>
+      <g id="owlPineALit">
+        <path d="M0 -84 C3 -74 9 -64 16 -58 C11 -57 7 -58 5 -59 C10 -48 18 -38 25 -32 C19 -31 14 -32 10 -34 C16 -22 25 -12 31 -6 C21 -4 11 -5 4 -7 V4 H-4 V-7 C-11 -5 -21 -4 -31 -6 C-25 -12 -16 -22 -10 -34 C-14 -32 -19 -31 -25 -32 C-18 -38 -10 -48 -5 -59 C-7 -58 -11 -57 -16 -58 C-9 -64 -3 -74 0 -84 Z" fill="#0b182c"/>
+        <path d="M0 -84 C3 -74 9 -64 16 -58 C11 -57 7 -58 5 -59 C10 -48 18 -38 25 -32 C19 -31 14 -32 10 -34 C16 -22 25 -12 31 -6 C21 -4 11 -5 4 -7 L0 -12 Z" fill="#183252" opacity=".55"/>
+      </g>
+      <g id="owlPineBLit">
+        <path d="M0 -72 C2.5 -63 7.5 -55 13 -50 C9 -49 6 -50 4 -51 C8 -42 15 -34 21 -28 C16 -27 11 -28 8 -30 C13 -19 20 -11 25 -5 C17 -3 9 -4 3.5 -6 V4 H-3.5 V-6 C-9 -4 -17 -3 -25 -5 C-20 -11 -13 -19 -8 -30 C-11 -28 -16 -27 -21 -28 C-15 -34 -8 -42 -4 -51 C-6 -50 -9 -49 -13 -50 C-7.5 -55 -2.5 -63 0 -72 Z" fill="#0d1c33"/>
+        <path d="M0 -72 C2.5 -63 7.5 -55 13 -50 C9 -49 6 -50 4 -51 C8 -42 15 -34 21 -28 C16 -27 11 -28 8 -30 C13 -19 20 -11 25 -5 C17 -3 9 -4 3.5 -6 L0 -10 Z" fill="#1d395c" opacity=".52"/>
+      </g>
+    </defs>
+    <ellipse cx="720" cy="210" rx="680" ry="110" fill="url(#owlCrestGlow)"/>
+    <path d="M0 286 Q720 50 1440 286 V360 H0 Z" fill="url(#owlHillFar)"/>
+    <g fill="#152b47" opacity=".82">
+      <use href="#owlPineB" transform="translate(110 260.7) scale(0.72)"/>
+      <use href="#owlPineA" transform="translate(175 243.6) scale(0.85)"/>
+      <use href="#owlPineB" transform="translate(245 227.4) scale(0.68)"/>
+      <use href="#owlPineA" transform="translate(318 212.8) scale(0.92)"/>
+      <use href="#owlPineB" transform="translate(392 200.5) scale(0.76)"/>
+      <use href="#owlPineA" transform="translate(465 190.8) scale(1.02)"/>
+      <use href="#owlPineB" transform="translate(532 184.0) scale(0.84)"/>
+      <use href="#owlPineA" transform="translate(602 179.2) scale(1.12)"/>
+      <use href="#owlPineB" transform="translate(668 176.6) scale(0.90)"/>
+      <use href="#owlPineA" transform="translate(736 176.1) scale(1.16)"/>
+      <use href="#owlPineB" transform="translate(806 177.7) scale(0.94)"/>
+      <use href="#owlPineA" transform="translate(872 181.3) scale(1.08)"/>
+      <use href="#owlPineB" transform="translate(944 187.4) scale(0.82)"/>
+      <use href="#owlPineA" transform="translate(1016 195.9) scale(0.98)"/>
+      <use href="#owlPineB" transform="translate(1092 207.5) scale(0.78)"/>
+      <use href="#owlPineA" transform="translate(1168 221.7) scale(0.90)"/>
+      <use href="#owlPineB" transform="translate(1248 239.5) scale(0.74)"/>
+      <use href="#owlPineA" transform="translate(1325 259.3) scale(0.82)"/>
     </g>
-    <path d="M0 248Q340 214 720 184T1440 144V340H0Z" fill="#0d1c31" opacity=".9"/>
-    <path d="M0 278Q380 250 780 226T1440 198V340H0Z" fill="#08111f" opacity=".96"/>
+    <path d="M0 308 Q720 80 1440 308 V360 H0 Z" fill="url(#owlHillMain)"/>
+    <path d="M0 308 Q720 80 1440 308" stroke="#85b5e2" stroke-opacity=".22" stroke-width="2" fill="none"/>
+    <g>
+      <use href="#owlPineALit" transform="translate(65 298.3) scale(0.78)"/>
+      <use href="#owlPineBLit" transform="translate(148 276.0) scale(0.92)"/>
+      <use href="#owlPineALit" transform="translate(230 256.8) scale(0.80)"/>
+      <use href="#owlPineBLit" transform="translate(305 241.9) scale(1.06)"/>
+      <use href="#owlPineALit" transform="translate(382 229.1) scale(0.86)"/>
+      <use href="#owlPineBLit" transform="translate(448 220.3) scale(1.14)"/>
+      <use href="#owlPineALit" transform="translate(516 213.2) scale(0.96)"/>
+      <use href="#owlPineBLit" transform="translate(574 208.7) scale(1.24)"/>
+      <use href="#owlPineALit" transform="translate(636 205.6) scale(1.04)"/>
+      <use href="#owlPineALit" transform="translate(696 204.1) scale(1.32)"/>
+      <use href="#owlPineBLit" transform="translate(758 204.3) scale(1.18)"/>
+      <use href="#owlPineALit" transform="translate(818 206.1) scale(1.26)"/>
+      <use href="#owlPineBLit" transform="translate(884 209.9) scale(1.02)"/>
+      <use href="#owlPineALit" transform="translate(952 215.8) scale(1.16)"/>
+      <use href="#owlPineBLit" transform="translate(1024 224.3) scale(0.94)"/>
+      <use href="#owlPineALit" transform="translate(1098 235.4) scale(1.06)"/>
+      <use href="#owlPineBLit" transform="translate(1176 249.7) scale(0.86)"/>
+      <use href="#owlPineALit" transform="translate(1260 268.1) scale(0.96)"/>
+      <use href="#owlPineBLit" transform="translate(1355 292.7) scale(0.78)"/>
+    </g>
+    <path d="M0 330 Q720 176 1440 330 V360 H0 Z" fill="url(#owlHillFront)"/>
   </svg>
 </div>
 <div class="shell" id="shell">
