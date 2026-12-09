@@ -1744,6 +1744,17 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     // Safari has no scroll anchoring: remember what is on screen before the first change and put it back afterwards.
     const touch=()=>{if(!changed){changed=true;anchor=stickToBottom||!viewport?null:firstVisibleMessage(box,viewport)}};
     const runs=commandRuns(box),keep=new Set(),running=!!selectedThread&&isRunning(selectedThread);
+    // Only the very last message node of an actively running thread may show "输出中"; clear stale streaming flags on all earlier bubbles.
+    const msgNodes=[...box.children].filter(node=>node.classList.contains('bubble'));
+    const lastMsgNode=msgNodes[msgNodes.length-1]||null;
+    for(const node of msgNodes){
+      if(!node.classList.contains('assistant'))continue;
+      const allowStream=running&&node===lastMsgNode;
+      if(!allowStream&&(node.classList.contains('streaming')||node.dataset.streaming==='1')){
+        touch();delete node.dataset.streaming;
+        updateBubble(node,'assistant',node._rawText||'',node.dataset.phase||'',false);
+      }
+    }
     for(const run of runs){
       const ids=run.map(node=>node.dataset.messageId).filter(Boolean),expanded=ids.some(id=>expandedCommandGroups.has(id));
       if(expanded)for(const id of ids)expandedCommandGroups.add(id);
@@ -2843,7 +2854,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       persistLastThread(selectedThread.id,cached);
       // A saved stream is still being written only while its session runs; a stop seen elsewhere ends it.
       const fragment=document.createDocumentFragment(),running=isRunning(selectedThread);
-      for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming&&running);
+      const lastCachedIdx=cached.messages.length-1;
+      for(let i=0;i<cached.messages.length;i++){const item=cached.messages[i];bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming&&running&&i===lastCachedIdx)}
       $('messages').append(fragment);renderQuestions();scrollToBottom(false);
       // A copy read after the session's last activity already shows the finished turn.
       if(cacheFresh(selectedThread.id)){markViewed(selectedThread.id);queueSync({history:true})}
@@ -2887,6 +2899,13 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       if(unconfirmed.size){
         for(const node of [...$('messages').children])if(unconfirmed.has(node.dataset.messageId))node.remove();
         const cached=threadCache.get(id);if(cached)cached.messages=cached.messages.filter(item=>!unconfirmed.has(item.id));
+      }
+      const runningNow=!older&&Boolean(selectedThread&&isRunning(selectedThread));
+      if(Array.isArray(data.messages)){
+        const lastIdx=data.messages.length-1;
+        for(let i=0;i<data.messages.length;i++){
+          if(data.messages[i].streaming&&(!runningNow||i<lastIdx))data.messages[i]={...data.messages[i],streaming:false};
+        }
       }
       reconcilePending(id,data.messages);
       if(automatic)$('threadProject').textContent=(selectedProject?.name||'Codex')+' · 自动同步中';

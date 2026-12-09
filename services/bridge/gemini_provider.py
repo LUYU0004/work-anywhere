@@ -487,9 +487,9 @@ class GeminiProvider:
         return records
 
     @staticmethod
-    def _normalize_messages(messages: list[dict]) -> list[dict]:
+    def _normalize_messages(messages: list[dict], running: bool = False) -> list[dict]:
         """Ensure historical turns with old ':live' IDs place final_answer AFTER their commands
-        and clear stale streaming flags on finished command bubbles."""
+        and only the very last message of an actively running turn can retain streaming=True."""
         out: list[dict] = []
         n = len(messages)
         i = 0
@@ -514,7 +514,13 @@ class GeminiProvider:
                     continue
             out.append(m)
             i += 1
-        return out
+        last_idx = len(out) - 1
+        cleaned: list[dict] = []
+        for idx, m in enumerate(out):
+            if m.get("streaming") and (not running or idx < last_idx):
+                m = {**m, "streaming": False}
+            cleaned.append(m)
+        return cleaned
 
     def history(self, thread_id: str, cursor: str | None, limit: int = 20) -> dict:
         with self.lock:
@@ -531,11 +537,15 @@ class GeminiProvider:
                 messages = native + own
             else:
                 messages = own
+            is_running = any(
+                j.get("thread_id") == thread_id and j.get("status") == "running"
+                for j in self.state["jobs"].values()
+            )
             for job in self.state["jobs"].values():
                 if job.get("thread_id") == thread_id and job.get("status") == "waiting":
                     messages.append({"id": job["id"] + ":user", "role": "user", "text": job["input_text"]})
                     messages.append({"id": job["id"] + ":waiting", "role": "system", "text": "任务已收到，等待执行"})
-        messages = self._normalize_messages(messages)
+        messages = self._normalize_messages(messages, running=is_running)
         end = len(messages) if not cursor else min(len(messages), int(cursor))
         # Count pagination budget by conversation messages (user/assistant/system), not command steps,
         # so a long run of tool calls never pushes the final answer off the initial page.
@@ -849,6 +859,9 @@ class GeminiProvider:
                         step_msg_id = f"{job['id']}:msg:{step_index}"
                         now_mono = time.monotonic()
                         with self.lock:
+                            for prev in item["messages"]:
+                                if prev.get("streaming") and prev.get("id") != step_msg_id:
+                                    prev["streaming"] = False
                             existing = next((m for m in reversed(item["messages"]) if m.get("id") == step_msg_id), None)
                             if existing:
                                 existing["text"] = combined
@@ -884,6 +897,9 @@ class GeminiProvider:
                         is_streaming = step.get("state") != "DONE"
                         now_mono = time.monotonic()
                         with self.lock:
+                            for prev in item["messages"]:
+                                if prev.get("role") == "assistant" and prev.get("streaming"):
+                                    prev["streaming"] = False
                             existing = next((m for m in reversed(item["messages"]) if m.get("id") == cmd_id), None)
                             if existing:
                                 existing["streaming"] = is_streaming
