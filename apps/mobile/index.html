@@ -719,13 +719,11 @@ html[data-theme="orange"] .shell{position:relative}
 html[data-theme="orange"] .sidebar{background:repeating-linear-gradient(-45deg,transparent 0 7px,rgba(120,96,72,.028) 7px 8px),rgba(238,234,227,.86);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 html[data-theme="orange"] .chat{background:transparent}
 html[data-theme="orange"] .chat-head{background:rgba(250,248,244,.76);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid rgba(170,77,50,.08)}
-html[data-theme="orange"] .composer-wrap{background:transparent;padding-top:34px}
-html[data-theme="orange"] .quick-chat-wrap{padding-top:30px}
+html[data-theme="orange"] .composer-wrap{background:transparent}
 html[data-theme="orange"] .composer{position:relative;border-radius:20px}
-html[data-theme="orange"] .composer::before{content:"";position:absolute;left:50%;bottom:calc(100% - 4px);transform:translateX(-50%);width:104px;height:50px;background:url('/assets/redpanda-lie.png') center bottom/contain no-repeat;pointer-events:none;z-index:2;filter:drop-shadow(0 3px 6px rgba(130,68,42,.12))}
+html[data-theme="orange"] .composer::before{content:"";position:absolute;left:18px;bottom:calc(100% - 4px);width:104px;height:50px;background:url('/assets/redpanda-lie.png') center bottom/contain no-repeat;pointer-events:none;z-index:2;filter:drop-shadow(0 3px 6px rgba(130,68,42,.12))}
 html[data-theme="orange"] #queuedInstructions:not(.hidden)+.composer::before{display:none}
-html[data-theme="orange"] .jump-bottom{bottom:calc(168px + env(safe-area-inset-bottom))}
-@media(max-width:700px){html[data-theme="orange"] .rp-corner{opacity:.38;width:104px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom))}html[data-theme="orange"] .composer-wrap{padding-top:30px}html[data-theme="orange"] .quick-chat-wrap{padding-top:26px}html[data-theme="orange"] .composer::before{width:88px;height:42px;bottom:calc(100% - 4px)}}
+@media(max-width:700px){html[data-theme="orange"] .rp-corner{opacity:.38;width:104px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom))}html[data-theme="orange"] .composer::before{left:14px;width:88px;height:42px;bottom:calc(100% - 4px)}}
 /* Gemini Light: Airy Aurora Minimal (crisp daylight studio with iridescent blue-violet wash). */
 html[data-theme="gemini-light"] .sidebar{background:radial-gradient(circle at 10% 4%,rgba(66,133,244,.11) 0,transparent 46%),linear-gradient(180deg,#eaf1fb 0%,#f1f5fa 55%,#f5f7fb 100%);border-right:1px solid rgba(66,133,244,.09)}
 html[data-theme="gemini-light"] .chat{background:radial-gradient(circle at 88% 8%,rgba(66,133,244,.08) 0,transparent 42%),radial-gradient(circle at 72% 16%,rgba(155,114,203,.07) 0,transparent 38%),radial-gradient(circle at 14% 90%,rgba(217,101,112,.045) 0,transparent 40%),#ffffff}
