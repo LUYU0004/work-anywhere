@@ -753,7 +753,6 @@ html[data-theme="gemini-light"]:where(:not(.cli-mode),.desktop-multi) .compose-a
 html[data-theme="gemini-dark"] .owl-backdrop{display:block;position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 86% 14%,rgba(248,230,176,.16) 0,rgba(148,186,238,.08) 26%,transparent 52%),radial-gradient(circle at 18% 82%,rgba(56,110,168,.14) 0,transparent 46%),linear-gradient(180deg,#080d1a 0%,#0d1629 54%,#122238 86%,#0c1727 100%)}
 html[data-theme="gemini-dark"] .owl-sky{position:absolute;inset:0;width:100%;height:55%;opacity:.92}
 html[data-theme="gemini-dark"] .owl-forest{position:absolute;left:0;right:0;bottom:0;width:100%;height:clamp(180px,30vh,310px);opacity:.95}
-html[data-theme="gemini-dark"] .owl-corner{position:absolute;right:clamp(14px,2.4vw,32px);bottom:clamp(104px,11.5vh,118px);width:clamp(104px,12.5vw,152px);height:auto;opacity:.58;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 6px 18px rgba(176,208,255,.16))}
 html[data-theme="gemini-dark"] .shell{position:relative}
 html[data-theme="gemini-dark"] .sidebar{background:radial-gradient(circle at 12% 4%,rgba(125,180,240,.1) 0,transparent 44%),radial-gradient(circle at 88% 92%,rgba(248,226,166,.07) 0,transparent 44%),rgba(12,18,32,.84);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-right:1px solid rgba(140,180,230,.15)}
 html[data-theme="gemini-dark"] .chat{background:transparent}
@@ -771,9 +770,10 @@ html[data-theme="gemini-dark"] #completedTasks .activity-heading,html[data-theme
 html[data-theme="gemini-dark"] .thread.active{background:linear-gradient(135deg,rgba(0,229,255,.16),rgba(139,92,246,.18));color:#e6fbff;box-shadow:inset 0 0 0 1px rgba(56,232,255,.32),0 0 12px rgba(0,229,255,.1)}
 html[data-theme="gemini-dark"] .bubble.user{border:1px solid rgba(56,232,255,.28)}
 html[data-theme="gemini-dark"] .composer{position:relative;background:rgba(15,22,38,.84);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid rgba(148,188,238,.24);box-shadow:0 8px 28px rgba(0,0,0,.45),0 0 14px rgba(152,196,255,.08)}
-html[data-theme="gemini-dark"] .composer::before{content:"";position:absolute;left:18px;bottom:calc(100% - 4px);width:86px;height:54px;background:url('/assets/owl-perch.png') center bottom/contain no-repeat;pointer-events:none;z-index:2;filter:drop-shadow(0 4px 10px rgba(176,208,255,.18))}
+html[data-theme="gemini-dark"] .composer::before{content:"";position:absolute;top:-6px;right:20px;width:46px;height:63px;background:url('/assets/owl-hang.png') center top/contain no-repeat;pointer-events:none;z-index:2;opacity:.92;filter:drop-shadow(0 4px 10px rgba(176,208,255,.16))}
+html[data-theme="gemini-dark"] #reply,html[data-theme="gemini-dark"] #quickReply{padding-right:76px}
 html[data-theme="gemini-dark"] #queuedInstructions:not(.hidden)+.composer::before{display:none}
-@media(max-width:700px){html[data-theme="gemini-dark"] .owl-corner{opacity:.48;width:96px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom))}html[data-theme="gemini-dark"] .composer::before{left:14px;width:74px;height:47px;bottom:calc(100% - 4px)}}
+@media(max-width:700px){html[data-theme="gemini-dark"] .composer::before{top:-5px;right:16px;width:40px;height:55px}html[data-theme="gemini-dark"] #reply,html[data-theme="gemini-dark"] #quickReply{padding-right:66px}}
 html[data-theme="gemini-dark"] .composer:focus-within{border-color:rgba(56,232,255,.68);box-shadow:0 0 24px rgba(0,229,255,.2),0 0 0 2px rgba(168,85,247,.24)}
 html[data-theme="gemini-dark"] .compose-actions #send,html[data-theme="gemini-dark"] .quick-compose-actions #quickSend{background:linear-gradient(135deg,#00c8ff,#8b5cf6);color:#06111e;font-weight:700;border:0;box-shadow:0 0 16px rgba(0,200,255,.32)}
 html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .compose-actions #send:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .compose-actions #send:hover,html[data-theme="gemini-dark"]:where(:not(.cli-mode),.desktop-multi) .quick-compose-actions #quickSend:hover,html[data-theme="gemini-dark"] :where(body.can-hover) .quick-compose-actions #quickSend:hover{box-shadow:0 0 22px rgba(56,232,255,.48)}
@@ -1169,7 +1169,6 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     <path d="M0 248L24 216L42 240L72 186L96 234L126 202L152 244L194 172L224 234L254 198L282 240L326 162L360 232L394 190L424 238L468 176L500 234L536 204L566 244L612 168L648 232L682 194L714 238L762 174L796 234L834 198L868 242L918 164L954 230L990 186L1024 236L1072 158L1110 228L1148 188L1182 234L1228 166L1266 230L1304 192L1338 236L1386 174L1420 226L1440 208V320H0Z" fill="#0d1b2f" opacity=".78"/>
     <path d="M0 278L36 232L60 264L104 202L134 256L174 218L204 268L252 194L288 260L330 222L366 270L416 206L454 264L498 228L534 274L586 198L624 262L670 226L708 272L760 204L800 266L846 228L884 274L938 192L980 262L1024 220L1064 268L1120 188L1164 258L1210 218L1248 266L1302 196L1346 260L1392 224L1440 258V320H0Z" fill="#08111f" opacity=".94"/>
   </svg>
-  <img class="owl-corner" src="/assets/owl-corner.png" alt="" loading="lazy" decoding="async">
 </div>
 <div class="shell" id="shell">
   <aside class="sidebar">
