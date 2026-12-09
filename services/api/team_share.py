@@ -38,6 +38,37 @@ def effective_project_name(share: dict, guest_user: str) -> str:
     return share.get("project_name") or sandbox_project_name(guest_user)
 
 
+def virtual_team_project_id(share_id: str, provider: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"wa-team-virtual:{share_id}:{provider}"))
+
+
+def is_guest_sandbox_project(project_name: str, sandbox: str) -> bool:
+    if not project_name or not sandbox:
+        return False
+    return project_name == sandbox or project_name.startswith(sandbox + "-")
+
+
+def display_guest_project_name(project_name: str, sandbox: str) -> str:
+    if project_name == sandbox:
+        return "团队工作区"
+    prefix = sandbox + "-"
+    if project_name.startswith(prefix):
+        suffix = project_name[len(prefix):].strip()
+        if suffix:
+            return suffix
+    return "团队工作区"
+
+
+def guest_subproject_name(sandbox: str, requested_name: str) -> str:
+    raw = (requested_name or "").strip()
+    if not raw or len(raw) > 40 or raw in (".", "..") or any(ch in raw for ch in '<>:"/\\|?*'):
+        raise ValueError("项目名称不能包含特殊字符，且长度需在 1-40 字以内")
+    slug = re.sub(r"\s+", "-", raw).strip("-.")
+    if not slug:
+        raise ValueError("请输入有效的项目名称")
+    return f"{sandbox}-{slug}"
+
+
 class TeamShareStore:
     def __init__(self, path: Path | str):
         self.path = Path(path)
@@ -280,7 +311,12 @@ class TeamShareStore:
             return False
         if project_name in hidden_names:
             return True
-        return "wa-team-*" in hidden_names and project_name.startswith("wa-team-")
+        if "wa-team-*" in hidden_names and project_name.startswith("wa-team-"):
+            return True
+        for h in hidden_names:
+            if h and h != "wa-team-*" and project_name.startswith(h + "-"):
+                return True
+        return False
 
     def record_job(self, job_id: str, share: dict, thread_id: str = "", guest_user: str | None = None) -> None:
         if not job_id or not isinstance(job_id, str):

@@ -1317,7 +1317,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     try{
       localStorage.setItem('workanywhere-workspace-provider',data.provider||'codex');
       localStorage.setItem('workanywhere-desktop-ui',data.desktop_ui?'1':'');
-      const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,can_manage_projects:data.can_manage_projects,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
+      const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,can_manage_projects:data.can_manage_projects,can_create_team_project:data.can_create_team_project,shared:data.shared,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
       if(payload.length<=131072)localStorage.setItem(machineKey('workanywhere-swr-projects'),payload);
     }catch{}
   }
@@ -1543,17 +1543,40 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const bar=$('newTool');bar.replaceChildren();
     for(const id of workspaceTools){const button=document.createElement('button');button.type='button';button.dataset.provider=id;button.setAttribute('aria-pressed',String(id===newTool));button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+providerIcons[id]+'</svg>';const label=document.createElement('span');label.textContent=providerNames[id];button.append(label);button.onclick=()=>{if(newTool===id)return;newTool=id;newError('');fillNewDialog()};bar.append(button)}
   }
+  function machineForProvider(provider){
+    const ids=activeMachineIds();
+    const supports=d=>Boolean(d&&(d.providers?.some(p=>p.id===provider&&p.ready)||(!d.providers&&(d.provider||'codex')===provider)));
+    if(supports(machinePayloads.get(currentMachine)?.data))return currentMachine;
+    for(const id of ids)if(supports(machinePayloads.get(id)?.data))return id;
+    return currentMachine;
+  }
+  function newTargetMachine(){
+    const proj=findProjectByOption($('newProject').value);
+    if(proj&&proj._machine!==undefined)return proj._machine;
+    return machineForProvider(newTool||activeProvider);
+  }
+  function syncNewManageProjects(){
+    const mId=newTargetMachine(),d=machinePayloads.get(mId)?.data||{};
+    const canManage=Boolean(d.can_manage_projects),canTeamCreate=Boolean(d.can_create_team_project);
+    $('manageProjects').classList.toggle('hidden',!(canManage||canTeamCreate));
+    $('addProject').classList.toggle('hidden',!canManage);
+    $('createProject').classList.toggle('hidden',!(canManage||canTeamCreate));
+  }
   // Opening the dialog or picking a tool applies the default; a background refresh (keep) leaves the chosen project alone.
   function fillNewDialog(keep=false){
     renderNewTools();
     const list=toolProjects(newTool),label=folderLabels(list),select=$('newProject'),previous=select.value,showDev=activeMachineIds().length>1;
     select.replaceChildren();for(const project of list)select.add(new Option(label(project)+(showDev&&project._machineLabel?' · '+project._machineLabel:''),projectOptionKey(project)));
     const chosen=(keep&&list.find(p=>projectOptionKey(p)===previous))||list.find(p=>p.root&&p.root===newRoot&&(p._machine||'')===currentMachine)||list.find(p=>p.root&&p.root===newRoot)||list[0];if(chosen)select.value=projectOptionKey(chosen);
+    syncNewManageProjects();
     fillNewModels();
   }
   function fillNewModels(){
     const select=$('newModel'),previous=select.value;select.replaceChildren(new Option('默认',''));
-    for(const model of (modelList||[]).filter(m=>m.provider===newTool&&m.id!=='default'))select.add(new Option(model.name,model.id));
+    const mId=newTargetMachine();
+    const list=machineModels.get(mId)||((mId===currentMachine)?modelList:null)||[];
+    if(!machineModels.has(mId))void ensureModelsForMachine(mId).then(()=>{if($('newDialog').open&&newTargetMachine()===mId)fillNewModels()});
+    for(const model of list.filter(m=>m.provider===newTool&&m.id!=='default'))select.add(new Option(model.name,model.id));
     select.value=[...select.options].some(option=>option.value===previous)?previous:'';
     syncSpeed($('newSpeed'),newTool,select.value);
   }
@@ -1588,7 +1611,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     document.documentElement.classList.toggle('desktop-multi',Boolean(primary.desktop_ui));
     setWorkspaceMode(anyMulti?'multi':(primary.provider||'codex'));
     projectDeviceLabel=primary.device||projectDeviceLabel||'';
-    $('manageProjects').classList.toggle('hidden', !primary.can_manage_projects);
+    syncNewManageProjects();
     const bar=$('providerSwitch');bar.classList.remove('hidden');
     if(!providersInitialized&&workspaceTools.length){
       selectedProviders=new Set(workspaceTools);
@@ -2148,6 +2171,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function saveActivity(id=currentMachine){storeActivity(activityStateFor(id),id)}
   const modelPreferences=readActivity('workanywhere-model-drafts');
   let modelList=null,modelRequest=null;
+  const machineModels=new Map(),machineModelReqs=new Map();
   function modelPreference(key){
     const draft=modelPreferences[key],current=findThread(key)?.thread.model;
     if(!draft||typeof draft.model!=='string')return '';
@@ -2218,6 +2242,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     };
   }
   $('newModel').addEventListener('change',()=>syncSpeed($('newSpeed'),newTool,$('newModel').value));
+  $('newProject').addEventListener('change',()=>{syncNewManageProjects();fillNewModels()});
   for(const [buttonId,selectId,menuId,open] of [['threadSpeedButton','threadSpeed','modelMenu',()=>openModelMenu('threadSpeedButton')],['quickSpeedButton','quickSpeed','quickModelMenu',()=>openQuickModelMenu('quickSpeedButton')]]){
     $(buttonId).onclick=()=>{open();$(selectId).focus()};
     new MutationObserver(()=>$(buttonId).setAttribute('aria-expanded',String(!$(menuId).classList.contains('hidden')))).observe($(menuId),{attributes:true,attributeFilter:['class']});
@@ -2225,12 +2250,31 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
 
   function refreshModelPicker(){fillModels($('modelSelect'),modelPreference(selectedThread?.id)||selectedThread?.model||'');syncModelButton();renderPermission();syncQuickModelUI()}
   function modelStatus(text){$('modelStatus').textContent=text;$('modelStatus').classList.toggle('hidden',!text)}
+  function ensureModelsForMachine(mId){
+    if(machineModels.has(mId))return Promise.resolve(machineModels.get(mId));
+    if(machineModelReqs.has(mId))return machineModelReqs.get(mId);
+    const req=api('/api/codex/models',{machine:mId}).then(data=>{
+      if(Array.isArray(data.models)&&data.models.length){
+        machineModels.set(mId,data.models);
+        if(mId===currentMachine){modelList=data.models;modelStatus('')}
+        refreshModelPicker();
+        return data.models;
+      }
+      return [];
+    }).catch(()=>[]).finally(()=>machineModelReqs.delete(mId));
+    machineModelReqs.set(mId,req);
+    return req;
+  }
   function loadModels(){
-    if(modelList)return Promise.resolve();if(modelRequest)return modelRequest;
-    modelRequest=api('/api/codex/models').then(data=>{
-      if(!Array.isArray(data.models)||!data.models.length)throw new Error('模型列表为空');
-      modelList=data.models;refreshModelPicker();modelStatus('');
-    }).catch(error=>{if(!error.stale)modelStatus('可选模型暂时无法读取，点击模型名称重试。')}).finally(()=>modelRequest=null);
+    const ids=activeMachineIds();
+    const missing=ids.filter(id=>!machineModels.has(id));
+    if(modelList&&!missing.length)return Promise.resolve();
+    if(modelRequest)return modelRequest;
+    modelRequest=Promise.allSettled(ids.map(id=>ensureModelsForMachine(id))).then(()=>{
+      modelList=machineModels.get(currentMachine)||machineModels.values().next().value||modelList;
+      if(!modelList?.length)modelStatus('可选模型暂时无法读取，点击模型名称重试。');
+      else{modelStatus('');refreshModelPicker()}
+    }).finally(()=>modelRequest=null);
     return modelRequest;
   }
   $('modelSelect').onchange=()=>{rememberModel(selectedThread?.id,$('modelSelect').value);syncModelButton()};
@@ -2939,7 +2983,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     machineEpoch++;for(const controller of machineRequests)controller.abort();machineRequests.clear();
     currentMachine=id;saveMachineChoice();syncCurrentActivityRef();
     eventStream?.close();eventStream=null;eventThread=null;
-    modelList=null;modelRequest=null;
+    modelList=machineModels.get(id)||null;modelRequest=null;
     usageCheckedAt=0;stopUsageRetry();usageRetries=0;usageSaid='';
     const kept=cliBridge()&&usageByMachine.get(usageSlot(id));
     usageData=kept?kept.data:null;usageFailure=kept?kept.failure:null;
@@ -3079,7 +3123,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
           const st=activityStateFor(id);
           machineNotes.set(id,{running:tagged.reduce((c,p)=>c+p.threads.filter(isRunning).length,0),unread:Object.keys(st.unread).length});
           try{
-            const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,can_manage_projects:data.can_manage_projects,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
+            const payload=JSON.stringify({provider:data.provider,desktop_ui:data.desktop_ui,can_manage_projects:data.can_manage_projects,can_create_team_project:data.can_create_team_project,shared:data.shared,device:data.device,providers:data.providers,projects:data.projects,archived_projects:[...archivedProjects]});
             if(payload.length<=131072)localStorage.setItem(machineKey('workanywhere-swr-projects',id),payload);
           }catch{}
           if(id===currentMachine||!primaryData)primaryData=data;
@@ -3701,14 +3745,15 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function leaveThread(){cancelRewrite();selectedThread=null;sessionStorage.removeItem(machineKey('working996-thread'));const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
   $('newButton').onclick=()=>{if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length||!$('manageProjects').classList.contains('hidden')?'':'电脑尚未连接');fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert('电脑尚未连接');return}refreshNewProjects();const list=visibleProjects().filter(p=>!p.plain_chat);if(list.length)$('newProject').value=list.some(p=>projectOptionKey(p)===projectOptionKey(selectedProject))?projectOptionKey(selectedProject):projectOptionKey(list[0]);configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});$('newDialog').showModal()};
   $('newClear').onclick=()=>{if($('newReview').disabled)return;$('newTask').value='';newError('');$('newTask').focus()};
-  let projectMode='create', directoryPath='', directoryVersion=0;
+  let projectMode='create', directoryPath='', directoryVersion=0, projectTargetMachine='';
   function projectError(message){
     $('projectError').textContent=message;
     $('projectError').classList.toggle('hidden',!message);
   }
   function showProjectPath(){
-    const path=projectMode==='create'?'workspace/'+($('projectName').value.trim()||'项目名'):directoryPath;
-    $('projectPath').textContent='~/'+path;
+    const isShared=Boolean(machinePayloads.get(projectTargetMachine)?.data?.shared);
+    const path=projectMode==='create'?(isShared?'团队工作区/':'~/workspace/')+($('projectName').value.trim()||'项目名'):'~/'+directoryPath;
+    $('projectPath').textContent=path;
   }
   async function browseProjects(path){
     const version=++directoryVersion, list=$('projectDirectories');
@@ -3718,7 +3763,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     projectError('');
     note('正在读取目录…');
     try{
-      const data=await api('/api/codex/project-directories?path='+encodeURIComponent(path));
+      const data=await api('/api/codex/project-directories?path='+encodeURIComponent(path),{machine:projectTargetMachine});
       if(version!==directoryVersion||!$('projectDialog').open)return;
       directoryPath=data.path;
       showProjectPath();
@@ -3744,9 +3789,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   function openProjectDialog(mode){
     projectMode=mode;directoryPath='';directoryVersion++;
+    projectTargetMachine=newTargetMachine();
     const create=mode==='create';
     $('projectTitle').textContent=create?'新建项目':'添加已有项目';
-    $('projectMachine').textContent=machineLabel()||projectDeviceLabel||'当前设备';
+    $('projectMachine').textContent=machineLabel(projectTargetMachine)||projectDeviceLabel||'当前设备';
     $('projectNameField').classList.toggle('hidden',!create);
     $('projectBrowser').classList.toggle('hidden',create);
     $('projectName').value='';$('projectName').required=create;
@@ -3766,17 +3812,17 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('projectForm').onsubmit=async event=>{
     event.preventDefault();
     if($('projectSave').disabled||$('projectFields').disabled)return;
-    const epoch=machineEpoch, create=projectMode==='create';
+    const epoch=machineEpoch, create=projectMode==='create', targetMachine=projectTargetMachine;
     const payload=create?{action:'create',name:$('projectName').value.trim()}:{action:'add',path:directoryPath};
     $('projectFields').disabled=true;
     $('projectSave').textContent=create?'创建中…':'添加中…';
     projectError('');
     try{
-      const result=await api('/api/codex/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const result=await api('/api/codex/projects',{machine:targetMachine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(epoch!==machineEpoch)return;
-      for(const row of result.projects){const tagged={...row,provider:row.provider||'codex',_machine:currentMachine,_machineLabel:machineLabel(currentMachine)||projectDeviceLabel};if(!projects.some(p=>p.id===tagged.id&&(p._machine??currentMachine)===currentMachine))projects.push(tagged);}
+      for(const row of result.projects){const tagged={...row,provider:row.provider||'codex',_machine:targetMachine,_machineLabel:machineLabel(targetMachine)||projectDeviceLabel};if(!projects.some(p=>p.id===tagged.id&&(p._machine??currentMachine)===targetMachine))projects.push(tagged);}
       projectEditRevision++;newRoot=result.root;
-      if(cliMode())fillNewDialog();else{refreshNewProjects();const added=result.projects.find(p=>p.provider==='codex')||result.projects[0];if(added)$('newProject').value=projectOptionKey({_machine:currentMachine,id:added.id})}
+      if(cliMode()){fillNewDialog();const added=result.projects.find(p=>(p.provider||'codex')===newTool)||result.projects[0];if(added)$('newProject').value=projectOptionKey({_machine:targetMachine,id:added.id});syncNewManageProjects();fillNewModels()}else{refreshNewProjects();const added=result.projects.find(p=>p.provider==='codex')||result.projects[0];if(added)$('newProject').value=projectOptionKey({_machine:targetMachine,id:added.id})}
       renderSidebar();newError('');queueSync({projects:true});
       $('projectDialog').close();$('newTask').focus();
     }catch(error){if(epoch===machineEpoch)projectError(error.message)}
@@ -4349,8 +4395,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   const quickModelStorageKey=p=>'workanywhere-quick-model:'+(p||'codex');
   function quickChatError(text){$('quickChatError').textContent=text||'';$('quickChatError').classList.toggle('hidden',!text)}
   function quickScopedModels(){
-    const provider=quickProvider();
-    return (modelList||[]).filter(m=>!m.provider||m.provider===provider);
+    const provider=quickProvider(),mId=machineForProvider(provider);
+    const list=machineModels.get(mId)||modelList||[];
+    if(!machineModels.has(mId))void ensureModelsForMachine(mId);
+    return list.filter(m=>!m.provider||m.provider===provider);
   }
   function quickSelectedModel(){
     const provider=quickProvider(),scoped=quickScopedModels();
@@ -4423,7 +4471,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const text=$('quickReply').value.trim();
     if(!text){$('quickReply').focus();return}
     if(quickChatBusy)return;
-    const provider=quickProvider(),model=quickSelectedModel();
+    const provider=quickProvider(),model=quickSelectedModel(),targetMachine=machineForProvider(provider);
+    if(targetMachine!==undefined&&targetMachine!==currentMachine)activateThreadMachine(targetMachine);
     quickChatError('');quickChatBusy=true;
     $('quickSend').disabled=true;$('quickSend').textContent='发送中…';$('quickClear').disabled=true;$('quickReply').disabled=true;
     try{
