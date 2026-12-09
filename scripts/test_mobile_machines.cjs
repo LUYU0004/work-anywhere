@@ -59,11 +59,13 @@ const lists={
  // Requests for the machine on screen, leaving out the background poll of the other machine's list.
  const screenRequests=other=>codexRequests().filter(r=>!(r.path==='/api/codex/projects'&&r.machine===other));
 
- // A single machine (the admin, or this account before the second machine is added) looks exactly as before.
+ // A single machine (the admin, or this account before the second machine is added): the device bar (the admin's e042f1d
+ // shows it for one machine too, beside his Team share button) holds that machine alone, in place of the status line.
  machines=[{id:'default',label:'default'}];
  let page=await openPage();await page.goto('http://workanywhere.test/');await page.waitForSelector('.project summary');
- assert.equal(await page.locator('#machineSwitch').isVisible(),false,'no switch for one machine');
- assert.equal(await page.locator('#connection').isVisible(),true,'one machine keeps the status line');
+ assert.deepEqual(await page.locator('#machineSwitch button').evaluateAll(list=>list.map(b=>[b.dataset.machine,b.getAttribute('aria-pressed'),b.getAttribute('aria-label')])),
+  [['default','true','217 · 已连接']],'one machine, one button');
+ assert.equal(await page.locator('#connection').isVisible(),false,'the device bar replaces the status line');
  assert.ok(codexRequests().length&&codexRequests().every(r=>r.machine===null),'one machine: requests carry no machine');
  assert.ok((await page.evaluate(()=>window.eventUrls)).every(u=>!u.includes('machine=')));
  await page.close();

@@ -3,8 +3,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 // 新建会话 on the CLI workspace (Jonty, 2026-12-09): the dialog asks for a name only. 创建 creates the session empty on the
 // chosen tool, project and model and opens it with the composer focused; nothing is sent to the agent. The first message
 // from the composer is an ordinary send, and starts the CLI session. Left unnamed, the session is named after that message.
-// The desktop workspace (the admin's page) keeps its 任务内容 dialog: compared with the page before this change (BASE).
-const BASE='01a8c45';
+// The desktop workspace (the admin's page) keeps its 任务内容 dialog: compared with his latest page (BASE; his multi-select
+// 190ee17 names each project option by machine too). Re-pin with ADMIN_LIVE in test_desktop_matches_admin.cjs.
+const BASE='e042f1d';
 const SHOTS='/tmp/wa-newtitle-shots';
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});

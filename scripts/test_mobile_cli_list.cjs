@@ -122,12 +122,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(await topNames(),['work-anywhere','notes','blog']);
  assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-provider')),'gemini','the picked tool is remembered');
 
- // Offline: the status line offers a retry that reloads the list at once.
+ // Offline: the device bar (the admin's e042f1d shows it for one machine too, in place of the status line) offers a retry
+ // that reloads the list at once.
  offline=true;await page.evaluate(()=>loadProjects(false));
- assert.equal(await page.locator('#connection').innerText(),'电脑未连接 · 重试');
+ const device=page.locator('#machineSwitch button');
+ assert.equal(await page.locator('#connection').isVisible(),false,'the device bar replaces the status line');
+ assert.equal(await device.getAttribute('aria-label'),'217 · 离线，点按重试');
  offline=false;const before=listHits;
- await page.click('#connection');
- await page.waitForFunction(()=>document.querySelector('#connection').textContent==='217 已连接',null,{timeout:1500});
+ await device.click();
+ await page.waitForFunction(()=>document.querySelector('#machineSwitch button')?.getAttribute('aria-label')==='217 · 已连接',null,{timeout:1500});
  assert(listHits>before);
 
  assert.deepEqual(errors,[]);
