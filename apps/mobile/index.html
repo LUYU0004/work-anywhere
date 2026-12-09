@@ -334,7 +334,16 @@
     .copy-message svg{width:18px;height:18px}
     :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .copy-message:hover{background:var(--surface-hover);color:var(--ink)}
     .provider-switch{display:flex;gap:4px;margin:0 16px 10px;padding:3px;background:var(--seg-track);border-radius:999px}
+    .machine-row{display:flex;align-items:center;gap:6px;margin:0 16px 10px}
+    .machine-row .machine-switch{flex:1;min-width:0;margin:0}
     .provider-switch.machine-switch{flex-wrap:wrap;border-radius:18px}
+    .machine-share-btn{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;min-height:42px;padding:0;border:0;border-radius:999px;background:var(--seg-track);color:var(--ink-2);transition:background .15s,color .15s}
+    .machine-share-btn svg{width:17px;height:17px}
+    .machine-share-btn.is-sharing{background:var(--accent-soft);color:var(--on-accent-soft)}
+    :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .machine-share-btn:hover{background:var(--surface-hover);color:var(--ink)}
+    .machine-share-badge{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:10px;font-weight:700;line-height:16px;text-align:center}
+    #teamShareDialog{width:min(460px,calc(100vw - 24px))}
+    #teamShareDialog .relay-hint{margin-top:4px}
     .provider-switch button{flex:1 1 auto;min-width:0;border:0;border-radius:999px;padding:8px 6px;background:transparent;color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
     .provider-switch button[aria-pressed="true"]{background:var(--seg-on);color:var(--ink);font-weight:600;box-shadow:var(--shadow-sm),inset 0 0 0 1px var(--line)}
     :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .provider-switch button:not([aria-pressed="true"]):not(:disabled):hover{background:var(--surface-hover);color:var(--ink)}
@@ -363,7 +372,7 @@
     #signOut{width:100%;min-height:44px;margin-top:16px;background:var(--surface)}#signOut[hidden]{display:none}
     #settingsAuthStatus:empty{display:none}
     #settingsDialog{width:min(92vw,440px)}
-    #accountSettings{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;padding:12px 14px;margin:0 0 20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);text-align:left;gap:10px}
+    #accountSettings,#teamShareSettingsBtn{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;padding:12px 14px;margin:0 0 20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);text-align:left;gap:10px}
     #accountSettings strong{font-size:14px;font-weight:600}#accountSettings small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
     #accountsDialog{width:min(92vw,480px)}#accountsDialog .settings-head{margin-bottom:8px}
     .account-experiment{font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 5px;vertical-align:middle}
@@ -1091,7 +1100,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       
     </div>
     <div aria-live="assertive"><button id="sendFailure" class="compose-error send-failure hidden" type="button"></button><div id="archiveFailure" class="compose-error send-failure hidden"></div></div>
-    <div id="machineSwitch" class="provider-switch machine-switch hidden" role="group" aria-label="机器"></div>
+    <div id="machineRow" class="machine-row"><div id="machineSwitch" class="provider-switch machine-switch" role="group" aria-label="设备"></div><button id="teamShareQuick" class="machine-share-btn" type="button" aria-haspopup="dialog" aria-controls="teamShareDialog" title="团队共享（Team）" aria-label="团队共享（Team）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49"/></svg><span id="teamShareBadge" class="machine-share-badge hidden" aria-hidden="true"></span></button></div>
     <div id="providerSwitch" class="provider-switch hidden" role="group" aria-label="AI 工具"></div>
     <div class="search-action-row"><div id="sessionSearchBox" class="session-search"><input id="sessionSearch" type="search" placeholder="搜索会话或项目" aria-label="搜索会话或项目" autocomplete="off" enterkeyhint="search"></div><div class="session-tools"><button id="newButton" class="session-action action-new" type="button" title="新建会话" aria-label="新建会话"></button><button id="refresh" class="session-action action-refresh" type="button" aria-label="刷新会话" title="刷新会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6"/><path d="M4.8 9a7.5 7.5 0 0 1 12.4-3L20 10M4 14l2.8 4A7.5 7.5 0 0 0 19.2 15"/></svg></button></div></div>
     <nav id="projects" class="projects" aria-label="Codex 项目和会话"></nav>
@@ -1154,9 +1163,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     <div class="machine-name-edit"><input id="machineNameInput" maxlength="32" placeholder="例如：训练服务器" autocomplete="off"><button id="machineNameSave" class="primary" type="submit">保存</button></div>
     <div class="machine-name-note"><span id="machineNameStatus" role="status">名称会同步到你的其他设备。</span><button id="machineNameReset" type="button" class="secondary hidden">恢复默认名称</button></div>
   </form>
-</section><section id="teamShareSettings" class="relay-settings" aria-labelledby="teamShareTitle">
-  <h3 id="teamShareTitle">团队共享（Team）</h3>
-  <p class="relay-hint">把你电脑的 AI 通道授权给指定队友使用。对方的会话只出现在对方列表，你这边彻底不显示。</p>
+</section><button id="teamShareSettingsBtn" type="button" aria-haspopup="dialog" aria-controls="teamShareDialog" style="margin-top:16px"><span><strong>团队共享（Team）</strong><small>共享你的设备与 AI 通道给队友，会话隔离不互见</small></span><span aria-hidden="true">›</span></button><section id="pushSettings" class="relay-settings cli-only" aria-labelledby="pushTitle"><h3 id="pushTitle">手机通知</h3><p class="relay-hint">AI 等你批准、任务跑完时，这台设备会收到通知，点一下就打开那条会话。</p><div class="push-row"><span id="pushStatus" class="push-status" role="status">未开启</span><button id="pushToggle" class="primary" type="button">开启通知</button></div></section><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
+<dialog id="teamShareDialog" tabindex="-1" aria-labelledby="teamShareTitle">
+  <div class="settings-head"><h2 id="teamShareTitle">团队共享（Team）</h2><button id="teamShareClose" type="button" aria-label="关闭团队共享"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <p class="relay-hint">把你电脑的 AI 通道授权给所有用户或指定队友使用。对方的会话只出现在对方列表，你这边彻底不显示。</p>
   <ul id="teamShareList" class="relay-list"></ul>
   <form id="teamShareForm" class="team-share-form">
     <div class="team-share-row">
@@ -1178,7 +1188,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     <div class="team-incoming-title">已获授权的团队通道</div>
     <ul id="teamIncomingList" class="relay-list"></ul>
   </div>
-</section><section id="pushSettings" class="relay-settings cli-only" aria-labelledby="pushTitle"><h3 id="pushTitle">手机通知</h3><p class="relay-hint">AI 等你批准、任务跑完时，这台设备会收到通知，点一下就打开那条会话。</p><div class="push-row"><span id="pushStatus" class="push-status" role="status">未开启</span><button id="pushToggle" class="primary" type="button">开启通知</button></div></section><section id="relaySettings" class="relay-settings cli-only" aria-labelledby="relayTitle"><h3 id="relayTitle">内网设备</h3><p class="relay-hint">只有某台电脑能访问的机器（比如实验室内网的服务器）可以经它中转。要求：那台电脑能免密 SSH 登录它，它上面已装好 Work Anywhere 桥接。地址写成 用户名@IP。</p><ul id="relayList" class="relay-list"></ul><form id="relayForm" class="relay-form"><input id="relayLabel" maxlength="20" placeholder="名称，如 130" aria-label="名称" required><input id="relayAddress" placeholder="SSH 地址，如 jianguo@10.96.184.130" aria-label="SSH 地址" autocomplete="off" autocapitalize="off" spellcheck="false" required><select id="relayVia" aria-label="中转电脑"></select><button id="relayAdd" class="primary" type="submit">添加</button></form><p id="relayStatus" class="settings-note" role="status"></p></section><button id="signOut" class="secondary" type="button" hidden>退出登录</button><p id="settingsAuthStatus" class="settings-note" role="alert"></p></dialog>
+</dialog>
 <dialog id="accountsDialog" tabindex="-1" aria-labelledby="accountsTitle">
   <div class="settings-head"><h2 id="accountsTitle">账号与订阅 <span class="account-experiment">实验</span></h2><button id="accountsClose" class="secondary" type="button" aria-label="关闭账号与订阅">关闭</button></div>
   <p class="account-note">查看这台机器上各编程工具的默认登录账号和订阅。</p>
@@ -2063,7 +2073,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // With several machines the status line is hidden and each machine's button shows this state instead.
   let connectionState='';
   function setConnection(text,kind){
-    connectionState=kind;if(multiMachine())renderMachineSwitch();
+    connectionState=kind;renderMachineSwitch();
     const node=$('connection'),retry=cliMode()&&kind==='offline';
     node.textContent=retry?offlineMachineText()+' · 重试':text;node.className='status '+kind+(retry?' retry':'');
     if(retry){node.setAttribute('role','button');node.tabIndex=0}else if(cliMode()){node.removeAttribute('role');node.removeAttribute('tabindex')}
@@ -2991,11 +3001,19 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   }
   async function switchMachine(id){return toggleMachine(id)}
   function renderMachineSwitch(){
-    const bar=$('machineSwitch');bar.classList.toggle('hidden',!multiMachine());$('connection').hidden=multiMachine();
-    bar.replaceChildren(...(multiMachine()?machines:[]).map(machine=>{
-      const selected=selectedMachines.has(machine.id),entry=machinePayloads.get(machine.id),note=machineNotes.get(machine.id);
+    const row=$('machineRow'),bar=$('machineSwitch');
+    const list=multiMachine()?machines:(machines.length?machines:[{id:'',label:projectDeviceLabel||'这台电脑'}]);
+    row.classList.toggle('hidden',!list.length);
+    $('connection').hidden=list.length>0;
+    bar.replaceChildren(...list.map(machine=>{
+      const multi=multiMachine();
+      const selected=!multi||selectedMachines.has(machine.id);
+      const keyId=multi?machine.id:currentMachine;
+      const entry=machinePayloads.get(keyId),note=machineNotes.get(machine.id);
       let state='unknown';
-      if(selected){
+      if(!multi){
+        state=['online','pending','offline'].includes(connectionState)?connectionState:(entry?(entry.offline?'offline':'online'):'pending');
+      }else if(selected){
         if(entry&&!entry.cached)state=entry.offline?'offline':'online';
         else if(projectBusy)state='pending';
         else if(entry?.cached)state='online';
@@ -3004,16 +3022,17 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         state=note?(note.offline?'offline':'online'):'unknown';
       }
       const running=selected&&entry?entry.projects.reduce((c,p)=>c+p.threads.filter(isRunning).length,0):(note?.running||0);
-      const unread=selected?Object.keys(activityStateFor(machine.id).unread).length:(note?.unread||0);
-      const button=document.createElement('button'),dot=document.createElement('span'),parts=[[machine.label,'']];
+      const unread=selected?Object.keys(activityStateFor(keyId).unread).length:(note?.unread||0);
+      const dispLabel=machineLabel(machine.id)||machine.label||projectDeviceLabel||'这台电脑';
+      const button=document.createElement('button'),dot=document.createElement('span'),parts=[[dispLabel,'']];
       if(state==='offline')parts.push(['离线','offline']);
       else{if(running)parts.push(['运行 '+running,'running']);if(unread)parts.push([unread+' 新','unread'])}
       dot.className='machine-dot';dot.dataset.state=state;dot.setAttribute('aria-hidden','true');button.append(dot);
       for(const [index,[text,kind]] of parts.entries()){const span=document.createElement('span');span.textContent=(index?' · ':'')+text;if(kind)span.className=kind;button.append(span)}
       button.type='button';button.dataset.machine=machine.id;button.setAttribute('aria-pressed',String(selected));
-      button.title=parts.map(([text])=>text).join(' · ')+(parts.length>1?'':{online:' · 已连接',pending:' · 正在连接'}[state]||'')+(selected&&selectedMachines.size===1&&state==='offline'?'，点按重试':'（可多选）');
+      button.title=parts.map(([text])=>text).join(' · ')+(parts.length>1?'':{online:' · 已连接',pending:' · 正在连接'}[state]||'')+(state==='offline'?'，点按重试':(multi?'（可多选）':''));
       button.setAttribute('aria-label',button.title);
-      button.onclick=()=>void toggleMachine(machine.id);
+      button.onclick=()=>{if(!multi){if(state==='offline')void loadProjects(false);return}void toggleMachine(machine.id)};
       return button;
     }));
   }
@@ -3591,6 +3610,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       };
       text.append(name,meta);li.append(text,btn);return li;
     }));
+    const badge=$('teamShareBadge'),qBtn=$('teamShareQuick');if(badge&&qBtn){badge.textContent=outgoing.length>99?'99+':String(outgoing.length);badge.classList.toggle('hidden',!outgoing.length);qBtn.classList.toggle('is-sharing',outgoing.length>0);qBtn.title=outgoing.length?'团队共享（已授权 '+outgoing.length+' 项）':'团队共享（Team）';qBtn.setAttribute('aria-label',qBtn.title)}
     $('teamIncomingWrap').classList.toggle('hidden',!incoming.length);
     $('teamIncomingList').replaceChildren(...incoming.map(item=>{
       const li=document.createElement('li'),text=document.createElement('span'),name=document.createElement('span'),meta=document.createElement('span');
@@ -3600,10 +3620,20 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       text.append(name,meta);li.append(text);return li;
     }));
   }
-  async function loadTeamShares(){
+  async function loadTeamShares(silent=false){
     try{const data=await api('/api/team/shares');renderTeamShares(data)}
-    catch(error){teamShareStatus('读取团队共享配置失败：'+error.message,'error')}
+    catch(error){if(!silent)teamShareStatus('读取团队共享配置失败：'+error.message,'error')}
   }
+  function openTeamShareDialog(){
+    teamShareStatus('');
+    $('teamShareDialog').showModal();
+    $('teamShareDialog').focus({preventScroll:true});
+    void loadTeamShares();
+  }
+  $('teamShareQuick').onclick=()=>openTeamShareDialog();
+  $('teamShareSettingsBtn').onclick=()=>openTeamShareDialog();
+  $('teamShareClose').onclick=()=>$('teamShareDialog').close();
+  $('teamShareDialog').addEventListener('click',event=>{if(event.target===$('teamShareDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)event.target.close()}});
   $('teamShareForm').onsubmit=async event=>{
     event.preventDefault();
     const guest_user=$('teamShareUser').value,host_machine=$('teamShareMachine').value,label=$('teamShareLabel').value.trim();
@@ -4550,7 +4580,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   // Start in CLI mode when the last answer came from a CLI workspace, even when its list was too large to cache.
   // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
   try{if(localStorage.getItem('workanywhere-desktop-ui')==='1')document.documentElement.classList.add('desktop-multi');if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
-  renderMachineSwitch();hydrateFromCache();
+  renderMachineSwitch();hydrateFromCache();void loadTeamShares(true);
   let threadDbLoaded=loadStoredThreads();
   // The reopened session is requested alongside the list instead of after it.
   if(hydratedFromSwr)bootHistory=loadHistory(false,true);
