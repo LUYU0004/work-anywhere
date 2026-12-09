@@ -346,7 +346,6 @@
     .machine-share-btn svg{width:17px;height:17px}
     .machine-share-btn.is-sharing{background:var(--accent-soft);color:var(--on-accent-soft)}
     :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) .machine-share-btn:hover{background:var(--surface-hover);color:var(--ink)}
-    .machine-share-badge{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:10px;font-weight:700;line-height:16px;text-align:center}
     #teamShareDialog{width:min(460px,calc(100vw - 24px))}
     #teamShareDialog .relay-hint{margin-top:4px}
     .provider-switch button{flex:1 1 auto;min-width:0;border:0;border-radius:999px;padding:8px 6px;background:transparent;color:var(--ink-2);font-size:12px;font-weight:500;white-space:nowrap}
@@ -1188,7 +1187,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       
     </div>
     <div aria-live="assertive"><button id="sendFailure" class="compose-error send-failure hidden" type="button"></button><div id="archiveFailure" class="compose-error send-failure hidden"></div></div>
-    <div id="machineRow" class="machine-row"><div id="machineSwitch" class="provider-switch machine-switch" role="group" aria-label="设备"></div><button id="teamShareQuick" class="machine-share-btn" type="button" aria-haspopup="dialog" aria-controls="teamShareDialog" title="团队共享（Team）" aria-label="团队共享（Team）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49"/></svg><span id="teamShareBadge" class="machine-share-badge hidden" aria-hidden="true"></span></button></div>
+    <div id="machineRow" class="machine-row"><div id="machineSwitch" class="provider-switch machine-switch" role="group" aria-label="设备"></div><button id="teamShareQuick" class="machine-share-btn" type="button" aria-haspopup="dialog" aria-controls="teamShareDialog" title="团队共享（Team）" aria-label="团队共享（Team）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49"/></svg></button></div>
     <div id="providerSwitch" class="provider-switch hidden" role="group" aria-label="AI 工具"></div>
     <div class="search-action-row"><div id="sessionSearchBox" class="session-search"><input id="sessionSearch" type="search" placeholder="搜索会话或项目" aria-label="搜索会话或项目" autocomplete="off" enterkeyhint="search"></div><div class="session-tools"><button id="newButton" class="session-action action-new" type="button" title="新建会话" aria-label="新建会话"></button><button id="refresh" class="session-action action-refresh" type="button" aria-label="刷新会话" title="刷新会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6"/><path d="M4.8 9a7.5 7.5 0 0 1 12.4-3L20 10M4 14l2.8 4A7.5 7.5 0 0 0 19.2 15"/></svg></button></div></div>
     <nav id="projects" class="projects" aria-label="Codex 项目和会话"></nav>
@@ -3899,7 +3898,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       };
       text.append(name,meta);li.append(text,btn);return li;
     }));
-    const badge=$('teamShareBadge'),qBtn=$('teamShareQuick');if(badge&&qBtn){badge.textContent=outgoing.length>99?'99+':String(outgoing.length);badge.classList.toggle('hidden',!outgoing.length);qBtn.classList.toggle('is-sharing',outgoing.length>0);qBtn.title=outgoing.length?'团队共享（已授权 '+outgoing.length+' 项）':'团队共享（Team）';qBtn.setAttribute('aria-label',qBtn.title)}
+    const qBtn=$('teamShareQuick');if(qBtn){qBtn.classList.toggle('is-sharing',outgoing.length>0);qBtn.title=outgoing.length?'团队共享（已授权 '+outgoing.length+' 项）':'团队共享（Team）';qBtn.setAttribute('aria-label',qBtn.title)}
     $('teamIncomingWrap').classList.toggle('hidden',!incoming.length);
     $('teamIncomingList').replaceChildren(...incoming.map(item=>{
       const li=document.createElement('li'),text=document.createElement('span'),name=document.createElement('span'),meta=document.createElement('span');
