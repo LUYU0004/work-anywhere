@@ -254,6 +254,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const newStart = Date.now();
     while (!sseClients.has(createdThreadId) && Date.now() - newStart < 3000) await new Promise(r => setTimeout(r, 20));
     assert(sseClients.has(createdThreadId), 'new thread must immediately subscribe SSE to returned thread_id');
+    // The new session is idle (nothing runs until its first message), and since 7aed174 an idle session's stream is drawn as
+    // finished, so a delta must not race the session's first history read, which redraws the conversation.
+    await page.waitForFunction(id => selectedThread?.id === id && !historyBusy, createdThreadId);
     pushSSE(createdThreadId, 'stream', { op: 'delta', thread_id: createdThreadId, id: 'new-msg-1', role: 'assistant', phase: '', delta: '首屏即时流式输出' });
     await page.waitForFunction(() => document.querySelector('[data-message-id="new-msg-1"]')?.textContent.includes('首屏即时流式输出'));
 
