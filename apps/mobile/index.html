@@ -1121,7 +1121,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     if(!id||!entry||selectedThread?.id!==id)return;
     try{
       const tail=entry.messages.slice(-12).map(m=>({id:m.id,role:m.role,phase:m.phase,text:m.pending?m.text:(m.text||'').slice(0,8000),...(m.pending?{pending:true}:{})}));
-      const payload=JSON.stringify({id,nextCursor:entry.nextCursor,messages:tail});
+      const project=selectedProject&&{id:selectedProject.id,name:selectedProject.name,root:selectedProject.root,provider:selectedProject.provider};
+      const payload=JSON.stringify({id,project,thread:selectedThread,nextCursor:entry.nextCursor,messages:tail});
       if(payload.length<=65536)localStorage.setItem(machineKey('workanywhere-swr-thread'),payload);
     }catch{}
   }
@@ -2536,13 +2537,21 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function hydrateFromCache(){
     try{
       const savedProj=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-projects'))||'null');
-      if(!savedProj||!Array.isArray(savedProj.projects)||!savedProj.projects.length)return;
       const savedThread=JSON.parse(localStorage.getItem(machineKey('workanywhere-swr-thread'))||'null');
       if(savedThread?.id&&Array.isArray(savedThread.messages))threadCache.set(savedThread.id,{messages:savedThread.messages,nextCursor:savedThread.nextCursor||null});
-      projects=savedProj.projects;applyArchived(savedProj.archived_projects);
-      configureWorkspace(savedProj);
-      const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(remembered);
-      if(found){selectedProject=found.project;selectedThread=found.thread}
+      if(Array.isArray(savedProj?.projects)){
+        projects=savedProj.projects;applyArchived(savedProj.archived_projects);configureWorkspace(savedProj);
+      }
+      const remembered=sessionStorage.getItem(machineKey('working996-thread'));
+      // A large workspace may have no cached list, or a list from before this session existed.
+      if(remembered&&savedThread?.id===remembered&&savedThread.thread?.id===remembered&&savedThread.project?.id&&!findThread(remembered)){
+        const project=projects.find(p=>p.id===savedThread.project.id);
+        if(project)project.threads.push(savedThread.thread);
+        else projects.push({...savedThread.project,threads:[savedThread.thread]});
+      }
+      if(!projects.length)return;
+      const found=findThread(remembered);
+      if(found){selectedProject=found.project;selectedThread=found.thread;configureProvider({provider:found.thread.provider||found.project.provider||workspaceProvider})}
       renderSidebar();refreshNewProjects();renderActivity();refreshModelPicker();
       if(found){
         hydratedFromSwr=true;
@@ -2711,6 +2720,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     historyCursor=cached?.nextCursor||null;
     $('older').classList.toggle('hidden',!historyCursor);
     if(cached){
+      // A prefetched session can be reopened before its next history response.
+      persistLastThread(selectedThread.id,cached);
       // A saved stream is still being written only while its session runs; a stop seen elsewhere ends it.
       const fragment=document.createDocumentFragment(),running=isRunning(selectedThread);
       for(const item of cached.messages)bubble(bubbleRole(item.role),item.text,fragment,item.id,item.phase,!!item.streaming&&running);
@@ -3708,15 +3719,6 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }
     queueSync({history:true,projects:true});
   }
-  // Start in CLI mode when the last answer came from a CLI workspace, even when its list was too large to cache.
-  // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
-  try{if(localStorage.getItem('workanywhere-desktop-ui')==='1')document.documentElement.classList.add('desktop-multi');if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
-  renderMachineSwitch();hydrateFromCache();
-  let threadDbLoaded=loadStoredThreads();
-  // The reopened session is requested alongside the list instead of after it.
-  if(hydratedFromSwr)bootHistory=loadHistory(false,true);
-  const notified=typeof location==='undefined'?new Map():new URLSearchParams(location.search);if(notified.has('thread'))history.replaceState(null,'','/');
-  loadProjects().then(()=>{void pollOtherMachines();void openFromNotification(notified.get('thread'),notified.get('machine'));if(cliBridge())pushSubscription().then(subscription=>subscription&&api('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:subscription.toJSON()})})).catch(()=>{});const saved=sessionStorage.getItem('working996-job');if(saved&&/^[0-9a-f]{32}$/.test(saved)){jobId=saved;jobIsNew=sessionStorage.getItem('working996-job-new')==='true';jobThreadId=sessionStorage.getItem('working996-job-thread')||null;jobProjectId=sessionStorage.getItem('working996-job-project')||null;if(jobIsNew){$('shell').classList.add('chat-open');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent='正在恢复进度';$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden')}pollJob().then(()=>{if(jobId)queueSync({jobs:true})})}});
   let eventStream=null,eventThread=null,syncTimer=null,retryTimer=null,streamNeedCatchup=false,lastEventAt=Date.now();
   const dirty={projects:false,history:false,jobs:false};
   const retryChanges={};
@@ -3907,8 +3909,6 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('quickSend').onclick=()=>void sendQuickChat();
   $('quickReply').addEventListener('input',()=>{quickChatError('');resizeQuickReply()});
   $('quickReply').addEventListener('keydown',event=>{if(isSendKey(event)){event.preventDefault();if($('quickReply').value.trim())void sendQuickChat()}});
-  syncQuickModelUI();
-  void loadModels();
   // Cross-user forwarding & homepage inbox.
   let inboxMessages=[],inboxUnread=0,activeInboxMsg=null,inboxUsersCache=null;
   function renderInboxBadge(){
@@ -4033,6 +4033,18 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     }catch(error){$('inboxError').textContent='转发到会话失败：'+error.message}
     finally{$('inboxDispatch').disabled=false;$('inboxDispatch').textContent='发送到会话执行'}
   };
+  // Restore the conversation after the controls it renders have initialized.
+  // Start in CLI mode when the last answer came from a CLI workspace, even when its list was too large to cache.
+  // Only the mode and its texts: the tool list is unknown until the bridge answers, so the remembered tool is left alone.
+  try{if(localStorage.getItem('workanywhere-desktop-ui')==='1')document.documentElement.classList.add('desktop-multi');if(localStorage.getItem('workanywhere-workspace-provider')==='multi'){setWorkspaceMode('multi');configureProvider({provider:activeProvider})}}catch{}
+  renderMachineSwitch();hydrateFromCache();
+  let threadDbLoaded=loadStoredThreads();
+  // The reopened session is requested alongside the list instead of after it.
+  if(hydratedFromSwr)bootHistory=loadHistory(false,true);
+  const notified=typeof location==='undefined'?new Map():new URLSearchParams(location.search);if(notified.has('thread'))history.replaceState(null,'','/');
+  loadProjects().then(()=>{void pollOtherMachines();void openFromNotification(notified.get('thread'),notified.get('machine'));if(cliBridge())pushSubscription().then(subscription=>subscription&&api('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:subscription.toJSON()})})).catch(()=>{});const saved=sessionStorage.getItem('working996-job');if(saved&&/^[0-9a-f]{32}$/.test(saved)){jobId=saved;jobIsNew=sessionStorage.getItem('working996-job-new')==='true';jobThreadId=sessionStorage.getItem('working996-job-thread')||null;jobProjectId=sessionStorage.getItem('working996-job-project')||null;if(jobIsNew){$('shell').classList.add('chat-open');$('threadTitle').textContent='新任务执行中';$('threadProject').textContent='正在恢复进度';$('empty').classList.add('hidden');$('composerWrap').classList.add('hidden')}pollJob().then(()=>{if(jobId)queueSync({jobs:true})})}});
+  syncQuickModelUI();
+  void loadModels();
   void loadInbox();
   setInterval(()=>{if(!document.hidden)void loadInbox()},25000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void loadInbox()});
