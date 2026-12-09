@@ -47,7 +47,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 
  // Reply to an idle session: no dialog, queued, confirmed, with the session's model.
  assert.equal(await page.locator('#send').innerText(),'发送');
- assert.equal(await page.locator('#clear').isVisible(),false,'the CLI composer has no clear button');
+ // 清空 is in the CLI composer too since the admin's c02a7db (2026-12-08); it empties the box and sends nothing.
+ assert.equal(await page.locator('#clear').isVisible(),true,'the CLI composer has the clear button');
+ await page.fill('#reply','草稿');await page.click('#clear');
+ assert.deepEqual([await page.inputValue('#reply'),posts.length],['',0],'清空 empties the box without sending');
  assert.equal(await page.locator('#jobStatus').innerText(),'Enter 发送，Shift+Enter 换行。');
  await page.fill('#reply','把测试也跑一遍');await page.click('#send');
  await page.waitForFunction(()=>[...document.querySelectorAll('#messages .bubble.user')].some(n=>n.textContent.includes('把测试也跑一遍')));

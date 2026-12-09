@@ -415,17 +415,15 @@ async function withoutIndexedDb(browser){
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
-  await switchingBack(browser);
-  await reopening(browser);
-  await reopeningWithLargeList(browser);
-  await reopeningLongHistory(browser);
-  await localCache(browser);
-  await withoutIndexedDb(browser);
-  await hangingIndexedDb(browser);
-  await backgroundPrefetch(browser);
-  await twoMachines(browser);
-  await staleCacheGap(browser,'codex');
-  await staleCacheGap(browser,'multi');
+  // Every scenario runs, so a failing one does not hide the others.
+  const failures=[];
+  for(const [name,run] of [['switching back',switchingBack],['reopening',reopening],['reopening with a large list',reopeningWithLargeList],
+   ['reopening a long history',reopeningLongHistory],['local cache',localCache],['without IndexedDB',withoutIndexedDb],
+   ['hanging IndexedDB',hangingIndexedDb],['background prefetch',backgroundPrefetch],['two machines',twoMachines],
+   ['stale cache gap (codex)',b=>staleCacheGap(b,'codex')],['stale cache gap (multi)',b=>staleCacheGap(b,'multi')]]){
+   try{await run(browser)}catch(error){failures.push(name+': '+(error.stack||error));console.error('FAIL '+name+': '+error.message)}
+  }
+  if(failures.length)throw new Error(failures.length+' scenario(s) failed:\n'+failures.join('\n'));
   console.log('PASS: switching back syncs before the stream reconnects and again after; a reload shows the cached chat and syncs new replies before the list arrives, on the selected machine; sessions are kept in IndexedDB (20 at most, under 1 MB, no unconfirmed replies) and deleted on sign-out; running, unread and recent sessions are prefetched 8 per round, 2 at a time, only while visible; with two machines prefetches follow the machine on screen and stop at a switch; an out-of-date copy never shows with turns missing');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

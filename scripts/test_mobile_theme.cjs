@@ -1,6 +1,8 @@
 const fs=require('fs'),assert=require('assert');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/WindowsApps/OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0/app/resources/cua_node/bin/node_modules/playwright');
 // The colour theme is chosen in Settings, applies at once and survives a reload; the themes are fixed, none follows the system.
+// The four are the admin's redesign of 2026-12-08 (cd4aaea, ee9cdef): 晴空极光, 霓虹暗夜, 林间青雾, 琥珀暖橙, each with its own
+// browser-bar colour.
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
  try{
@@ -37,6 +39,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
  await page.click('#settingsClose');
 
  assert.deepEqual(await page.locator('#settingsDialog input[name="theme"]').evaluateAll(list=>list.map(input=>input.value)),['gemini-light','gemini-dark','classic','orange']);
+ assert.deepEqual(await page.locator('#settingsDialog .theme-option').evaluateAll(list=>list.map(label=>label.textContent.trim())),['晴空极光','霓虹暗夜','林间青雾','琥珀暖橙'],'the themes\' names');
  await choose('orange');
  assert.equal(await theme(),'orange');
  assert.equal(await metaColor(),'#eeeae3');
@@ -45,7 +48,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Program Files/Window
 
  await choose('classic');
  assert.equal(await theme(),'classic');
- assert.equal(await token('--accent'),'#2d6a4f','classic uses the established forest green');
+ assert.equal(await metaColor(),'#eaece3');
+ assert.equal(await token('--accent'),'#2d6a4f','classic is the forest green of 林间青雾');
  await page.emulateMedia({colorScheme:'dark'});await page.waitForTimeout(100);
  assert.equal(await theme(),'classic','a fixed theme ignores the system setting');
 

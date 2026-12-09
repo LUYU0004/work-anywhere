@@ -2123,15 +2123,16 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('modelMenu').tabIndex=-1;
   $('modelButton').onclick=$('quota').onclick=$('usage').onclick=()=>modelMenuOpen()?closeModelMenu(true):openModelMenu();
   $('modelBackdrop').onclick=()=>closeModelMenu(true);
-  // 权限 (CLI workspaces): how freely a web turn may act. A session's own choice, else the mode it last ran with, else
-  // the last choice made (for new sessions too). Gemini cannot ask the web, so its sessions always run with full access.
+  // 权限 (CLI workspaces): how freely a web turn may act. An existing session: this browser's choice for it, else the mode
+  // it last ran with, else full access (what the computer assumes); the last choice made is the default for new sessions
+  // only. Gemini cannot ask the web, so its sessions always run with full access.
   const permissionModes=[['full','完全放权','直接执行，不问'],['auto','自动审核','常规操作自动放行，有风险的问你'],['edits','自动接受改文件','改文件不问，跑命令要问'],['ask','每步需批准','写文件、跑命令都先问你']];
   const permissionChoices=readActivity('workanywhere-permissions');
   function permissionTool(){return selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider)}
   function currentPermission(thread=selectedThread){
     if(!cliBridge()||(thread?.provider||permissionTool())==='gemini')return 'full';
     const valid=mode=>permissionModes.some(([id])=>id===mode)?mode:null;
-    return (thread?.id&&(valid(permissionChoices[thread.id])||valid(thread.permission)))||valid(permissionChoices.default)||'full';
+    return (thread?.id?valid(permissionChoices[thread.id])||valid(thread.permission):valid(permissionChoices.default))||'full';
   }
   function choosePermission(mode){
     if(selectedThread)permissionChoices[selectedThread.id]=mode;
@@ -2677,11 +2678,12 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       usageRetries=reading?usageRetries+1:0;if(reading&&cliBridge()&&usageRetries<=8)usageRetry=setTimeout(()=>void loadUsage(true),15000);
     }catch(error){if(!error.stale){usageFailure=error.message||'';usageByMachine.set(machine,{data:usageData,failure:usageFailure});if(cliBridge())showUsageFailure();else $('usage').title='额度暂时无法读取，点击刷新重试'}}finally{usageBusy=false}
   }
-  // CLI workspace: a failed read shows where the quota does. With no reading yet the rings' place says 额度读取失败; old rings stay.
+  // CLI workspace: a failed read shows where the quota does. With no reading yet (no quota items and no 周/5H rings in #usage) the
+  // rings' place says 额度读取失败; old rings stay.
   // The model menu says it with the reason in a line (the tooltips too), and opening the menu reads again at once (openModelMenu).
   // The first read starts before the list says which workspace this is: configureProvider shows a failure that came first.
   function showUsageFailure(){
-    if(!$('quota').querySelector('.quota-item')){usageSaid='';quotaPlaceholder('额度读取失败','额度读取失败，打开模型菜单重新读取')}
+    if(!$('quota').querySelector('.quota-item')&&!$('usage').querySelector('.usage-week')){usageSaid='';quotaPlaceholder('额度读取失败','额度读取失败，打开模型菜单重新读取')}
     const box=$('usageDetail'),line=document.createElement('div'),said='额度暂时无法读取'+(usageFailure?'：'+usageFailure:'');line.className='usage-note';
     line.textContent=(box.querySelector('.usage-row')?'（未能刷新）':'')+said;
     for(const note of box.querySelectorAll('.usage-note'))note.remove();box.append(line);
@@ -2729,6 +2731,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   function adoptMachines(list,active){
     // The cloud lists this login's machines on every project answer; an older cloud lists none (one machine).
     const next=Array.isArray(list)?list.filter(m=>m&&typeof m.id==='string'):[];
+    // The machine that just answered stays, though the list may lack it for a moment (a relayed device after the cloud restarts).
+    if(active&&active===currentMachine&&!next.some(m=>m.id===active)){const kept=machines.find(m=>m.id===active);if(kept)next.push(kept)}
     if(JSON.stringify(next)!==JSON.stringify(machines)){
       machines=next;try{localStorage.setItem('workanywhere-machines',JSON.stringify(next))}catch{}
       if($('settingsDialog').open)renderMachineNames();
@@ -2815,19 +2819,22 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     if(projectBusy||(background&&document.hidden))return;
     void loadUsage(!background);
     projectBusy=true;
-    const editRevision=projectEditRevision,namesVersion=machineNamesVersion;
+    const editRevision=projectEditRevision,namesVersion=machineNamesVersion,epoch=machineEpoch;
     try{
       const data=await api('/api/codex/projects');
       if(editRevision!==projectEditRevision){queueSync({projects:true});return}
-      const next=data.projects||[];if(namesVersion===machineNamesVersion)adoptMachines(data.machines,data.machine);configureWorkspace(data);
+      const next=data.projects||[];if(namesVersion===machineNamesVersion)adoptMachines(data.machines,data.machine);
+      // adoptMachines moved to another machine: this answer is the old machine's, so it is dropped and the new one read.
+      if(epoch!==machineEpoch){queueSync({projects:true});return}
+      configureWorkspace(data);
       applyArchived(data.archived_projects);persistWorkspaceSnapshot(data);
       updateActivity(next);
       // The set of archived groups is part of the fingerprint: another device can archive a group, and a task can empty one.
       // The CLI workspace lists the picked tool's folders, so the fingerprint splits the same groups the sidebar shows.
       const scopedNext=cliMode()?next.filter(p=>p.provider===activeProvider):next;
-      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id],t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
+      const fingerprint=JSON.stringify([next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.status,t.runtime_phase,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id],t.approvals_pending,t.approval_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length]);
       const changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=connectionLabel(data.device);setConnection(machineName?machineName+' 已连接':'电脑已连接','online');
-      const prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0;
+      const prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0,prevApprovals=selectedThread?.approvals_pending||0;
       const remembered=sessionStorage.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
       if(found){
         selectedProject=found.project;selectedThread=found.thread;
@@ -2836,12 +2843,12 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         // ALWAYS sync its messages so a finished turn can never sit unrefreshed on screen.
         if($('shell').classList.contains('chat-open')){
           const nowUpdated=activityTime(found.thread),nowStatus=found.thread.status?.type;
-          if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)){
+          if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)||(found.thread.approvals_pending||0)!==prevApprovals){
             queueSync({history:true});
           }
         }
       }
-      renderActivity();renderGoalCard(selectedThread?.goal||null);refreshModelPicker();
+      renderActivity();renderGoalCard(selectedThread?.goal||null);refreshModelPicker();syncApprovalCards();
       if(changed||!background)renderSidebar();
       else if($('activityDialog').open)renderActivityPopup(true);
       if(!background&&found){if(hydratedFromSwr){hydratedFromSwr=false;startEvents();void loadModels();const early=bootHistory;bootHistory=null;await (early||loadHistory(false,true))}else await showThread(false)}
@@ -2849,7 +2856,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       void prefetchRecent();
     }catch(error){
       if(error.stale)return;
-      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(error.status===404){queueSync({projects:true});return}}
+      if(namesVersion===machineNamesVersion&&Array.isArray(error.data?.machines)){adoptMachines(error.data.machines,error.status===404?null:error.data.machine);if(epoch!==machineEpoch){queueSync({projects:true});return}}
+      // A 404 from the machine still on screen (a relayed device just removed) is retried after a pause, like an offline one.
       // The cloud answers with the archive even while the computer is offline.
       if(error.data?.providers)configureWorkspace(error.data);
       if(applyArchived(error.data?.archived_projects)&&projects.length){persistArchived();redrawArchive()}
@@ -2974,6 +2982,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
           if(index===undefined){cachedById.set(item.id,cached.messages.length);cached.messages.push(item)}
           else cached.messages[index]=item;
         }
+        // A request the latest page no longer lists was answered (here or elsewhere) or its turn stopped or ended: it leaves
+        // the cache, so reopening the session cannot show it again; on screen only an answer given here stays.
+        const latest=new Set(data.messages.map(item=>item.id)),gone=cached.messages.filter(item=>item.role==='approval'&&!latest.has(item.id));
+        if(gone.length){cached.messages=cached.messages.filter(item=>!gone.includes(item));for(const item of gone){const node=existing.get(item.id);if(node&&!node.querySelector('.approval-card.answered'))node.remove()}changed=true}
         cached.updatedAt=listed;cacheThread(id,cached);storeThread(id);renderQuestions();markViewed(id);
         if(changed&&data.messages.some(item=>item.phase==='turn_completed'||item.phase==='turn_failed'||item.phase==='final_answer'))queueSync({projects:true});
         if(changed&&stickToBottom&&nearBottom)scrollToBottom(false);
@@ -3025,7 +3037,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     const entries=[...new Map(visibleThreadEntries().filter(({project,thread})=>!thread.plain_chat&&!project?.plain_chat).map(entry=>[entry.thread.id,entry])).values()];
     entries.sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread));
     const items=entries.filter(({thread},index)=>index<10||isRunning(thread)||hasThreadNotice(thread.id)||formNotices[machineKey('form:'+thread.id)]);
-    const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread)]));
+    const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread),thread.approvals_pending,thread.approval_at]));
     if(onlyTimes&&times===recentTimes)return;
     recentTimes=times;
     $('activityTitle').textContent='近期会话';
@@ -3259,17 +3271,30 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         const registration=await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;
         const {publicKey}=await api('/api/push/key');
         const subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64urlBytes(publicKey)});
-        await api('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:subscription.toJSON()})});
+        // A subscription the cloud refused is dropped here too, so the page never offers 关闭通知 for nothing.
+        try{await api('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:subscription.toJSON()})})}
+        catch(error){await subscription.unsubscribe().catch(()=>{});throw error}
       }
     }catch(error){await renderPush();status.textContent='开启失败：'+error.message;return}
     await renderPush();
   };
   // A tapped notification opens its session: a fresh page gets /?thread=<id>&machine=<id>, an open one a message.
+  // A send in progress holds the machine switch, so the switch waits for it (up to 20 s); what cannot be opened is said.
   async function openFromNotification(threadId,machine){
     if(!threadId)return;
-    if(machine&&machine!==currentMachine&&machines.some(m=>m.id===machine))await switchMachine(machine);
-    for(let i=0;i<50&&!findThread(threadId);i++)await new Promise(resolve=>setTimeout(resolve,100));
-    const found=findThread(threadId);if(found)await openThread(found.project,found.thread);
+    const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),target=multiMachine()&&machine?machine:currentMachine;// one machine: the one on screen
+    let problem='';
+    if(target!==currentMachine){
+      if(!machines.some(m=>m.id===target))problem='机器列表里没有 '+target;
+      else{for(let i=0;i<200&&directBusy;i++)await sleep(100);await switchMachine(target);if(target!==currentMachine)problem=(directBusy?'还在发送，':'')+'没能切换到 '+machineLabel(target)}
+    }
+    if(!problem){
+      for(let i=0;i<50&&!findThread(threadId);i++)await sleep(100);
+      const found=findThread(threadId);if(found){await openThread(found.project,found.thread);return}
+      problem=(machineLabel()?machineLabel()+' 上':'')+'没有找到这条会话';
+    }
+    const text='打不开通知里的会话：'+problem;
+    if(selectedThread&&$('shell').classList.contains('chat-open'))composeError(text);else showListFailure(threadId,text);
   }
   if(typeof navigator!=='undefined'&&'serviceWorker' in navigator){
     navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
@@ -3302,7 +3327,8 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
         remove.disabled=true;
         try{await api('/api/codex/relays/'+encodeURIComponent(relay.id)+'/remove',{machine:host.id,method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});relayStatus('已删除 '+label)}
         catch(error){relayStatus('删除失败：'+error.message,'error');remove.disabled=false;return}
-        await loadRelays();void loadProjects(true);
+        // The device on screen is gone: its host takes its place at once, instead of reading the device until it 404s.
+        await loadRelays();if(currentMachine===host.id+'/'+relay.id&&machines.some(m=>m.id===host.id)&&!directBusy)await switchMachine(host.id);else void loadProjects(true);
       };
       const text=document.createElement('span');text.className='relay-text';text.append(name,meta);item.append(dot,text,remove);return item;
     }));
@@ -3563,10 +3589,10 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled)return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value.trim();if(!pending.text){editor.setCustomValidity('请输入任务内容');editor.reportValidity();editor.focus();return}const button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent='发送中…';editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await submitTurn(pending,pending.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value);$('confirmDialog').close();$('newDialog').close();await afterSubmit(data)}catch(error){rewriteError('发送失败：'+error.message)}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false;refreshComposerMode()}}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
   function submitBody(mode,request=pending){
-    const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||selectedThread;
-    const permission=cliBridge()?currentPermission(target):'full';
+    const target=request.kind==='new'?{provider:projects.find(p=>p.id===request.projectId)?.provider}:findThread(request.threadId)?.thread||(selectedThread?.id===request.threadId?selectedThread:{id:request.threadId});
+    const permission=cliBridge()?currentPermission(target):'full',assumed=target?.permission||'full';
     return JSON.stringify({text:request.text,confirmed:true,mode,
-      ...(permission!==(target?.permission||'full')?{permission}:{}),
+      ...(permission!==assumed?{permission}:{}),
       ...(request.speedChoice??speedPayload(target?.provider,request.model||target?.model)),
       ...(request.model?{model:request.model}:{}),
       ...(request.mentions?.length?{mentions:request.mentions}:{}),
@@ -3872,18 +3898,33 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
       }
       card.append(actions,feedback);node.append(card);
     }
+    syncApprovalCards();
+  }
+  // Answers are offered only while the list says the session waits: answered elsewhere, stopped or ended, a card has no
+  // buttons until the next history read removes it.
+  function syncApprovalCards(){
+    const waiting=selectedThread?.approvals_pending>0;
+    for(const node of $('messages').children){
+      const card=node.dataset?.role==='approval'&&node.querySelector('.approval-card:not(.answered):not([data-busy])');
+      if(card)for(const button of card.querySelectorAll('button'))button.disabled=!waiting;
+    }
   }
   async function answerApproval(approvalId,decision,card){
     const thread=selectedThread?.id,machine=currentMachine,buttons=[...card.querySelectorAll('button')],feedback=card.querySelector('.approval-feedback');
     if(!thread)return;
     for(const button of buttons)button.disabled=true;
-    feedback.textContent='正在提交…';
+    card.dataset.busy='1';feedback.textContent='正在提交…';
     try{
       await api('/api/codex/threads/'+thread+'/approvals/'+encodeURIComponent(approvalId),{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision})});
       card.classList.add('answered');feedback.textContent=decision==='deny'?'已拒绝':decision==='allow_session'?'已允许（这一轮里同类操作不再问）':'已允许';
     }catch(error){
-      if(error.status===409){card.classList.add('answered');feedback.textContent=error.message}
-      else{for(const button of buttons)button.disabled=false;feedback.textContent='提交失败：'+error.message;return}
+      // Answered elsewhere or the turn is over: the request leaves the cache and its card becomes a short note.
+      if(error.status===409){
+        const node=card.closest('[data-message-id]'),cached=threadCache.get(thread);card.remove();
+        if(node)updateBubble(node,'system','这个请求已经处理过，或者这一轮已经结束');
+        if(cached&&node){cacheThread(thread,{...cached,messages:cached.messages.filter(item=>item.id!==node.dataset.messageId)});storeThread(thread)}
+      }
+      else{for(const button of buttons)button.disabled=false;delete card.dataset.busy;feedback.textContent='提交失败：'+error.message;return}
     }
     queueSync({history:true,projects:true});
   }
@@ -3970,8 +4011,9 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
   window.addEventListener('pageshow',()=>resumeEvents());
   // Home quick-chat composer: uses the user's own active AI account & models (no code project).
   let quickChatBusy=false;
-  const quickProvider=()=>workspaceProvider==='multi'?activeProvider:workspaceProvider;
-  const quickModelStorageKey=p=>'workanywhere-quick-model:'+(p||'codex');
+  // Declarations, not const arrows: hydrateFromCache (earlier in the script) already refreshes the quick-chat model.
+  function quickProvider(){return workspaceProvider==='multi'?activeProvider:workspaceProvider}
+  function quickModelStorageKey(p){return 'workanywhere-quick-model:'+(p||'codex')}
   function quickChatError(text){$('quickChatError').textContent=text||'';$('quickChatError').classList.toggle('hidden',!text)}
   function quickScopedModels(){
     const provider=quickProvider();
@@ -3988,7 +4030,7 @@ html[data-theme="classic"]:where(:not(.cli-mode),.desktop-multi) .forward-messag
     try{if(id)localStorage.setItem(quickModelStorageKey(provider),id)}catch{}
     syncQuickModelUI();
   }
-  const quickModelMenuOpen=()=>!$('quickModelMenu').classList.contains('hidden');
+  function quickModelMenuOpen(){return !$('quickModelMenu').classList.contains('hidden')}
   function renderQuickModelOptions(){
     const list=$('quickModelOptions'),scoped=quickScopedModels(),selected=quickSelectedModel();
     list.replaceChildren();

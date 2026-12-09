@@ -226,6 +226,13 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
             return error
         code, data = bridge_request(path, payload, base=machine["base"], token_file=machine["token_file"])
         if with_machines and isinstance(data, dict):
+            if code == 200 and machine.get("relayed"):
+                # It answered through its machine, so it exists there; after a restart RELAYED is empty until that
+                # machine lists again, and without this the page would not find the device it is on.
+                host_id, _, device = machine["id"].partition("/")
+                known = RELAYED.setdefault((self.workspace()[0], host_id), [])
+                if not any(r["id"] == device for r in known):
+                    known.append({"id": device, "label": device})
             if code == 200 and not machine.get("relayed"):
                 listed = data.get("relays") if isinstance(data.get("relays"), list) else []
                 RELAYED[(self.workspace()[0], machine["id"])] = [
@@ -700,7 +707,7 @@ class Handler(PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, B
                 if length < 1 or length > 34000:
                     raise ValueError("Invalid length")
                 payload = json.loads(self.rfile.read(length))
-                if payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
+                if not isinstance(payload, dict) or payload.get("confirmed") is not True or not isinstance(payload.get("text"), str):
                     raise ValueError("Confirmation required")
             except (ValueError, TypeError):
                 return self.send_json(400, {"error": "Invalid task"})
