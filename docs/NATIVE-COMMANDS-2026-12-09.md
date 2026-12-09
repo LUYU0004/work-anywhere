@@ -25,3 +25,14 @@
 ## 发布
 
 开发位于独立工作区 `/tmp/workanywhere-native-commands-20261209`，没有修改主工作目录原有未提交内容。发布范围为网页 HTML、云端 API 的命令查询转发，以及 217/218 的 `claude_bridge.py`、`native_sessions.py`、新增 `claude_commands.py`。桥接等待任务空闲后安装，先校验原文件哈希并备份，失败仅回滚代码，保留最新会话状态。
+
+
+### 2026-12-09 14:10 发布记录（UTC+8）
+
+- 功能提交 `541113d`；与同期主题、商务模式更新合并并推送 main，线上集成版本 `98e1ee5`。网页已由同期发布包含本次指令入口，随后通过受限发布通道补上 API 查询转发。
+- 线上 HTML SHA256：`28ecb9b5594ba1c23569230e970187980c0b1338c347a91d53239faf82cd9771`；API SHA256：`8d60e3de81dcc68ecb42bf5fb06e31960258f614c69f4051d513d09c67f49fa4`，核验均与集成版本一致。登录页发布前后都是 200。
+- 云端 API 回滚备份：`/opt/voice-ide-backups/jonty-20261209T141016-6b311d/services/api/app.py`。网页回滚应仅撤销 `541113d` 的 HTML 差异，保留同时发布的主题改动。
+- 218 桥接已于 14:09:07 更新，备份为 `~/.local/share/workanywhere/backup-20261209-140907-native-commands-02958b25/`。真实 HTTP 命令发现返回 ready，Claude 2.1.337 提供 69 条命令，包含 compact/context/usage/effort/model/rename。
+- 217 在 14:10 仍有一条运行或排队任务，尚未更新。独立用户服务 `workanywhere-native-commands-02958b25.service` 等待连续两次空闲后自动安装；期间源码变化会停止覆盖。暂存目录为 `~/.local/share/workanywhere/deploy-native-commands-02958b25/`，完成后写入 `result.json`。可用 `journalctl --user -u workanywhere-native-commands-02958b25.service` 查看结果。
+- 两台机器发布的桥接版本均为 `02958b25`：只更新 `claude_bridge.py`、`native_sessions.py`、`claude_commands.py`，依赖哈希与现网一致。回滚应在空闲时恢复备份的前两份模块、删除新增模块，保留当前状态文件。
+- 脚本全量回归在初版运行 311 项（通过，跳过 2 项）；最后增量回归桥接 134 项、原生历史 74 项、API 35 项全部通过。原生指令菜单、工具切换、发送失败恢复浏览器测试通过；最终主题合并后重跑指令菜单通过。

@@ -47,6 +47,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await page.fill('#reply','/clear');await page.click('#send');assert.match(await page.locator('#composeError').innerText(),/新建会话/);assert.equal(sent.length,1);
   await page.fill('#reply','/con');await page.keyboard.press('Tab');assert.equal(await page.inputValue('#reply'),'/context ');assert.equal(sent.length,1);
   await page.fill('#reply','/');await page.keyboard.press('ArrowDown');assert.equal(await page.locator('#reply').getAttribute('aria-activedescendant'),'slash-option-1');await page.keyboard.press('Escape');assert(await page.locator('#slashMenu').isHidden());
+  await page.fill('#reply','/con');await page.dispatchEvent('#reply','keydown',{key:'Enter',isComposing:true,keyCode:229});assert.equal(await page.inputValue('#reply'),'/con');assert.equal(sent.length,1,'IME confirmation does not execute a command');
+  await page.evaluate(()=>{window.savedCommandEnterSends=enterSends;enterSends=()=>false});await page.keyboard.press('Enter');assert.equal(await page.inputValue('#reply'),'/con\n');assert.equal(sent.length,1,'phone Enter keeps a newline');await page.evaluate(()=>{enterSends=window.savedCommandEnterSends});
   fs.mkdirSync('artifacts/native-commands',{recursive:true});
   for(const width of [320,390,1280])for(const theme of ['gemini-light','gemini-dark','classic','orange']){
    await page.setViewportSize({width,height:844});await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.fill('#reply','/');
