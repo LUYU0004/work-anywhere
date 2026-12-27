@@ -12,6 +12,14 @@
 > - 三台设备接入：[claude-217.md](claude-217.md)、[claude-218.md](claude-218.md)、[claude-130.md](claude-130.md)
 > - 历史变更记录：[DEVELOPMENT-217.md](DEVELOPMENT-217.md)（按日期追加的日志，**不要当成操作手册**）
 
+## 核心开发原则（一页速查）
+
+1. **任务隔离**：一任务一分支一 worktree；主工作区只做协调，不在里面直接开发。同一轮多个小修放同一分支、各自提交。
+2. **显式变更**：只 `git add <明确文件>`；禁止 `git add -A` / `git add .` / `git commit -a` / `git reset --hard` / `git clean -fd`。提交前看 `git status --short` 与 `git diff --cached`，确认没有夹带他人改动、密钥、token、客户数据或备份。
+3. **验证闭环**：先写会失败的测试，再修实现；开发中跑最小相关检查，交付前跑完整回归。发布/部署是否成功以**实际结果**（哈希、健康检查、真实调用）判定，不只看退出码或 HTTP 200。
+4. **生产安全**：生产操作先只读/dry-run、先备份，并准备回滚办法；不可逆操作、生产写和删除操作先确认。敏感内容不进 Git。
+5. **完成即清理**：合并后立即清理 worktree、分支、临时目录和测试产物；不长期保留 stash 或脏工作树。
+
 ## 1. 代码结构与职责
 
 | 目录 | 内容 | 修改时的注意点 |
@@ -125,22 +133,32 @@ node scripts/test_mobile_multiplatform_sync.cjs
 
 本仓库**同时有多个 Claude/Codex/Gemini 会话在改并自动提交到 main**。规则：
 
-1. 动手前先 `git fetch origin` 并看 `git status`、`git worktree list`。
-2. 非单文件小改，一律用工作树，不污染主目录：
+1. **一任务一分支一 worktree**。动手前先 `git fetch origin` 并看 `git status --short --branch`、`git worktree list`。主工作区只做协调，不从主工作区直接开发：
    ```sh
    git worktree add .worktrees/<topic> -b <topic> origin/main
    ```
-   工作树使用后清理（`git worktree remove .worktrees/<topic>`）；不要留下长期脏工作树。
+   同一轮的多个小修放同一分支、各自一个提交；不同任务不要共用一个 worktree。完成后立即清理：
+   ```sh
+   git worktree remove .worktrees/<topic>
+   git branch -d <topic>          # 未合并分支不要删
+   ```
+   不要留下长期脏工作树。
+2. **禁止笼统 git 操作**：只 `git add <文件1> <文件2>`；禁止 `git add -A` / `git add .` / `git commit -a` / `git reset --hard` / `git clean -fd`。提交前检查：
+   ```sh
+   git status --short
+   git diff --cached            # 逐个确认没有夹带别人的改动、密钥、token、客户数据或备份
+   ```
 3. **同一文件尤其 `apps/mobile/index.html` 不要两个会话同时改**。改动前 `git log -1 -- apps/mobile/index.html` 与 `git status` 确认最新状态；提交前看 diff 是否夹带别人的改动。
 4. `index.html` 行尾是 CRLF/LF 混合：用 Edit 工具或二进制读写；不要用 Python 文本模式整文件重写（会全变 LF）。修改后检查：
    ```sh
    file apps/mobile/index.html            # 应仍包含 CRLF, LF line terminators
    git diff --stat -- apps/mobile/index.html   # 改动行数应与实际改动相符
    ```
-5. 合并前把分支 rebase/merge 到最新 `origin/main`，跑对应测试，再推送到 `origin main`。本地 `main` 不要长期落后，也不要留下未提交改动。
-6. 提交信息写清用户可见变化与验证结果；需要部署的改动注明部署目标（云端 / 217 / 218 / 130 桥接模块）。
-7. 不提交：密钥、token、备份目录、个人产物、`artifacts/`、`dist/`、`.worktrees/` 等（见 `.gitignore`）。
-8. 远端只有 `origin`（GitHub `wanli-max/work-anywhere`），主要分支 `main`。历史功能分支（如 `fix-cloud`、`fix-tests`）如果不再使用，确认未合并提交的归属后清理，不要堆在本地。
+5. **提交前先跑最小相关测试**，合并前 rebase/merge 到最新 `origin/main` 并跑对应回归；交付前按 §4 跑完整检查（必要时 `check_release.py --suite all`）。有 PR 或 CI 时不得绕过检查；直接推 `origin main` 也只做已完成验证的提交。
+6. 提交信息写清动机、用户可见变化与验证结果；需要部署的改动注明部署目标（云端 / 217 / 218 / 130 桥接模块）。沿用仓库现有提交风格。
+7. 不提交：密钥、token、备份目录、个人产物、敏感商务/客户资料、`artifacts/`、`dist/`、`.worktrees/` 等（见 `.gitignore`）。发现误提交：未推送就撤出并移到仓库外；已推送立即通知并走凭据轮换/清理流程。
+8. 远端只有 `origin`（GitHub `wanli-max/work-anywhere`），主要分支 `main`。历史功能分支不再使用时，确认未合并提交已归档（再删除），不要堆在本地。
+9. 任务结束时清理工作树、临时分支、`/tmp` 暂存和测试产物；`git stash list` 应为空（确需暂存时先确认归属并尽快处理）。
 
 ## 6. 发布与部署
 
@@ -164,7 +182,11 @@ node scripts/test_mobile_multiplatform_sync.cjs
 - 修改 API 会重启 `voiceide.service`，网页需重连，设备上正在跑的任务不受影响。
 - **Nginx 模板**：改 `deploy/996.nginx` 不会自动更新线上或发布器保存的模板。必须由管理员同时替换 `/etc/nginx/sites-available/voiceide-996` 与 `/usr/local/share/workanywhere-publisher/996.nginx`，`nginx -t` 后 reload；否则下一次发布会用旧模板覆盖回去。保留线上的 `/connect/`、`/updates/` 等路由。
 - 公开的 `/updates/` 只读白名单制品，不挂整个目录。
-- 发布后必须实际验证登录页、刷新、会话、移动/桌面布局；hash 相同或 200 不等于验收通过。
+- **发布后验收以实际结果为准，不只看退出码或 HTTP 200**：
+  1. `python3 scripts/publish_cloud.py` 重新读取线上哈希，与 `origin/main` 逐文件一致（`null` 应为空）；
+  2. `voiceide.service` 为 active，`/api/health` 返回 `ok`，`https://996.oridock.com/login` 正常；
+  3. 实际登录/刷新页面，检查会话读取、发送、移动/桌面布局和本次改动相关的真实路径；
+  4. 记录源提交、文件清单、云端备份目录和验证结果。CI/脚本显示成功但线上验收不通过时，按失败处理并先回滚。
 
 ### 6.2 设备桥接（217 / 218 / 130）
 
@@ -177,6 +199,8 @@ python3 scripts/deploy_bridge_patch_when_idle.py /path/to/stage --mode auto --re
 ```
 
 它会在空闲时热更新或重启并备份；失败会回滚代码，但**不会恢复 state.json**。`claude_bridge.py` 启动代码或共享状态格式变化、或手工发布时使用 idle 重启。
+
+部署是否成功以 `result.json` 的 `"result": "deployed"`、回读的模块 SHA-256、重启后的 `/projects`/`/usage` 健康检查和实际会话为准；不要只看命令退出码。失败时保留 `backup-*` 与日志，先确认服务恢复再排查。
 
 手工发布/重启步骤（以 217 为例）：
 
@@ -229,7 +253,7 @@ curl -fsS -H "Authorization: Bearer $(cat ~/.config/workanywhere/token)" http://
 ```
 
 - 桥接令牌、配置、state 在 `~/.config/workanywhere/`，权限 0700/0600；运行目录 `~/.local/share/workanywhere/`。
-- 不要打印或提交令牌、OAuth 凭据、短信/邮件内容。
+- 生产操作先只读或 dry-run；写操作先确认归属、先备份，并准备好回滚办法。不要打印或提交令牌、OAuth 凭据、短信/邮件内容。
 - 云端发布账号只有固定协议权限，不能任意 SSH/SFTP/端口转发。
 - 失败的用户 systemd 单元（`systemctl --user list-units 'workanywhere*'`）如果是历史部署遗留，用 `systemctl --user reset-failed <unit>` 或清理对应的 `.service` 文件；确认没有正在运行的部署任务后再动。
 

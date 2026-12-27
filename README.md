@@ -27,7 +27,7 @@ python3.11 -m venv .venv-connect
 
 ## 发布前检查
 
-发布范围和已知缺口见 [产品评估](docs/PRODUCT-READINESS-2026-12-20.md)。使用 [统一回归入口](docs/RELEASE-CHECKS.md) 运行本地测试并保存证据；发布操作遵循 [受控发布流程](docs/CLOUD-PUBLISH.md)。
+本地开发流程、分支/工作树纪律和测试发布规范见 [开发手册](docs/DEVELOPMENT.md)。发布范围和已知缺口见 [产品评估](docs/PRODUCT-READINESS-2026-12-20.md)。使用 [统一回归入口](docs/RELEASE-CHECKS.md) 运行本地测试并保存证据；发布操作遵循 [受控发布流程](docs/CLOUD-PUBLISH.md)。
 
 ## Linux 个人版快速安装
 
