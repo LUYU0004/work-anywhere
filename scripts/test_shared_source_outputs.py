@@ -12,6 +12,7 @@ from unittest.mock import patch
 import test_forward_prepare_http as fixture
 from test_attachment_http import checkerboard_png
 import forward_export
+import team_share
 from file_preview import PreviewError
 
 
@@ -220,8 +221,9 @@ class SharedSourceOutputTests(unittest.TestCase):
         code, draft, _ = self.prepare()
         self.assertEqual(code, 200, draft); self.assertEqual(draft['package']['assets'], [])
 
-    def test_truncated_guest_names_do_not_prove_exclusive_ownership(self):
+    def test_long_guest_names_get_distinct_exclusive_sandboxes(self):
         first, second = 'long-guest-' + 'x' * 40 + 'a', 'long-guest-' + 'x' * 40 + 'b'
+        self.assertNotEqual(team_share.sandbox_project_name(first), team_share.sandbox_project_name(second))
         workspaces = self.fx.case.root / 'workspaces.json'
         users = json.loads(workspaces.read_text()); users.update({first: {'machines': []}, second: {'machines': []}})
         workspaces.write_text(json.dumps(users))
@@ -232,7 +234,8 @@ class SharedSourceOutputTests(unittest.TestCase):
         self.team.record_thread(tid, share, 'claude')
         code, draft, _ = self.fx.call('/api/inbox/prepare', {'request_id': uuid.uuid4().hex,
             'source_machine_id': share['machine_id'], 'source_thread_id': tid, 'message_ids': ['output']}, user=first)
-        self.assertEqual(code, 200, draft); self.assertEqual(draft['package']['assets'], [])
+        self.assertEqual(code, 200, draft)
+        self.assertEqual([asset['name'] for asset in draft['package']['assets']], ['image.png'])
 
     def test_provider_revoke_stops_before_source_read(self):
         self.team.upsert_share('alice', 'host', 'bob', ['codex'])

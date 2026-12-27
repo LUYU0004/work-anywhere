@@ -94,11 +94,17 @@
 统一入口（详见 `docs/RELEASE-CHECKS.md`）：
 
 ```sh
+# 本地完整 verify（自动探测 Playwright 和 Connect 虚拟环境），与 GitHub Actions 使用同一套检查
+scripts/verify.sh
+
+# 也可直接调用，按需选择范围
 python3 scripts/check_release.py --suite backend     --jobs 4 --output /tmp/wa-backend-$(date +%s)
 python3 scripts/check_release.py --suite browser     --jobs 4 --output /tmp/wa-browser-$(date +%s)
 python3 scripts/check_release.py --suite integration --jobs 4 --output /tmp/wa-integration-$(date +%s)
 python3 scripts/check_release.py --suite all         --jobs 4 --output /tmp/wa-all-$(date +%s)
 ```
+
+提交前至少跑相关测试；准备推送或合并前运行 `scripts/verify.sh`（可用 `VERIFY_SUITE=backend` 等方式缩小范围，但推送前应以完整 `all` 为准）。GitHub Actions 的 `Release checks` 是最终闸门，不要因为一次失败就删除 workflow。
 
 - `backend`：`scripts/`、`services/api/`、`services/runner/` 下可独立运行的 Python 测试。
 - `browser`：`scripts/check_release.py` 中 `BROWSERS` 列表的 26 个关键浏览器回归（发送、队列、草稿、同步、分屏、预览、设置等）。完整 JS 测试多于这 26 个，其余脚本按需单独跑。

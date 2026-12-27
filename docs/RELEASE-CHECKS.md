@@ -3,6 +3,10 @@
 在普通 Linux 用户的干净工作区运行，避免 root 导致个人安装与 Connect 用例跳过。依赖包括 Python 3.10+、Node.js、Chromium/Playwright，以及用于 Nginx 集成的 Docker 与 openssl。Python 必须提供 sqlite3、ssl、zlib；在测试虚拟环境运行 `python3 -m pip install -r scripts/requirements-release.txt` 安装与本次检查对应的 Python 依赖。已有环境可通过 `--python` 和 `--connect-python` 分别指定后端与 Connect 解释器。
 
 ```sh
+# 本地一键 verify：自动探测 Playwright 与 Connect 虚拟环境
+scripts/verify.sh
+
+# 或直接调用
 python3 scripts/check_release.py --suite all --output /tmp/wa-release-check-new
 ```
 
