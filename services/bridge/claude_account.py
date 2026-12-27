@@ -14,10 +14,31 @@ import urllib.request
 from datetime import datetime
 
 
+def _claude_model_version(resolved):
+    if not isinstance(resolved, str):
+        return ''
+    match = re.fullmatch(r'claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?', resolved)
+    if match:
+        _, major, minor = match.groups()
+    else:
+        match = re.fullmatch(r'claude-(\d+)(?:-(\d+))?-([a-z]+)(?:-\d{8})?', resolved)
+        if not match:
+            return ''
+        major, minor, _ = match.groups()
+    return major + ('.' + minor if minor else '')
+
+
+def _claude_model_name(display_name, resolved):
+    version = _claude_model_version(resolved)
+    return display_name + ' ' + version if version and version not in display_name else display_name
+
+
 def normalize_models(rows):
-    names = {r.get('resolvedModel'): r['displayName'] for r in rows if r.get('value') != 'default'}
+    names = {r.get('resolvedModel'): _claude_model_name(r['displayName'], r.get('resolvedModel'))
+             for r in rows if r.get('value') != 'default'}
     return [{'id': r['value'], 'name': ('默认 · ' + names.get(r.get('resolvedModel'), r.get('resolvedModel', 'Claude Code'))
-             if r['value'] == 'default' else r['displayName']), 'resolvedModel': r.get('resolvedModel'), 'provider': 'claude'}
+             if r['value'] == 'default' else _claude_model_name(r['displayName'], r.get('resolvedModel'))),
+             'resolvedModel': r.get('resolvedModel'), 'provider': 'claude'}
             for r in rows if r.get('value') and r.get('displayName')]
 
 

@@ -446,6 +446,18 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(models[1]['id'], 'opus')
         self.assertEqual(models[2]['name'], 'Fable 5.2')
 
+    def test_model_names_add_the_version_when_cli_only_gives_aliases(self):
+        models = normalize_models([
+            {'value': 'default', 'resolvedModel': 'claude-opus-5-5', 'displayName': 'Default (recommended)',
+             'description': 'Use the default model (currently Opus 5.5) · $4/$20 per Mtok'},
+            {'value': 'opus', 'resolvedModel': 'claude-opus-5-5', 'displayName': 'Opus'},
+            {'value': 'fable', 'resolvedModel': 'claude-fable-5-1', 'displayName': 'Fable'},
+            {'value': 'sonnet', 'resolvedModel': 'claude-sonnet-5-5', 'displayName': 'Sonnet'},
+            {'value': 'haiku', 'resolvedModel': 'claude-haiku-5-5', 'displayName': 'Haiku'},
+            {'value': 'legacy', 'resolvedModel': 'claude-3-5-sonnet-20241022', 'displayName': 'Legacy'}])
+        self.assertEqual([m['name'] for m in models],
+                         ['默认 · Opus 5.5', 'Opus 5.5', 'Fable 5.1', 'Sonnet 5.5', 'Haiku 5.5', 'Legacy 3.5'])
+
     def test_usage_keeps_zero_and_model_scopes(self):
         data = normalize_usage({'limits': [
             {'kind': 'session', 'percent': 0, 'resets_at': '2026-12-04T11:50:00Z'},
