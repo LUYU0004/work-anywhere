@@ -27,6 +27,7 @@ from push import Notifier, PushMixin, PushStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
 from meetings import MeetingMixin
+from team_work import TeamWork
 from rewrite import RewriteMixin
 from inbox import InboxMixin, start_forward_cleanup
 from onboarding_form import handle as onboarding_handle
@@ -428,6 +429,7 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
     team_store = TeamShareStore(os.environ.get("VOICEIDE_TEAM_SHARES", str(PREFERENCES / "team-shares.sqlite3")))
     super_agent_store = SuperAgentStore(os.environ.get("VOICEIDE_SUPER_AGENT", str(PREFERENCES / "super-agent.sqlite3")))
     plan_store = PlanStore(os.environ.get("VOICEIDE_PLANS", str(PREFERENCES / "plan-mode.sqlite3")))
+    team_work = TeamWork(os.environ.get("VOICEIDE_TEAM_WORK", str(PREFERENCES / "team-work.sqlite3")))
     feishu_service = FeishuService(
         os.environ.get("VOICEIDE_FEISHU_DIR", "/var/lib/voiceide/feishu"),
         os.environ.get("VOICEIDE_LARK_CLI_BIN", "/usr/local/bin/lark-cli"),
@@ -1271,6 +1273,8 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
             return self.queue_recovery_request(recovery)
         if self.push_get(path):
             return
+        if self.team_work.handle(self, path, ROOT):
+            return
         if self.meeting_get(path, ROOT):
             return
         if self.inbox_get(path):
@@ -1841,6 +1845,8 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
             return
         if path == "/api/draft/rewrite":
             return self.rewrite_draft()
+        if self.team_work.handle(self, path, ROOT, post=True):
+            return
         if self.inbox_post(path):
             return
         if self.team_post(path):

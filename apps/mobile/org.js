@@ -111,6 +111,17 @@ const uiText = initLanguage({
   "刷新": ["Refresh", "更新"],
   "加载中…": ["Loading…", "読み込み中…"],
   "进入会议页发起会议": ["Open meetings to start one", "会議ページで会議を開始"],
+  "Team 协作": ["Team collaboration", "チーム連携"],
+  "正在加载 Team…": ["Loading Team…", "チームを読み込み中…"],
+  "打开 Team 工作区": ["Open Team workspace", "チームワークスペースを開く"],
+  "发起讨论": ["Start discussion", "ディスカッションを開始"],
+  "发起团队请求": ["Send team request", "チームリクエストを送信"],
+  "讨论室": ["Rooms", "ルーム"],
+  "团队请求": ["Requests", "リクエスト"],
+  "暂无 Team 讨论室": ["No Team rooms yet", "チームルームはまだありません"],
+  "暂无待处理请求": ["No pending requests", "未処理のリクエストはありません"],
+  "（我）": [" (me)", "（自分）"],
+  "名成员": ["members", "名"],
   "暂无进行中的组织会议": ["No ongoing organization meetings", "開催中の組織会議はありません"],
   "人进行中": ["active", "人が参加中"],
   "加载失败，请稍后重试。": ["Could not load. Try again later.", "読み込めませんでした。後でもう一度お試しください。"],
@@ -161,9 +172,53 @@ function render(data) {
     box.append(link);
   }
 }
+function renderTeam(data) {
+  const box = $('teamEntries');
+  const summary = $('teamSummary');
+  const items = (data && data.items) || [];
+  const rooms = items.filter(item => item.kind === 'room');
+  const requests = items.filter(item => item.kind === 'request' && item.recipient === data.user && item.state === 'pending');
+  summary.textContent = rooms.length + ' 个讨论室 · ' + requests.length + ' 个待处理请求';
+  box.replaceChildren();
+  const add = (title, meta, href) => {
+    const link = document.createElement('a');
+    link.className = 'meeting-item';
+    link.href = href;
+    link.textContent = title;
+    const small = document.createElement('small');
+    small.textContent = meta;
+    link.append(small);
+    box.append(link);
+  };
+  if (!rooms.length && !requests.length) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = uiText('暂无 Team 讨论室');
+    box.append(p);
+    return;
+  }
+  for (const room of rooms.slice(0, 4)) {
+    const labels = {open: '讨论中', ending: '整理中', draft: '计划待确认', saved: '已存入计划', plan_error: '待重新整理'};
+    add(room.title, (labels[room.state] || room.state) + (room.last_text ? ' · ' + room.last_text : ''), '/team#room=' + encodeURIComponent(room.id));
+  }
+  for (const request of requests) {
+    add('团队请求 · ' + (request.text || '').slice(0, 40), '待你确认', '/team#request=' + encodeURIComponent(request.id));
+  }
+}
 async function load() {
-  try { render(await api('/api/org')); } catch (e) { $('status').hidden = false; $('status').textContent = e.message; }
+  try {
+    const org = await api('/api/org');
+    render(org);
+    try {
+      const team = await api('/api/team/work');
+      renderTeam(team);
+    } catch (e) {
+      $('teamSummary').textContent = e.message || uiText('加载失败，请稍后重试。');
+      $('teamEntries').replaceChildren();
+    }
+  } catch (e) { $('status').hidden = false; $('status').textContent = e.message; }
 }
 $('refresh').onclick = () => void load();
+$('teamRefresh').onclick = () => void load();
 void load();
 setInterval(() => void load(), 5000);
