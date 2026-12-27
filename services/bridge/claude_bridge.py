@@ -140,7 +140,7 @@ AGENT_UPDATES = AgentUpdateManager({
     **({'claude': lambda: CONFIG['claude']} if 'claude' in ENABLED and CONFIG.get('claude') else {}),
     **({'codex': native_sessions.codex_binary} if CODEX_ACCOUNT else {}),
     **({'gemini': lambda: CONFIG['gemini']} if GEMINI_ACCOUNT and 'gemini' in ENABLED and CONFIG.get('gemini') else {}),
-} if os.name == 'posix' else {}, is_busy=agent_busy, on_upgraded=agent_upgraded)
+}, is_busy=agent_busy, on_upgraded=agent_upgraded)
 CLAUDE_COMMANDS = claude_commands.Catalog()
 MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
 CODEX_OPEN_ELSEWHERE = '其他程序正在使用这条 Codex 会话。请等任务结束并退出原会话，再从网页继续。'

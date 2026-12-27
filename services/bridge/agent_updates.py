@@ -123,7 +123,7 @@ def fetch_latest_version(provider, timeout=8):
 def npm_fallback_command(provider, binary):
     """If Claude/Codex is installed via npm, return the matching global npm update command."""
     package = NPM_PACKAGES.get(provider)
-    if not package:
+    if not package or not binary:
         return None
     try:
         resolved = Path(str(binary)).resolve().as_posix()
@@ -133,6 +133,25 @@ def npm_fallback_command(provider, binary):
         return None
     npm_bin = shutil.which('npm')
     return [npm_bin, 'install', '-g', f'{package}@latest'] if npm_bin else None
+
+
+def manual_upgrade_command(provider, binary=None):
+    """Return a sanitized, copyable manual upgrade command without exposing local paths."""
+    package = NPM_PACKAGES.get(provider)
+    if package and binary:
+        try:
+            resolved = Path(str(binary)).resolve().as_posix()
+            if f'node_modules/{package}' in resolved:
+                return f'npm install -g {package}@latest'
+        except OSError:
+            pass
+    if provider == 'claude':
+        return 'claude update'
+    if provider == 'codex':
+        return 'codex update'
+    if provider == 'gemini':
+        return 'agy update'
+    return None
 
 
 def primary_upgrade_command(provider, binary):
@@ -230,6 +249,16 @@ class AgentUpdateManager:
             'upgrade': {'state': 'idle'},
         })
 
+    def _manual_command(self, provider):
+        binary = None
+        getter = self.binaries.get(provider)
+        if getter:
+            try:
+                binary = getter()
+            except Exception:
+                binary = None
+        return manual_upgrade_command(provider, binary)
+
     def _public_entry(self, provider):
         entry = self._entry(provider)
         result = {
@@ -237,6 +266,8 @@ class AgentUpdateManager:
             'currentVersion': entry['currentVersion'],
             'latestVersion': entry['latestVersion'],
             'updateAvailable': bool(entry['updateAvailable']),
+            'canManualUpgrade': provider in self.binaries,
+            'manualCommand': self._manual_command(provider),
             'checking': provider in self.checking,
             'checkedAt': entry['checkedAt'],
             'upgrade': dict(entry['upgrade']),
@@ -369,7 +400,7 @@ class AgentUpdateManager:
             need_fallback = (
                 code != 0
                 or (latest_version and new_version and is_newer(latest_version, new_version))
-                or (from_version and new_version == from_version and latest_version and is_newer(latest_version, from_version))
+                or (from_version and new_version == from_version and (not latest_version or is_newer(latest_version, from_version)))
             )
             if need_fallback:
                 fallback = self.npm_fallback(provider, binary)
@@ -404,6 +435,9 @@ class AgentUpdateManager:
             entry = self._entry(provider)
             if to_version:
                 entry['currentVersion'] = to_version
+                if state == 'succeeded' and (not entry['latestVersion'] or is_newer(to_version, entry['latestVersion'])):
+                    entry['latestVersion'] = to_version
+                    entry['checkError'] = None
             entry['updateAvailable'] = is_newer(entry['latestVersion'], entry['currentVersion'])
             entry['checkedAt'] = now
             upgrade = entry['upgrade']

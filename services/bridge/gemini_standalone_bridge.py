@@ -37,6 +37,7 @@ from attachment_store import AttachmentStore, AttachmentError
 from attachment_http import serve_asset
 from image_http import serve_image
 from file_http import serve_file
+from agent_updates import AgentUpdateManager
 
 HOME = Path.home()
 CFG_DIR = HOME / ".config" / "voice-ide"
@@ -890,6 +891,17 @@ def accept_forward_delivery(ident, intent, packet):
 BRIDGE = GeminiBridge()
 
 
+def _agent_busy(_provider: str) -> bool:
+    with BRIDGE.lock:
+        return any(j.get("status") == "running" for j in BRIDGE.state.get("jobs", {}).values())
+
+
+AGENT_UPDATES = AgentUpdateManager(
+    {"gemini": lambda: str(AGY)} if AGY.is_file() else {},
+    is_busy=_agent_busy,
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     def authorized(self) -> bool:
         expected = TOKEN_FILE.read_text(encoding="ascii").strip()
@@ -969,9 +981,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {**BRIDGE.projects_snapshot(), "image_paste": True, "file_attachments": True, "attachment_schema": 1})
             if url.path == "/models":
                 return self.send_json(200, {"models": BRIDGE.models()})
+            if url.path == "/agent-updates":
+                force = parse_qs(url.query).get("refresh", [""])[0] == "1"
+                return AGENT_UPDATES.handle_get(self, refresh=force)
             if url.path == "/usage":
                 gu = BRIDGE.usage()
-                return self.send_json(200, {**gu, "checkedAt": time.time(), "usageByProvider": {"gemini": gu}})
+                return self.send_json(200, {**gu, "checkedAt": time.time(), "usageByProvider": {"gemini": gu},
+                                            "agentUpdates": AGENT_UPDATES.snapshot()})
             m = re.fullmatch(r"/threads/([0-9a-f-]{36})", url.path)
             if m:
                 cursor = parse_qs(url.query).get("cursor", [None])[0]
@@ -994,6 +1010,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self.authorized():
             return self.send_json(403, {"error": "Forbidden"})
+        if urlsplit(self.path).path == "/agent-updates":
+            return AGENT_UPDATES.handle_post(self)
         if session_policy.handle_delete(self, BRIDGE.delete_thread): return
         if current_turn.handle(self, urlsplit(self.path).path, BRIDGE.interrupt_current_turn): return
         if queue_recovery.handle(self, urlsplit(self.path).path, BRIDGE.recovery_controller, post=True): return

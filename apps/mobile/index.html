@@ -621,6 +621,8 @@
     #loginNotice button,#agentUpdateNotice button{margin:0;padding:6px 14px;min-height:44px;flex:none}
     .agent-notice-actions{display:flex;align-items:center;gap:6px;flex:none}
     .agent-update-dot{width:7px;height:7px;border-radius:999px;background:var(--accent);flex:none}
+    .brand-row .settings-button{position:relative}
+    .brand-row .settings-button .agent-update-dot:not(.hidden){display:block;position:absolute;top:5px;right:5px;box-shadow:0 0 0 2px var(--sidebar-bg)}
     .agent-update-badge{font-size:11px;font-weight:600;color:var(--on-accent-soft);background:var(--accent-soft);border:1px solid var(--accent);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:middle}
     #agentUpdatesDialog{width:min(92vw,480px)}#agentUpdatesDialog .settings-head{margin-bottom:8px}
     #agentUpdateMachine{min-width:0;flex:1;width:auto;margin:0;min-height:44px;font-size:16px}#agentUpdatesCheck,#agentUpdatesClose{flex:none;min-height:44px}
@@ -630,6 +632,15 @@
     #agentUpgradeConfirm{margin-top:14px;padding:14px;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface)}
     #agentUpgradeConfirm h3{margin:0;font-size:15px;font-weight:600;color:var(--ink)}
     #agentUpgradeConfirm p{margin:8px 0 12px;font-size:13px;line-height:1.55;color:var(--ink-2)}
+    .agent-manual-cmd{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--field-bg)}
+    .agent-manual-cmd code{flex:1;min-width:0;font-size:12px;overflow-x:auto;white-space:nowrap;color:var(--ink)}
+    .agent-manual-cmd button{flex:none;min-height:34px;padding:4px 10px;font-size:12px}
+    #agentManualFallback{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+    #agentManualFallback h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--ink)}
+    .agent-manual-fallback-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+    .agent-manual-fallback-row span{flex:0 0 78px;font-size:12px;color:var(--ink-2)}
+    .agent-manual-fallback-row code{flex:1;min-width:0;padding:5px 8px;border-radius:8px;background:var(--field-bg);border:1px solid var(--line);font-size:12px;overflow-x:auto;white-space:nowrap;color:var(--ink)}
+    .agent-manual-fallback-row button{flex:none;min-height:34px;padding:4px 10px;font-size:12px}
     .agent-confirm-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
     .agent-confirm-actions button{min-height:44px;padding:8px 16px}
     #accountsClose{min-width:44px;min-height:44px}#accountsStatus{min-height:18px;margin-top:10px}
@@ -771,7 +782,7 @@
     .compose-error.send-failure{display:block;width:calc(100% - 32px);margin:0 16px 10px;text-align:left}
     .compose-error{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:16px;padding:10px 14px;margin:0 0 8px;line-height:1.55}.new-tool{margin:0}#newError{margin:14px 0 0}.cli-mode:not(.desktop-multi) #refresh,.cli-mode:not(.desktop-multi) .side-foot{display:none!important}.status.retry{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 
-    .brand-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.brand-row .brand{flex:0 0 auto;min-width:0;white-space:nowrap}.brand-row .settings-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:10px;margin-left:auto}.brand-row .settings-button span{display:none}
+    .brand-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.brand-row .brand{flex:0 0 auto;min-width:0;white-space:nowrap}.brand-row .settings-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:10px;margin-left:auto}.brand-row .settings-button span:not(.agent-update-dot){display:none}
 
     .sidebar-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:12px 16px max(16px,env(safe-area-inset-bottom))}.sidebar-bottom #connection{margin:0;padding:0;flex:none;font-size:11px}
 
@@ -2750,12 +2761,17 @@ SOFTWARE.
   <section id="agentUpgradeConfirm" class="hidden" aria-labelledby="agentUpgradeConfirmTitle">
     <h3 id="agentUpgradeConfirmTitle" tabindex="-1"></h3>
     <p id="agentUpgradeConfirmText"></p>
+    <div id="agentUpgradeConfirmCmdRow" class="agent-manual-cmd hidden"><code id="agentUpgradeConfirmCmd"></code><button id="agentUpgradeConfirmCopy" type="button" class="secondary">复制命令</button></div>
     <div class="agent-confirm-actions">
       <button id="agentUpgradeConfirmCancel" type="button" class="secondary">取消</button>
       <button id="agentUpgradeConfirmOk" type="button" class="primary">确认后台升级</button>
     </div>
   </section>
   <div id="agentUpdateRows" aria-label="编程工具版本列表"></div>
+  <section id="agentManualFallback" class="hidden" aria-label="本机终端手动升级命令">
+    <h3>也可在设备终端手动执行升级</h3>
+    <div id="agentManualFallbackList"></div>
+  </section>
   <p id="agentUpdatesStatus" class="account-note" role="status" aria-live="polite"></p>
   <p class="account-note" id="agentUpdatesFooter">仅提醒新版本，不会未经确认自动升级。正在运行的任务完成后才会执行升级。</p>
 </dialog>
@@ -11680,6 +11696,35 @@ const uiText = initLanguage({
       $('agentUpdateNotice').classList.add('hidden');
     };
   }
+  const defaultManualUpgradeCommands={codex:'codex update',claude:'claude update',gemini:'agy update'};
+  function agentManualCommand(provider,info){
+    return (typeof info?.manualCommand==='string'&&info.manualCommand.trim())||defaultManualUpgradeCommands[provider]||'';
+  }
+  function wireCopyCommandButton(button,cmd){
+    button.onclick=async()=>{
+      if(!cmd)return;
+      await copyReply(cmd);
+      const prev=button.textContent;
+      button.textContent=uiText('已复制');
+      setTimeout(()=>{if(button.textContent===uiText('已复制'))button.textContent=prev},1500);
+    };
+  }
+  function renderManualFallback(show,providers=null){
+    const box=$('agentManualFallback'),list=$('agentManualFallbackList');
+    box.classList.toggle('hidden',!show);
+    if(!show){list.replaceChildren();return}
+    list.replaceChildren(...['codex','claude','gemini'].map(provider=>{
+      const cmd=agentManualCommand(provider,providers?.[provider]);
+      const row=document.createElement('div');row.className='agent-manual-fallback-row';
+      const label=document.createElement('span');label.textContent=providerNames[provider];
+      const code=document.createElement('code');code.textContent=cmd;
+      const copyBtn=document.createElement('button');copyBtn.type='button';copyBtn.className='secondary';copyBtn.textContent=uiText('复制');
+      copyBtn.setAttribute('aria-label',uiText('复制 ')+providerNames[provider]+uiText(' 升级命令'));
+      wireCopyCommandButton(copyBtn,cmd);
+      row.append(label,code,copyBtn);
+      return row;
+    }));
+  }
   function clearUpgradeConfirm(){
     pendingUpgrade=null;
     $('agentUpgradeConfirm').classList.add('hidden');
@@ -11687,17 +11732,29 @@ const uiText = initLanguage({
   function showUpgradeConfirm(machine,info){
     const mLabel=machines.find(m=>m.id===machine)?.label||machineLabel();
     const name=providerNames[info.provider]||info.provider;
+    const cmd=agentManualCommand(info.provider,info);
     pendingUpgrade={machine,provider:info.provider,latestVersion:info.latestVersion};
-    $('agentUpgradeConfirmTitle').textContent=uiText('确认后台升级 ')+name;
-    const ver=info.currentVersion&&info.latestVersion?`（${info.currentVersion} → ${info.latestVersion}）`:(info.latestVersion?`（最新 ${info.latestVersion}）`:'');
-    $('agentUpgradeConfirmText').textContent=`将在「${mLabel}」后台升级 ${name}${ver}。若该工具当前有运行中的任务，会等待任务完成后自动开始，新任务将使用新版本。`;
+    $('agentUpgradeConfirmTitle').textContent=uiText('确认手动升级 ')+name;
+    const ver=info.currentVersion&&info.latestVersion&&info.updateAvailable
+      ?`（${info.currentVersion} → ${info.latestVersion}）`
+      :(info.currentVersion?`（当前 ${info.currentVersion}，将检查并尝试升级到最新版本）`:(info.latestVersion?`（最新 ${info.latestVersion}）`:''));
+    $('agentUpgradeConfirmText').textContent=`将在「${mLabel}」后台升级 ${name}${ver}。仅在你确认后才会执行；若该工具当前有运行中的任务，会等待任务完成后自动开始，新任务将使用新版本。`;
+    $('agentUpgradeConfirmCmdRow').classList.toggle('hidden',!cmd);
+    if(cmd){
+      $('agentUpgradeConfirmCmd').textContent=cmd;
+      $('agentUpgradeConfirmCopy').textContent=uiText('复制命令');
+      wireCopyCommandButton($('agentUpgradeConfirmCopy'),cmd);
+    }
     $('agentUpgradeConfirm').classList.remove('hidden');
     $('agentUpgradeConfirmOk').disabled=false;
+    $('agentUpgradeConfirm').scrollIntoView({block:'nearest'});
     $('agentUpgradeConfirmTitle').focus({preventScroll:true});
   }
   function renderAgentUpdateRows(data,fallbackState='loading'){
     const machine=$('agentUpdateMachine').value,providers=data?.providers;
     const allowActions=canManageAgentUpdates(machine,data);
+    const anyFailed=Boolean(providers&&Object.values(providers).some(i=>i?.upgrade?.state==='failed'||i?.checkError));
+    renderManualFallback(fallbackState==='unsupported'||fallbackState==='offline'||anyFailed,providers);
     $('agentUpdateRows').replaceChildren(...['codex','claude','gemini'].map(provider=>{
       const info=providers?.[provider];
       const upgrade=info?.upgrade||{state:'idle'};
@@ -11732,19 +11789,27 @@ const uiText = initLanguage({
       const details=[];
       if(upgrade.note&&upgrade.state!=='idle')details.push(upgrade.note);
       else if(info?.checkError)details.push(info.checkError);
-      if(Number.isFinite(info?.checkedAt))details.push(uiText('检查于 ')+new Date(info.checkedAt*1000).toLocaleTimeString(document.documentElement.lang,{hour:'2-digit',minute:'2-digit'}));
+      if(Number.isFinite(info?.checkedAt))details.push(uiText('检查于 ')+new Date(info.checkedAt*1000).toLocaleTimeString(document.documentElement.lang||undefined,{hour:'2-digit',minute:'2-digit'}));
       const note=document.createElement('p');note.className='account-note';note.textContent=details.join(' · ');
       const active=upgrade.state==='waiting_idle'||upgrade.state==='upgrading';
-      if(allowActions&&info&&(active||info.updateAvailable)){
+      if(allowActions&&info){
         const actions=document.createElement('div'),button=document.createElement('button');
         actions.className='account-action';button.type='button';
         if(active){
           button.className='secondary';button.textContent=uiText('取消升级');
           button.setAttribute('aria-label',uiText('取消升级 ')+providerNames[provider]);
           button.onclick=()=>void postAgentUpdate(machine,{action:'cancel',provider,id:upgrade.id});
+        }else if(info.updateAvailable){
+          button.className='primary';button.textContent=uiText('手动升级');
+          button.setAttribute('aria-label',uiText('手动升级 ')+providerNames[provider]);
+          button.onclick=()=>showUpgradeConfirm(machine,info);
+        }else if(upgrade.state==='failed'){
+          button.className='primary';button.textContent=uiText('重试升级');
+          button.setAttribute('aria-label',uiText('重试升级 ')+providerNames[provider]);
+          button.onclick=()=>showUpgradeConfirm(machine,info);
         }else{
-          button.className='primary';button.textContent=uiText('后台升级');
-          button.setAttribute('aria-label',uiText('后台升级 ')+providerNames[provider]);
+          button.className='secondary';button.textContent=uiText('手动升级');
+          button.setAttribute('aria-label',uiText('手动升级 ')+providerNames[provider]);
           button.onclick=()=>showUpgradeConfirm(machine,info);
         }
         actions.append(note,button);row.append(actions);

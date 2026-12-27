@@ -43,7 +43,8 @@ from change_monitor import ChangeMonitor
 import claude_plugins
 import codex_native
 from codex_session import NativeSession, SessionError
-from gemini_provider import GeminiProvider, is_ready as gemini_ready
+from gemini_provider import GeminiProvider, agy_binary as gemini_agy_binary, is_ready as gemini_ready
+from agent_updates import AgentUpdateManager
 
 HOME = Path.home()
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
@@ -173,6 +174,27 @@ MODEL_CACHE = None
 MODEL_CACHE_AT = 0.0
 MODEL_LOCK = threading.Lock()
 GEMINI = GeminiProvider()
+
+
+def _agent_busy(provider: str) -> bool:
+    if provider == "gemini":
+        with GEMINI.lock:
+            return any(j.get("status") == "running" for j in GEMINI.state.get("jobs", {}).values())
+    with JOBS_LOCK:
+        return any(j.get("status") == "running" for j in JOBS.values())
+
+
+def _agent_upgraded(provider: str) -> None:
+    global MODEL_CACHE, MODEL_CACHE_AT
+    if provider == "codex":
+        with MODEL_LOCK:
+            MODEL_CACHE, MODEL_CACHE_AT = None, 0.0
+
+
+AGENT_UPDATES = AgentUpdateManager({
+    **({"codex": lambda: CODEX} if CODEX else {}),
+    **({"gemini": lambda: str(gemini_agy_binary())} if gemini_ready() else {}),
+}, is_busy=_agent_busy, on_upgraded=_agent_upgraded)
 
 
 def watched_thread_ids():
@@ -1494,11 +1516,14 @@ class Handler(BaseHTTPRequestHandler):
                     MONITOR.unsubscribe(inbox)
                     self.close_connection = True
                 return
+            if url.path == "/agent-updates":
+                force = parse_qs(url.query).get("refresh", [""])[0] == "1"
+                return AGENT_UPDATES.handle_get(self, refresh=force)
             if url.path == "/usage":
                 usage = rpc("account/rateLimits/read", {})
                 codex_usage = {"rateLimits": usage.get("rateLimits"),
                                "rateLimitsByLimitId": usage.get("rateLimitsByLimitId")}
-                payload = {**codex_usage, "checkedAt": time.time()}
+                payload = {**codex_usage, "checkedAt": time.time(), "agentUpdates": AGENT_UPDATES.snapshot()}
                 if gemini_ready():
                     payload["usageByProvider"] = {"codex": codex_usage, "gemini": GEMINI.usage()}
                 return self.send_json(200, payload)
@@ -1662,6 +1687,8 @@ class Handler(BaseHTTPRequestHandler):
         global THREAD_CACHE_AT, PROJECTS_SNAPSHOT_AT
         if not self.authorized():
             return self.send_json(403, {"error": "Forbidden"})
+        if urlsplit(self.path).path == "/agent-updates":
+            return AGENT_UPDATES.handle_post(self)
         if forward_delivery.handle(self, urlsplit(self.path).path, forward_delivery_store(), accept_forward_delivery,
                                    forward_delivery_receipt, schedule=schedule_forward_delivery): return
         if forward_export.handle(self, urlsplit(self.path).path, export_forward):

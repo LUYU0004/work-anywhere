@@ -165,6 +165,50 @@ class AgentUpdateManagerTests(unittest.TestCase):
         self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['claude']['upgrade']['state'] == 'cancelled')
         self.assertEqual(manager.snapshot(auto_refresh=False)['providers']['claude']['currentVersion'], '1.0.0')
 
+    def test_manual_upgrade_without_latest_version_and_sanitized_command(self):
+        installed = {'codex': '0.177.3'}
+        seen = []
+
+        def run_cmd(args, _stop, _timeout):
+            seen.append(args)
+            if args[0] == 'npm':
+                installed['codex'] = '0.180.0'
+            return 0, False
+
+        manager = AgentUpdateManager(
+            {'codex': lambda: '/secret/home/node_modules/@openai/codex/bin/codex.js', 'gemini': lambda: '/opt/agy'},
+            version_reader=lambda p, _b: installed.get(p, '1.6.4'),
+            latest_fetcher=lambda _p: None,
+            command_runner=run_cmd,
+            npm_fallback=lambda p, _b: ['npm', 'install', '-g', '@openai/codex@latest'] if p == 'codex' else None,
+        )
+        manager.snapshot()
+        self.wait_until(lambda: not any(v['checking'] for v in manager.snapshot(auto_refresh=False)['providers'].values())
+                        and manager.snapshot(auto_refresh=False)['providers']['codex']['checkedAt'] is not None)
+        snap = manager.snapshot(auto_refresh=False)
+        codex_info = snap['providers']['codex']
+        self.assertFalse(codex_info['updateAvailable'])
+        self.assertTrue(codex_info['canManualUpgrade'])
+        self.assertEqual(codex_info['manualCommand'], 'npm install -g @openai/codex@latest')
+        self.assertNotIn('/secret/home', codex_info['manualCommand'])
+        self.assertEqual(snap['providers']['gemini']['manualCommand'], 'agy update')
+        self.assertIsNotNone(codex_info.get('checkError'))
+
+        # Customer must still confirm explicitly before manual upgrade runs.
+        self.assertEqual(manager.request({'action': 'upgrade', 'provider': 'codex', 'confirmed': False})[0], 400)
+        self.assertEqual(seen, [])
+
+        # Confirmed manual upgrade falls back to npm when primary exits 0 without changing version.
+        code, _ = manager.request({'action': 'upgrade', 'provider': 'codex', 'confirmed': True})
+        self.assertEqual(code, 200)
+        self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['codex']['upgrade']['state'] == 'succeeded')
+        done = manager.snapshot(auto_refresh=False)['providers']['codex']
+        self.assertEqual(done['currentVersion'], '0.180.0')
+        self.assertEqual(done['latestVersion'], '0.180.0')
+        self.assertNotIn('checkError', done)
+        self.assertEqual(seen, [['/secret/home/node_modules/@openai/codex/bin/codex.js', 'update'],
+                                ['npm', 'install', '-g', '@openai/codex@latest']])
+
     def test_npm_fallback_and_sanitized_failure(self):
         installed = {'codex': '0.177.3'}
         seen = []
@@ -217,6 +261,11 @@ class RouteAndPackagingTests(unittest.TestCase):
         html = build_installer.mobile().decode('utf-8')
         self.assertIn('agentUpdatesDialog', html)
         self.assertIn('agentUpdateNotice', html)
+        self.assertIn('agentManualFallback', html)
+        for bridge_name in ('desktop_bridge.py', 'gemini_standalone_bridge.py', 'claude_bridge.py'):
+            src = (ROOT / 'services/bridge' / bridge_name).read_text(encoding='utf-8')
+            self.assertIn('AgentUpdateManager', src, bridge_name)
+            self.assertIn('/agent-updates', src, bridge_name)
 
 
 class ApiRoutingTests(unittest.TestCase):
