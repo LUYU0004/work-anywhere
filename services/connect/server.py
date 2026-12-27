@@ -107,8 +107,6 @@ def create(origin, state, demo=False, base_path=''):
 
     async def page(req):
         user = db.browser(auth.token(req))
-        if not user and not require_email_code and req.path == base_path+'/reset-password':
-            raise web.HTTPSeeOther(base_path+'/login')
         if not user and req.path not in auth_pages:
             raise web.HTTPSeeOther(base_path+'/login')
         if user and req.path in auth_pages:
@@ -164,7 +162,8 @@ def create(origin, state, demo=False, base_path=''):
                 f"& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -Uri '{public_url}/install.ps1'))) "
                 f"-Server '{public_url}' -Pair '{pending['ticket']}' -Autostart")
         return web.json_response(dict(devices=rows, pending=pending, now=int(time.time()), email=user['email'],
-                                      email_verified=bool(user['email_verified']), require_email_code=require_email_code))
+                                      email_verified=bool(user['email_verified']), require_email_code=require_email_code,
+                                      recovery_code_set=db.has_recovery_code(user['id'])))
 
     async def devices(req):
         data = await form(req)
@@ -229,7 +228,7 @@ def create(origin, state, demo=False, base_path=''):
         web.get(base_path+'/{name:connect\\.(js|css)}', asset),
         web.get(base_path+'/{name:storage\\.js}', asset),
         web.get(base_path+'/api/auth/session', session),
-        web.post(base_path+'/api/auth/{op:login|register|reset|code|logout|verification-code|verify-email}', accounts),
+        web.post(base_path+'/api/auth/{op:login|register|reset|code|logout|verification-code|verify-email|change-password|recovery-code}', accounts),
         web.get(base_path+'/oauth/{provider:github|google}', auth.oauth),
         web.get(base_path+'/oauth/{provider:github|google}/callback', auth.oauth),
         web.get(base_path+'/api/preferences/avatar', avatar),

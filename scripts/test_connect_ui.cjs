@@ -56,7 +56,7 @@ const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
     await page.getByRole('heading',{name:'创建账户'}).waitFor();
     assert.equal(await page.getAttribute('#password','autocomplete'),'new-password');
     assert.equal(await page.isVisible('#codeField'),!passwordOnly);
-    assert.equal(await page.isVisible('#forgot'),!passwordOnly);
+    assert.equal(await page.isVisible('#forgot'),true);
     await shot('signup');
     await page.setViewportSize({width:390,height:844});
     await shot('signup-mobile');
@@ -64,7 +64,11 @@ const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
     await page.waitForURL(origin+'/login');
     if(passwordOnly){
       await page.locator('#credentials').waitFor();
-      assert.equal(await page.isVisible('#forgot'),false);
+      assert.equal(await page.isVisible('#forgot'),true);
+      await page.click('#forgot');
+      await page.getByRole('heading',{name:'重置密码'}).waitFor();
+      assert.equal(await page.isVisible('#emailCode'),false);
+      assert.equal(await page.isVisible('#recoveryCodeInput'),true);
     }else{
       await page.click('#forgot');
       await page.getByRole('heading',{name:'重置密码'}).waitFor();
@@ -74,6 +78,7 @@ const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
     if(passwordOnly){
       assert.equal(await page.isVisible('#emailCode'),false);
       assert.equal(await page.isVisible('#getCode'),false);
+      assert.equal(await page.isVisible('#recoveryCodeInput'),false);
     }else{
       await page.click('#getCode');
       await page.waitForSelector('#codeHint:not(:empty)');

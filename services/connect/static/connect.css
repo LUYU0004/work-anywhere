@@ -67,7 +67,14 @@ aside a{flex:1;font-size:15px}
 #home{margin:54px auto}
 .heading{margin-bottom:28px}
 .panel,dialog{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:26px 30px;margin:16px 0}
-#emailRecovery summary{cursor:pointer;font-weight:580}
+#emailRecovery summary,#security summary{cursor:pointer;font-weight:580}
+.security-grid{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:18px}
+.security-grid form{max-width:460px}
+.security-grid h2{font-size:16px;margin-bottom:14px}
+.recovery-code{display:flex;align-items:center;gap:10px;margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#f6f8fb}
+.recovery-code code{font-size:15px;letter-spacing:.5px;user-select:all}
+#passwordHint,#recoveryHint:not(:empty){margin:8px 0;font-size:13px;color:var(--live)}
+@media(max-width:760px){.security-grid{grid-template-columns:1fr}}
 #verificationInfo{margin:14px 0;overflow-wrap:anywhere}
 #verificationHint:not(:empty){margin:12px 0}
 #verifyEmail{max-width:460px}

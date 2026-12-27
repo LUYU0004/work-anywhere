@@ -76,6 +76,28 @@ const uiText = initLanguage({
   "账户": ["Account","アカウント"],
   "创建账户": ["Create account","アカウントを作成"],
   "忘记密码": ["Forgot password?","パスワードを忘れた方"],
+  "恢复码": ["Recovery code","リカバリーコード"],
+  "账户安全": ["Account security","アカウントの安全性"],
+  "修改密码": ["Change password","パスワード変更"],
+  "当前密码": ["Current password","現在のパスワード"],
+  "新密码": ["New password","新しいパスワード"],
+  "保存新密码": ["Save new password","新しいパスワードを保存"],
+  "生成恢复码": ["Create recovery code","リカバリーコードを作成"],
+  "重新生成恢复码": ["Regenerate recovery code","リカバリーコードを再生成"],
+  "复制": ["Copy","コピー"],
+  "已复制": ["Copied","コピーしました"],
+  "密码已更新。": ["Password updated.","パスワードを更新しました。"],
+  "当前密码不正确": ["Current password is incorrect","現在のパスワードが正しくありません"],
+  "请填写当前密码": ["Enter your current password","現在のパスワードを入力してください"],
+  "恢复码不正确或已失效": ["Invalid or expired recovery code","リカバリーコードが無効か期限切れです"],
+  "请填写恢复码": ["Enter your recovery code","リカバリーコードを入力してください"],
+  "恢复码已生成，请立即保存。": ["Recovery code created. Save it now.","リカバリーコードを作成しました。今すぐ保存してください。"],
+  "恢复码只显示一次，请保存在安全的地方。": ["The code is shown once. Keep it somewhere safe.","コードは一度だけ表示されます。安全な場所に保管してください。"],
+  "已设置恢复码。重新生成会使旧恢复码失效。": ["Recovery code is set. Regenerating invalidates the old code.","リカバリーコードは設定済みです。再生成すると古いコードは無効になります。"],
+  "生成恢复码后，忘记密码时可以用它重置。恢复码只显示一次，请保存在安全的地方。": ["Create a recovery code to reset your password if you forget it. It is shown once; keep it safe.","パスワードを忘れたときに使うリカバリーコードを作成します。一度だけ表示されるので安全に保管してください。"],
+  "使用恢复码设置新密码，其他浏览器将退出登录。": ["Use your recovery code to set a new password. Other browsers will be signed out.","リカバリーコードで新しいパスワードを設定します。他のブラウザーはログアウトされます。"],
+  "使用登录后「账户安全」中生成的恢复码重置密码。": ["Use the recovery code from Account security after signing in.","ログイン後の「アカウントの安全性」で作成したリカバリーコードを使います。"],
+  "邮箱仅用作登录名。请在登录后的「账户安全」中生成恢复码，用于找回密码。": ["Email is used only as your sign-in name. Create a recovery code in Account security after signing in to reset your password.","メールアドレスはログイン名としてのみ使います。ログイン後の「アカウントの安全性」でリカバリーコードを作成し、パスワード再設定に使ってください。"],
   "或使用以下账户继续": ["Or continue with","他のアカウントで続ける"],
   "本机测试模式 · 验证码写入服务端 test-mail.txt": ["Local demo · Codes are written to test-mail.txt on the server","ローカルテスト · コードはサーバーの test-mail.txt に保存されます"],
   "工作流程示意": ["Example workflow","利用イメージ"],
@@ -241,17 +263,23 @@ function setupAuth(info){
   password.autocomplete=login?'current-password':'new-password';
   $('passLabel').textContent=login?uiText('密码'):reset?uiText('新密码'):uiText('设置密码');
   const mailEnabled=info.require_email_code!==false;
-  const needsCode=reset||(!login&&mailEnabled);
+  const recoveryReset=reset&&!mailEnabled;
+  const needsCode=(reset||(!login&&mailEnabled))&&mailEnabled;
   $('codeField').hidden=!needsCode;
   code.required=needsCode;
   code.disabled=!needsCode;
-  if(!mailEnabled&&!login)$('intro').textContent=uiText('邮箱仅用作登录名。暂不支持找回密码，请妥善保存密码。');
+  const recoveryInput=$('recoveryCodeInput');
+  $('recoveryField').hidden=!recoveryReset;
+  recoveryInput.required=recoveryReset;
+  recoveryInput.disabled=!recoveryReset;
+  if(!mailEnabled&&!login)$('intro').textContent=uiText('邮箱仅用作登录名。请在登录后的「账户安全」中生成恢复码，用于找回密码。');
+  if(recoveryReset)$('intro').textContent=uiText('使用恢复码设置新密码，其他浏览器将退出登录。');
   submit.textContent=login?uiText('登录'):reset?uiText('保存并登录'):uiText('创建账户');
   if(!login){
     $('toggle').href=basePath+'/login';
     $('toggle').textContent=reset?uiText('返回登录'):uiText('已有账户？登录');
   }
-  $('forgot').hidden=reset||!mailEnabled;
+  $('forgot').hidden=reset;
 
   const cooldowns=new Map();
   let timer,sending=false;
@@ -292,8 +320,9 @@ function setupAuth(info){
     try{
       const credentials={email:email.value,password:password.value};
       if(needsCode)credentials.code=code.value;
+      if(recoveryReset)credentials.recovery_code=recoveryInput.value;
       await api('auth/'+mode,credentials);
-      password.value=code.value='';
+      password.value=code.value=recoveryInput.value='';
       location.replace(basePath+'/');
     }catch(e){error.textContent=e.message;submit.disabled=false}
   };
@@ -329,6 +358,34 @@ $('verifyEmail').onsubmit=event=>{
     notify(uiText('邮箱已验证，之后可以通过邮件找回密码。'),true);
     await refresh();
   });
+};
+$('changePassword').onsubmit=event=>{
+  event.preventDefault();
+  run($('savePassword'),async()=>{
+    await api('auth/change-password',{current_password:$('currentPassword').value,new_password:$('newPassword').value});
+    $('currentPassword').value=$('newPassword').value='';
+    $('passwordHint').textContent=uiText('密码已更新。');
+    notify(uiText('密码已更新。'),true);
+  });
+};
+$('recoveryForm').onsubmit=event=>{
+  event.preventDefault();
+  run($('createRecovery'),async()=>{
+    const password=$('recoveryPassword').value;
+    if(!password){$('recoveryHint').textContent=uiText('请填写当前密码');return}
+    const result=await api('auth/recovery-code',{password});
+    $('recoveryPassword').value='';
+    $('recoveryCode').hidden=false;
+    $('recoveryCode').querySelector('code').textContent=result.code;
+    $('recoveryHint').textContent=uiText('恢复码已生成，请立即保存。');
+    notify(uiText('恢复码已生成，请立即保存。'),true);
+    await refresh();
+  });
+};
+$('copyRecovery').onclick=async()=>{
+  const code=$('recoveryCode').querySelector('code').textContent;
+  try{await navigator.clipboard.writeText(code);$('copyRecovery').textContent=uiText('已复制')}
+  catch{notify(uiText('请手动复制恢复码'))}
 };
 $('add').onclick=()=>run($('add'),async()=>{await api('devices/invite',{});connected='';await refresh()});
 $('cancel').onclick=()=>run($('cancel'),async()=>{await api('devices/cancel',{ticket:pending.ticket});await refresh()});
@@ -425,7 +482,11 @@ async function refresh(){
   $('verifyEmail').hidden=!data.require_email_code;
   $('verificationInfo').textContent=data.require_email_code?
     uiText('验证码将发送至 ')+data.email+uiText('。验证需要原登录密码，已绑定的设备不受影响。'):
-    uiText('当前服务暂未开放邮件验证和密码找回，请妥善保存登录密码。');
+    uiText('当前服务暂未开放邮件验证，请使用账户安全中的恢复码找回密码。');
+  $('recoveryInfo').textContent=data.recovery_code_set?
+    uiText('已设置恢复码。重新生成会使旧恢复码失效。'):
+    uiText('生成恢复码后，忘记密码时可以用它重置。恢复码只显示一次，请保存在安全的地方。');
+  $('createRecovery').textContent=data.recovery_code_set?uiText('重新生成恢复码'):uiText('生成恢复码');
   const list=data.devices;
   const target=list.find(d=>d.online)||list[0];
   $('openTasks').hidden=!target;

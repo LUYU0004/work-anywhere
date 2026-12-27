@@ -118,6 +118,8 @@ class Auth:
     async def handle(self, req, op, data):
         if op in ('verification-code', 'verify-email'):
             return await self.verify_existing(req, op, data)
+        if op in ('change-password', 'recovery-code'):
+            return await self.security(req, op, data)
         if op == 'logout':
             tok = self.token(req)
             self.db.logout(tok)
@@ -132,8 +134,8 @@ class Auth:
         self.limit(('auth', req.remote), 60)
         self.limit(('email', email), 18)
         if not self.require_email_code:
-            if op in ('reset', 'code'):
-                raise web.HTTPForbidden(text='暂未开放邮件验证和密码找回')
+            if op == 'code':
+                raise web.HTTPForbidden(text='暂未开放邮件验证码')
             if op == 'register':
                 self.limit(('signup', req.remote), 10, 3600)
         if op == 'code':
@@ -156,8 +158,18 @@ class Auth:
                     raise web.HTTPServiceUnavailable(text='验证码邮件暂时无法发送，请稍后再试')
             return web.json_response({'ok': True})
         password = data.get('password', '')
-        if not 10 <= len(password) <= 256:
+        if not isinstance(password, str) or not 10 <= len(password) <= 256:
             raise web.HTTPBadRequest(text='密码需为 10 到 256 个字符')
+        if op == 'reset' and not self.require_email_code:
+            recovery = data.get('recovery_code', '')
+            if not isinstance(recovery, str) or not recovery.strip():
+                raise web.HTTPBadRequest(text='请填写恢复码')
+            async with self.hash_slots:
+                hashed = await asyncio.to_thread(self.hasher.hash, password)
+                if not self.db.reset_with_recovery(email, recovery, hashed):
+                    raise web.HTTPBadRequest(text='恢复码不正确或已失效')
+                self._session_epoch += 1
+            return self.login(req, email, password=hashed)
         async with self.hash_slots:
             if op in ('register', 'reset'):
                 if op == 'reset' or self.require_email_code:
@@ -176,6 +188,32 @@ class Auth:
             else:
                 raise web.HTTPNotFound()
         return self.login(req, email, password=hashed)
+
+    async def security(self, req, op, data):
+        user = self.require(req)
+        self.limit(('security', user['id']), 20)
+        self.limit(('auth', req.remote), 60)
+        password = data.get('current_password') if op == 'change-password' else data.get('password')
+        if not isinstance(password, str) or not password:
+            raise web.HTTPBadRequest(text='请填写当前密码')
+        row = self.db.user(user['email'])
+        hashed = row['password'] if row else None
+        async with self.hash_slots:
+            try:
+                await asyncio.to_thread(self.hasher.verify, hashed or self.dummy, password)
+            except VerificationError:
+                raise web.HTTPForbidden(text='当前密码不正确')
+        if op == 'recovery-code':
+            code = self.db.set_recovery_code(user['id'])
+            return web.json_response({'code': code})
+        new_password = data.get('new_password', '')
+        if not isinstance(new_password, str) or not 10 <= len(new_password) <= 256:
+            raise web.HTTPBadRequest(text='新密码需为 10 到 256 个字符')
+        async with self.hash_slots:
+            new_hash = await asyncio.to_thread(self.hasher.hash, new_password)
+        if not self.db.change_password(user['id'], new_hash, keep_token=self.token(req)):
+            raise web.HTTPUnauthorized(text='账号已更改，请重新登录')
+        return web.json_response({'ok': True})
 
     async def verify_existing(self, req, op, data):
         user = self.require(req)

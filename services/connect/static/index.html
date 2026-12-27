@@ -31,6 +31,11 @@
         </div>
         <small id="codeHint" role="status"></small>
       </div>
+      <div id="recoveryField" hidden>
+        <label for="recoveryCodeInput">恢复码</label>
+        <input id="recoveryCodeInput" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <small>使用登录后「账户安全」中生成的恢复码重置密码。</small>
+      </div>
       <label><span id="passLabel">密码</span><input id="password" type="password" placeholder="至少 10 个字符" required minlength="10" maxlength="256" autocomplete="current-password"></label>
       <p id="formError" role="alert"></p>
       <button class="primary" id="submit">登录</button>
@@ -67,6 +72,28 @@
         <p id="verificationHint" role="status"></p>
         <button class="primary" id="confirmVerification">验证邮箱</button>
       </form>
+    </details>
+  </section>
+  <section class="panel" id="security">
+    <details>
+      <summary>账户安全</summary>
+      <div class="security-grid">
+        <form id="changePassword">
+          <h2>修改密码</h2>
+          <label>当前密码<input id="currentPassword" type="password" required minlength="10" maxlength="256" autocomplete="current-password"></label>
+          <label>新密码<input id="newPassword" type="password" required minlength="10" maxlength="256" autocomplete="new-password"></label>
+          <p id="passwordHint" role="status"></p>
+          <button class="primary" id="savePassword" type="submit">保存新密码</button>
+        </form>
+        <form id="recoveryForm">
+          <h2>恢复码</h2>
+          <p id="recoveryInfo">生成恢复码后，忘记密码时可以用它重置。恢复码只显示一次，请保存在安全的地方。</p>
+          <label>当前密码<input id="recoveryPassword" type="password" required minlength="10" maxlength="256" autocomplete="current-password"></label>
+          <p id="recoveryHint" role="status"></p>
+          <div class="recovery-code" id="recoveryCode" hidden><code></code><button type="button" class="secondary" id="copyRecovery">复制</button></div>
+          <button class="primary" id="createRecovery" type="submit">生成恢复码</button>
+        </form>
+      </div>
     </details>
   </section>
   <section class="panel" id="pairing" hidden>

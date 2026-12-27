@@ -18,6 +18,18 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+
+def new_recovery_code():
+    chars = [secrets.choice(RECOVERY_ALPHABET) for _ in range(16)]
+    return '-'.join(''.join(chars[i:i+4]) for i in range(0, 16, 4))
+
+
+def normalize_recovery(value):
+    return ''.join(ch for ch in str(value or '').upper() if ch.isalnum())
+
+
 class Store:
     def __init__(self, path):
         self.path = path
@@ -40,6 +52,7 @@ class Store:
                     label TEXT NOT NULL, agents TEXT NOT NULL, seen INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS owned ON devices(uid);
                 CREATE TABLE IF NOT EXISTS encrypted_devices(device TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS recovery_codes(uid TEXT PRIMARY KEY, sha TEXT NOT NULL, created INTEGER NOT NULL);
             """)
             # Before password-only signup, every row required mailbox proof or verified OAuth.
             if 'email_verified' not in {r['name'] for r in db.execute('PRAGMA table_info(users)')}:
@@ -150,6 +163,39 @@ class Store:
     def logout(self, token):
         with self.transaction() as db:
             db.execute("DELETE FROM sessions WHERE sha=?", (digest(token),))
+
+    def set_recovery_code(self, uid):
+        code = new_recovery_code()
+        with self.transaction() as db:
+            db.execute('INSERT OR REPLACE INTO recovery_codes VALUES(?,?,?)',
+                       (uid, digest(normalize_recovery(code)), int(time.time())))
+        return code
+
+    def has_recovery_code(self, uid):
+        with self._read() as db:
+            return bool(db.execute('SELECT 1 FROM recovery_codes WHERE uid=?', (uid,)).fetchone())
+
+    def reset_with_recovery(self, email, code, hashed):
+        with self.transaction() as db:
+            row = db.execute('''SELECT users.id, recovery_codes.sha FROM users
+                JOIN recovery_codes ON recovery_codes.uid=users.id WHERE users.email=?''', (email,)).fetchone()
+            if not row or not hmac.compare_digest(digest(normalize_recovery(code)), row['sha']):
+                return False
+            db.execute('UPDATE users SET password=? WHERE id=?', (hashed, row['id']))
+            db.execute('DELETE FROM sessions WHERE uid=?', (row['id'],))
+            db.execute('DELETE FROM recovery_codes WHERE uid=?', (row['id'],))
+            return True
+
+    def change_password(self, uid, hashed, keep_token=None):
+        with self.transaction() as db:
+            updated = db.execute('UPDATE users SET password=? WHERE id=?', (hashed, uid))
+            if not updated.rowcount:
+                return False
+            if keep_token:
+                db.execute('DELETE FROM sessions WHERE uid=? AND sha!=?', (uid, digest(keep_token)))
+            else:
+                db.execute('DELETE FROM sessions WHERE uid=?', (uid,))
+            return True
 
     def invite(self, uid):
         ticket = secret()
