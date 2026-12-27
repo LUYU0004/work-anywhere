@@ -120,8 +120,27 @@ def fetch_latest_version(provider, timeout=8):
     return parse_version(payload.get('version'))
 
 
+def npm_global_prefix(binary):
+    """Return the npm prefix that contains an installed package, e.g. ~/.npm-global for its lib/node_modules."""
+    if not binary:
+        return None
+    try:
+        resolved = Path(str(binary)).resolve().as_posix()
+    except OSError:
+        return None
+    for marker in ('/lib/node_modules/', '/node_modules/'):
+        index = resolved.find(marker)
+        if index > 0:
+            return resolved[:index]
+    return None
+
+
 def npm_fallback_command(provider, binary):
-    """If Claude/Codex is installed via npm, return the matching global npm update command."""
+    """If Claude/Codex is installed via npm, return the matching global npm update command.
+
+    Use the prefix that actually holds the binary instead of npm's configured default
+    (which may be a root-owned /usr when the CLI was installed with an explicit prefix).
+    """
     package = NPM_PACKAGES.get(provider)
     if not package or not binary:
         return None
@@ -131,8 +150,32 @@ def npm_fallback_command(provider, binary):
         return None
     if f'node_modules/{package}' not in resolved:
         return None
+    prefix = npm_global_prefix(binary)
     npm_bin = shutil.which('npm')
-    return [npm_bin, 'install', '-g', f'{package}@latest'] if npm_bin else None
+    if not npm_bin and prefix:
+        candidate = Path(prefix) / 'bin' / 'npm'
+        npm_bin = str(candidate) if candidate.is_file() else None
+    if not npm_bin:
+        return None
+    command = [npm_bin, 'install', '-g']
+    if prefix:
+        command += ['--prefix', prefix]
+    command.append(f'{package}@latest')
+    return command
+
+
+def claude_update_failure_hint(home=None):
+    """Translate Claude's own last update status into a short user-facing reason without local paths."""
+    path = (Path(home) / '.claude/.last-update-result.json') if home else (Path.home() / '.claude/.last-update-result.json')
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get('outcome') != 'failed':
+        return None
+    if data.get('status') == 'no_permissions':
+        return '升级失败：没有写入安装目录的权限，请检查 npm 全局目录的 prefix 配置后重试'
+    return None
 
 
 def manual_upgrade_command(provider, binary=None):
@@ -423,7 +466,10 @@ class AgentUpdateManager:
                     except Exception:
                         pass
                     return
-            self._finish_upgrade(provider, upgrade_id, 'failed', from_version, new_version, '后台升级未能完成，请检查设备网络或权限后重试')
+            note = '后台升级未能完成，请检查设备网络或权限后重试'
+            if provider == 'claude':
+                note = claude_update_failure_hint() or note
+            self._finish_upgrade(provider, upgrade_id, 'failed', from_version, new_version, note)
         except TimeoutError:
             self._finish_upgrade(provider, upgrade_id, 'failed', from_version, None, '后台升级超时，请稍后重试')
         except Exception:

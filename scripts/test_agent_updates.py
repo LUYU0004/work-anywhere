@@ -209,6 +209,54 @@ class AgentUpdateManagerTests(unittest.TestCase):
         self.assertEqual(seen, [['/secret/home/node_modules/@openai/codex/bin/codex.js', 'update'],
                                 ['npm', 'install', '-g', '@openai/codex@latest']])
 
+    def test_npm_fallback_uses_the_prefix_where_the_cli_is_installed(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        prefix = Path(tmp.name) / 'npm-global'
+        binary = prefix / 'lib' / 'node_modules' / '@anthropic-ai' / 'claude-code' / 'bin' / 'claude.exe'
+        binary.parent.mkdir(parents=True)
+        binary.write_text('', encoding='utf-8')
+        link = Path(tmp.name) / 'bin' / 'claude'
+        link.parent.mkdir()
+        link.symlink_to(binary)
+        with patch('shutil.which', return_value='/usr/bin/npm'):
+            command = agent_updates.npm_fallback_command('claude', link)
+            self.assertEqual(command, ['/usr/bin/npm', 'install', '-g', '--prefix', str(prefix), '@anthropic-ai/claude-code@latest'])
+            self.assertIsNone(agent_updates.npm_fallback_command('claude', str(Path(tmp.name) / 'other' / 'claude')))
+        bundled_npm = prefix / 'bin' / 'npm'
+        bundled_npm.parent.mkdir(parents=True, exist_ok=True)
+        bundled_npm.write_text('', encoding='utf-8')
+        with patch('shutil.which', return_value=None):
+            self.assertEqual(agent_updates.npm_fallback_command('claude', str(binary)),
+                             [str(bundled_npm), 'install', '-g', '--prefix', str(prefix), '@anthropic-ai/claude-code@latest'])
+
+    def test_permission_failure_reason_is_exposed_without_local_paths(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        (home / '.claude').mkdir()
+        (home / '.claude' / '.last-update-result.json').write_text(json.dumps({
+            'outcome': 'failed', 'status': 'no_permissions', 'path': 'npm-global',
+            'version_from': '2.1.337', 'version_to': '2.1.358'}), encoding='utf-8')
+        note = agent_updates.claude_update_failure_hint(home)
+        self.assertIn('权限', note)
+        self.assertNotIn(str(home), note)
+
+        installed = {'claude': '2.1.337'}
+        manager = AgentUpdateManager(
+            {'claude': lambda: '/fake/bin/claude'},
+            version_reader=lambda p, _b: installed[p],
+            latest_fetcher=lambda _p: '2.1.358',
+            command_runner=lambda _a, _s, _t: (1, False),
+            npm_fallback=lambda _p, _b: None,
+        )
+        with patch.object(agent_updates, 'claude_update_failure_hint', return_value=note):
+            manager.snapshot()
+            self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['claude']['checkedAt'] is not None)
+            manager.request({'action': 'upgrade', 'provider': 'claude', 'confirmed': True})
+            self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['claude']['upgrade']['state'] == 'failed')
+            self.assertIn('权限', manager.snapshot(auto_refresh=False)['providers']['claude']['upgrade']['note'])
+
     def test_npm_fallback_and_sanitized_failure(self):
         installed = {'codex': '0.177.3'}
         seen = []
