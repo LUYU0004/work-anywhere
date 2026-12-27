@@ -972,7 +972,7 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--running-dot) 54%,transparent);
   opacity:.75
 }
-/* The pane and composer perimeters pulse independently of their text and scrollable content. */
+/* The output pane perimeter pulses independently of its text and scrollable content. */
 .chat.executing::after,#filePreviewPane.executing::after{
   content:"";position:absolute;inset:0;z-index:5;pointer-events:none;border-radius:inherit;
   box-shadow:
@@ -980,19 +980,11 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
     inset 0 0 18px 1px color-mix(in srgb,var(--running-dot) 32%,transparent);
   opacity:.85
 }
-.chat.executing #composerWrap>.composer{position:relative}
-.chat.executing #composerWrap>.composer::after{
-  content:"";position:absolute;inset:-1px;z-index:1;pointer-events:none;border-radius:inherit;
-  box-shadow:
-    0 0 0 2px color-mix(in srgb,var(--running-dot) 92%,transparent),
-    0 0 16px 2px color-mix(in srgb,var(--running-dot) 44%,transparent);
-  opacity:.85
-}
 @keyframes running-card-pulse{0%,100%{opacity:.25}50%{opacity:1}}
 @keyframes running-perimeter-pulse{0%,100%{opacity:.16}50%{opacity:1}}
 @media(prefers-reduced-motion:no-preference){
   .thread.executing::after{animation:running-card-pulse 2.6s ease-in-out infinite}
-  .chat.executing::after,#filePreviewPane.executing::after,.chat.executing #composerWrap>.composer::after{animation:running-perimeter-pulse 1.8s ease-in-out infinite}
+  .chat.executing::after,#filePreviewPane.executing::after{animation:running-perimeter-pulse 1.8s ease-in-out infinite}
 }
 .thread-activity:has(.running-indicator){display:inline-flex;align-items:center;gap:6px;color:var(--running-ink);margin-top:0}
 .thread-activity:has(.running-indicator)::before{content:none}
