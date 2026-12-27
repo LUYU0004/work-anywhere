@@ -14,10 +14,10 @@
 
 ## Global Constraints
 
-- 在仓库根目录 `/home/jghuang/work-anywhere` 执行所有命令。
+- 在仓库根目录 `~/work-anywhere` 执行所有命令。
 - 浏览器测试和渲染脚本需要两个环境变量（每个新终端都先执行）：
   `export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright CHROME_PATH=$HOME/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome`
-- Python 用 `/home/jghuang/anaconda3/bin/python3`。
+- Python 用 `python3`。
 - `apps/mobile/index.html` 保持 CRLF 换行；下面的修改脚本按字节读写，新增的行用 `\r\n`。
 - 主题设置值不变：`gemini-light`（默认）、`gemini-dark`、`auto`、`classic`。
 - 网页上的 logo 只有形状 + `var(--text-gradient)` 填色：不要背景色、圆角、阴影，也不要按主题单独定义 logo 颜色（用户明确要求：简单、没有底板、颜色跟着主题走）。
@@ -35,7 +35,7 @@
 - Modify: `apps/ios/create_project.py` — 删除 Pillow 画图，只写 `Contents.json`。
 - Modify: `apps/ios/Working996/Assets.xcassets/AppIcon.appiconset/AppIcon.png` — 重新渲染。
 - Create: `scripts/test_app_icon.py` — 检查 PNG 尺寸、格式和内容。
-- Modify: `docs/DEVELOPMENT-217.md` — 追加本次改动记录。
+- Modify: `仓库外私有历史记录` — 追加本次改动记录。
 
 ---
 
@@ -109,7 +109,7 @@ Expected: 退出码 1，输出 `AssertionError [ERR_ASSERTION]: gemini-light: .b
 
 - [ ] **Step 3: 修改样式**
 
-保存为会话临时目录里的 `logo_css.py`（不要放进仓库），在仓库根目录运行 `/home/jghuang/anaconda3/bin/python3 <临时目录>/logo_css.py`：
+保存为会话临时目录里的 `logo_css.py`（不要放进仓库），在仓库根目录运行 `python3 <临时目录>/logo_css.py`：
 
 ```python
 from pathlib import Path
@@ -148,7 +148,7 @@ Expected: 输出 `updated apps/mobile/index.html`；任何 `AssertionError` 说�
 Run: `node scripts/test_mobile_logo.cjs && node scripts/test_mobile_theme.cjs && echo PASS`
 Expected: `PASS`
 
-Run: `/home/jghuang/anaconda3/bin/python3 -c "s=open('apps/mobile/index.html','rb').read();print(s.count(b'\n')==s.count(b'\r\n'))"`
+Run: `python3 -c "s=open('apps/mobile/index.html','rb').read();print(s.count(b'\n')==s.count(b'\r\n'))"`
 Expected: `True`（仍全部是 CRLF）
 
 - [ ] **Step 5: 提交**
@@ -226,7 +226,7 @@ Expected: 退出码 1，输出 `AssertionError [ERR_ASSERTION]: the page has an 
 
 - [ ] **Step 3: 加入标签页图标**
 
-保存为会话临时目录里的 `logo_favicon.py`，在仓库根目录运行 `/home/jghuang/anaconda3/bin/python3 <临时目录>/logo_favicon.py`：
+保存为会话临时目录里的 `logo_favicon.py`，在仓库根目录运行 `python3 <临时目录>/logo_favicon.py`：
 
 ```python
 from pathlib import Path
@@ -266,7 +266,7 @@ Expected: 输出 `updated apps/mobile/index.html`。
 Run: `node scripts/test_mobile_logo.cjs && node scripts/test_mobile_theme.cjs && echo PASS`
 Expected: `PASS`
 
-Run: `/home/jghuang/anaconda3/bin/python3 -c "s=open('apps/mobile/index.html','rb').read();print(s.count(b'\n')==s.count(b'\r\n'))"`
+Run: `python3 -c "s=open('apps/mobile/index.html','rb').read();print(s.count(b'\n')==s.count(b'\r\n'))"`
 Expected: `True`
 
 - [ ] **Step 5: 提交**
@@ -340,7 +340,7 @@ if __name__ == '__main__':
 
 - [ ] **Step 2: 运行测试，确认失败**
 
-Run: `/home/jghuang/anaconda3/bin/python3 -m unittest scripts/test_app_icon.py -v`
+Run: `python3 -m unittest scripts/test_app_icon.py -v`
 Expected: `test_icon_is_an_opaque_1024_png_listed_in_the_catalog ... ok`，`test_icon_is_the_full_bleed_brand_gradient_not_the_old_letters ... FAIL`（`corner (247, 248, 245)`）。
 
 - [ ] **Step 3: 创建图标源文件**
@@ -423,12 +423,12 @@ if not (icon_dir / "AppIcon.png").is_file():
 - [ ] **Step 6: 渲染图标，确认测试通过**
 
 Run: `node scripts/render_app_icon.cjs`
-Expected: `Wrote /home/jghuang/work-anywhere/apps/ios/Working996/Assets.xcassets/AppIcon.appiconset/AppIcon.png`
+Expected: `Wrote ~/work-anywhere/apps/ios/Working996/Assets.xcassets/AppIcon.appiconset/AppIcon.png`
 
-Run: `/home/jghuang/anaconda3/bin/python3 -m unittest scripts/test_app_icon.py -v`
+Run: `python3 -m unittest scripts/test_app_icon.py -v`
 Expected: 两项都是 `ok`。
 
-Run: `/home/jghuang/anaconda3/bin/python3 -c "import ast;ast.parse(open('apps/ios/create_project.py').read());print('ok')" && grep -c -E '^(from|import) PIL' apps/ios/create_project.py`
+Run: `python3 -c "import ast;ast.parse(open('apps/ios/create_project.py').read());print('ok')" && grep -c -E '^(from|import) PIL' apps/ios/create_project.py`
 Expected: `ok`，然后 `0`。
 
 不要在 217 上运行 `create_project.py` 本身：仓库里的工程文件是 Windows 生成的 CRLF 换行，在 Linux 上重新生成会把 4 个文件全部改成 LF，产生无意义的差异。
@@ -447,11 +447,11 @@ git commit -m "Draw the iOS app icon from the cursor-planet SVG"
 ### Task 4: 全量回归、截图自查和开发记录
 
 **Files:**
-- Modify: `docs/DEVELOPMENT-217.md`（文末追加）
+- Modify: `仓库外私有历史记录`（文末追加）
 
 - [ ] **Step 1: 跑全部测试**
 
-Run: `/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py' 2>&1 | tail -3`
+Run: `python3 -m unittest discover -s scripts -p 'test_*.py' 2>&1 | tail -3`
 Expected: 最后一行 `OK`。如有失败，照实记录输出并停下来报告；不要用 `git stash` 或 `git checkout` 去对比（工作区里可能有别的会话未提交的改动），也不要顺手修与本计划无关的测试。
 
 Run: `for t in scripts/test_*.cjs; do node "$t" >/dev/null 2>&1 && echo "PASS $t" || echo "FAIL $t"; done`
@@ -492,7 +492,7 @@ const out=process.argv[2]||'.';
 
 - [ ] **Step 3: 追加开发记录**
 
-在 `docs/DEVELOPMENT-217.md` 文末追加：
+在 `仓库外私有历史记录` 文末追加：
 
 ```markdown
 
@@ -510,6 +510,6 @@ const out=process.argv[2]||'.';
 - [ ] **Step 4: 提交**
 
 ```bash
-git add docs/DEVELOPMENT-217.md
+git add 仓库外私有历史记录
 git commit -m "Record the cursor-planet logo in the development log"
 ```

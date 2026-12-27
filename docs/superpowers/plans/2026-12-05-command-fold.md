@@ -12,14 +12,14 @@
 
 ## Global Constraints
 
-- Only `apps/mobile/index.html` and the new `scripts/test_mobile_command_fold.cjs` change, plus a record in `docs/DEVELOPMENT-217.md`. No bridge or `app.py` changes.
+- Only `apps/mobile/index.html` and the new `scripts/test_mobile_command_fold.cjs` change, plus a record in `仓库外私有历史记录`. No bridge or `app.py` changes.
 - `apps/mobile/index.html` uses CRLF line endings. Edit it with the Edit tool. After every edit, `file apps/mobile/index.html` must still say `with CRLF line terminators` and `git diff --stat` must stay small. Never rewrite it with Python text mode.
 - `updateBubble()` rewrites `className` on every call, so fold state lives in `data-fold`, never in a class.
 - Summary text, in fixed order, joined by ` · `: `运行了 N 条命令`, `读了 N 个文件`, `改了 N 个文件`, `其他 N 项`. Show only the non-zero parts.
 - Running label: `正在运行 · <first line of the run's last item>`.
 - Shell tools: `Bash bash shell exec exec_command run_command`. Read tools: `Read read_file view_file NotebookRead`. Edit tools: `Edit MultiEdit Write NotebookEdit fileChange apply_patch replace_file_content multi_replace_file_content write_to_file`.
-- Run browser tests with `PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome`.
-- Work in `/home/jghuang/work-anywhere/.worktrees/command-fold` on branch `command-fold`.
+- Run browser tests with `PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright CHROME_PATH=/path/to/chrome`.
+- Work in `~/work-anywhere/.worktrees/command-fold` on branch `command-fold`.
 
 ---
 
@@ -133,7 +133,7 @@ async function checkSummaries(page,label){
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /home/jghuang/work-anywhere/.worktrees/command-fold && PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node scripts/test_mobile_command_fold.cjs`
+Run: `cd ~/work-anywhere/.worktrees/command-fold && PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright CHROME_PATH=/path/to/chrome node scripts/test_mobile_command_fold.cjs`
 Expected: FAIL with `AssertionError ... multi phone: one summary per run` (actual `[]`).
 
 - [ ] **Step 3: Add the CSS**
@@ -632,14 +632,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 5: Full regression and record
 
 **Files:**
-- Modify: `docs/DEVELOPMENT-217.md` (append a section)
+- Modify: `仓库外私有历史记录` (append a section)
 
 - [ ] **Step 1: Run every test**
 
 ```bash
-cd /home/jghuang/work-anywhere/.worktrees/command-fold
-export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome
-PY=/home/jghuang/anaconda3/bin/python3
+cd ~/work-anywhere/.worktrees/command-fold
+export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright CHROME_PATH=/path/to/chrome
+PY=python3
 $PY -m unittest discover -s scripts -p 'test_*.py'
 $PY -m unittest discover -s services/api -p 'test_*.py'
 $PY -m unittest discover -s services/runner -p 'test_*.py'
@@ -656,7 +656,7 @@ Take phone and desktop screenshots of T1 folded, expanded and with one item open
 
 - [ ] **Step 3: Record**
 
-Append to `docs/DEVELOPMENT-217.md`:
+Append to `仓库外私有历史记录`:
 
 ```markdown
 
@@ -674,10 +674,10 @@ Append to `docs/DEVELOPMENT-217.md`:
 - [ ] **Step 4: Commit**
 
 ```bash
-git add docs/DEVELOPMENT-217.md
+git add 仓库外私有历史记录
 git commit -m "Record the command output folding
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-Merging into main and publishing happen only after Jonty agrees. Before merging, run `git log main..command-fold` and `git log command-fold..main`, merge main into the branch, rerun Step 1, and check the live hashes with `python3 scripts/publish_cloud.py` (no arguments).
+Merging into main and publishing happen only after 所有者 agrees. Before merging, run `git log main..command-fold` and `git log command-fold..main`, merge main into the branch, rerun Step 1, and check the live hashes with `python3 scripts/publish_cloud.py` (no arguments).

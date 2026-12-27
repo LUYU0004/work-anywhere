@@ -4,7 +4,7 @@
 
 ## 背景
 
-网页任务不再有 30 分钟上限（main `8edfa72`），卡住或不想要的任务只能在机器上结束进程或重启桥接。Jonty 要一个和官方应用一样的停止按钮：ChatGPT、Claude 网页版在生成时把发送按钮换成停止；Claude Code、Codex 在运行时可以排队消息，按 Esc 中断，排队的消息回到输入框。
+网页任务不再有 30 分钟上限（main `8edfa72`），卡住或不想要的任务只能在机器上结束进程或重启桥接。所有者 要一个和官方应用一样的停止按钮：ChatGPT、Claude 网页版在生成时把发送按钮换成停止；Claude Code、Codex 在运行时可以排队消息，按 Esc 中断，排队的消息回到输入框。
 
 ## 一、按钮
 
@@ -47,4 +47,4 @@
 
 ## 四、上线
 
-网页和 `services/api/` 用 `scripts/publish_cloud.py --deploy --from-head` 发布；218 桥接直接替换重启；217 桥接用 `deploy-bridge-when-idle.sh` 等空闲后替换重启。顺序：先桥接、后网页，网页上线时桥接已支持停止接口（桥接先上线时旧网页没有按钮，不受影响）。Jonty 已同意开发后直接上线。
+网页和 `services/api/` 用 `scripts/publish_cloud.py --deploy --from-head` 发布；218 桥接直接替换重启；217 桥接用 `deploy-bridge-when-idle.sh` 等空闲后替换重启。顺序：先桥接、后网页，网页上线时桥接已支持停止接口（桥接先上线时旧网页没有按钮，不受影响）。所有者 已同意开发后直接上线。

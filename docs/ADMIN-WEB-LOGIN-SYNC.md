@@ -4,7 +4,7 @@ Branch: `admin-web-login`. Captured from the live cloud installation on 2026-12-
 
 `services/api/app.py`, `apps/mobile/index.html`, login modules and referenced meeting modules/assets are the live versions. `deploy/996.nginx` is copied from `/etc/nginx/sites-available/voiceide-996`; the publisher template was verified identical before export. Preserve this configuration when publishing so browser login is not replaced by the previous Basic-auth configuration.
 
-This branch is a synchronization baseline, not a merge or deployment. Jonty should merge feature changes into this baseline, retaining the existing layout, themes, quota indicator and login flow. No production application files were modified during this synchronization.
+This branch is a synchronization baseline, not a merge or deployment. 所有者 should merge feature changes into this baseline, retaining the existing layout, themes, quota indicator and login flow. No production application files were modified during this synchronization.
 
 No htpasswd, workspace registry, session database, private keys, API keys or runtime data are included. Source literals were scanned for credential patterns and authentication configuration reviewed. Certificate/key file paths in Nginx are references only.
 

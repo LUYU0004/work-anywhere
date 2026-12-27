@@ -4,7 +4,7 @@
 
 ## 一、背景
 
-会话里每次工具调用都显示成一个深色代码块（`.bubble.command`）。Bash 类命令的块里是「$ 命令」加输出的最后 2000 个字符，最高 240px，块内滚动；读文件、改文件等是一行「▶ Read · app.py」。Claude 一轮常连跑十几条命令，满屏都是这种块。Jonty 基本不看命令输出，希望默认折叠。
+会话里每次工具调用都显示成一个深色代码块（`.bubble.command`）。Bash 类命令的块里是「$ 命令」加输出的最后 2000 个字符，最高 240px，块内滚动；读文件、改文件等是一行「▶ Read · app.py」。Claude 一轮常连跑十几条命令，满屏都是这种块。所有者 基本不看命令输出，希望默认折叠。
 
 近期 Claude 会话的工具调用中，Bash 约 6100 次，Edit、Read、Write 各几百次；Codex 的命令基本都是 `exec`。
 
@@ -79,4 +79,4 @@
 ## 五、开发与上线
 
 - 在 `.worktrees/command-fold`（分支 `command-fold`，从 main 开出）开发。`machine-switch`、`project-archive`、`session-preload` 也改 `index.html`，后合并的一方解决冲突。本功能只碰消息区，预计冲突很小。
-- 只发布网页。发布前询问 Jonty。
+- 只发布网页。发布前询问 所有者。

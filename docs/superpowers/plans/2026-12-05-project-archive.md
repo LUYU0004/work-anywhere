@@ -26,18 +26,18 @@
 2. 测试命令：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'
-   /home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'
-   (cd services/api && /home/jghuang/anaconda3/bin/python3 -m unittest discover -s . -p 'test_*.py')
+   python3 -m unittest discover -s scripts -p 'test_*.py'
+   python3 -m unittest discover -s services/runner -p 'test_*.py'
+   (cd services/api && python3 -m unittest discover -s . -p 'test_*.py')
    export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright
-   export CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome
+   export CHROME_PATH=/path/to/chrome
    for t in scripts/test_*.cjs; do timeout 120 node "$t" >/dev/null 2>&1 && echo "ok   $t" || echo "FAIL $t"; done
    ```
 
 3. 换行规范化：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 - <<'EOF'
+   python3 - <<'EOF'
    from pathlib import Path
    for name in ('services/api/app.py', 'apps/mobile/index.html'):
        p = Path(name)

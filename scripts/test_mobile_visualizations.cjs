@@ -60,7 +60,7 @@ const msgMermaidAndViz = [
   '    Task :a1, 2026-01-01, 5d',
   '```',
   '',
-  '![MATARIA Agent 整体技术框架](/home/jghuang/mat_llm/reports/MATARIA-Agent-framework/MATARIA-Agent-flywheel-v2.png)',
+  '![MATARIA Agent 整体技术框架](/home/u/mat_llm/reports/MATARIA-Agent-framework/MATARIA-Agent-flywheel-v2.png)',
 ].join('\n');
 
 (async () => {
@@ -84,7 +84,7 @@ const msgMermaidAndViz = [
       if (path === '/api/codex/projects') return route.fulfill({json: {
         provider: 'multi', device: '217', machine: '217', machines: [{id: '217', label: '217'}],
         providers: [{id: 'codex', name: 'Codex', ready: true}],
-        projects: [{id: 'p1', name: 'mat_llm', provider: 'codex', root: '/home/jghuang/mat_llm', threads: [
+        projects: [{id: 'p1', name: 'mat_llm', provider: 'codex', root: '/home/u/mat_llm', threads: [
           {id: tid, title: 'Idea 讨论', provider: 'codex', model: 'gpt-6.3-astra', status: {type: 'idle'}, runtime_phase: 'idle', updated_at: Date.now() / 1000},
         ]}],
       }});

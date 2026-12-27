@@ -4,7 +4,7 @@
 
 ## 背景
 
-云端按登录账号路由到桥接：`services/api/app.py` 的 `workspace()` 读取 `/etc/voiceide-workspaces.json`，一个账号对应一个 `bridge_port` 和 `bridge_token_file`。Jonty 的账号 `jontyhuang` 现在连 217 的桥接。218 的桥接已经装好并在本机验证（见 `docs/claude-218.md`），但还没有连到云端。
+云端按登录账号路由到桥接：`services/api/app.py` 的 `workspace()` 读取 `/etc/voiceide-workspaces.json`，一个账号对应一个 `bridge_port` 和 `bridge_token_file`。所有者 的账号 `<account>` 现在连 217 的桥接。218 的桥接已经装好并在本机验证（见 `仓库外私有接入文档`），但还没有连到云端。
 
 本设计让同一个账号连多台机器，侧栏顶部按机器切换，一次只看一台机器。另一台有任务在跑或刚跑完时，切换按钮上会显示提醒。
 
@@ -17,7 +17,7 @@
 `/etc/voiceide-workspaces.json` 中，一个账号可以写成机器列表：
 
 ```json
-"jontyhuang": {
+"<account>": {
   "machines": [
     {"id": "217", "label": "217", "bridge_port": 18998, "bridge_token_file": "/etc/voiceide-jonty-token"},
     {"id": "218", "label": "218", "bridge_port": 18999, "bridge_token_file": "/etc/voiceide-jonty-218-token"}
@@ -111,11 +111,11 @@
 ## 五、上线顺序
 
 1. CLI 模式简化合并进 main 后，在新分支上实现本设计。
-2. Jonty 用 `scripts/publish_cloud.py` 发布 `app.py` 和网页。此时配置仍是一台机器，页面和请求与现在相同，可以先发布。发布后确认 `jontyhuang` 和管理员的页面都没有变化。
+2. 所有者 用 `scripts/publish_cloud.py` 发布 `app.py` 和网页。此时配置仍是一台机器，页面和请求与现在相同，可以先发布。发布后确认 `<account>` 和管理员的页面都没有变化。
 3. 管理员操作一次：
-   - 建立云端 `127.0.0.1:18999` 到 218 `127.0.0.1:18998` 的隧道，做法见 `docs/claude-218.md`。
+   - 建立云端 `127.0.0.1:18999` 到 218 `127.0.0.1:18998` 的隧道，做法见 `仓库外私有接入文档`。
    - 把 218 的令牌复制为 `/etc/voiceide-jonty-218-token`，属主和权限与 `/etc/voiceide-jonty-token` 相同。
-   - 把 `jontyhuang` 的条目改成「一、配置」中的机器列表。
+   - 把 `<account>` 的条目改成「一、配置」中的机器列表。
 4. 手机实测：
    - 切到 218，能看到它的会话列表，能发消息。
    - 在 217 时，218 上有任务在跑或刚跑完，218 的按钮上出现提醒。

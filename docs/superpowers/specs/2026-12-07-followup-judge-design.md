@@ -1,6 +1,6 @@
 # 会话「待继续」判定（jev）设计
 
-2026-12-07，Jonty 提出并确认：做成整个 Work Anywhere 平台的功能，在云端做，不放在各台机器的 bridge 里。
+2026-12-07，所有者 提出并确认：做成整个 Work Anywhere 平台的功能，在云端做，不放在各台机器的 bridge 里。
 
 ## 目标
 
@@ -54,7 +54,7 @@
 ## 部署前提（需要管理员）
 
 1. 线上的 `services/api/app.py`（c4edb3d2…）和 `apps/mobile/index.html`（8ff26df5…）是管理员自己的版本，不在仓库里。要先请他提交进仓库，再把本功能合上去，否则发布会覆盖他的网页登录。
-2. 请他在云端建 `/etc/voiceide-judge.json`，放入 Jonty 的 hop-base key，权限 600、属主为 API 服务账号。
+2. 请他在云端建 `/etc/voiceide-judge.json`，放入 所有者 的 hop-base key，权限 600、属主为 API 服务账号。
 
 ## 测试
 

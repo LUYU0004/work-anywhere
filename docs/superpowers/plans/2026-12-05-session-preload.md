@@ -27,22 +27,22 @@
 2. Python 测试：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'
-   /home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'
+   python3 -m unittest discover -s scripts -p 'test_*.py'
+   python3 -m unittest discover -s services/runner -p 'test_*.py'
    ```
 
 3. 浏览器测试：
 
    ```sh
    export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright
-   export CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome
+   export CHROME_PATH=/path/to/chrome
    for t in scripts/test_*.cjs; do timeout 120 node "$t" >/dev/null 2>&1 && echo "ok   $t" || echo "FAIL $t"; done
    ```
 
 4. 换行规范化：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 - <<'EOF'
+   python3 - <<'EOF'
    from pathlib import Path
    for name in ('apps/mobile/index.html', 'services/bridge/native_sessions.py', 'services/bridge/claude_bridge.py'):
        p = Path(name)

@@ -2,7 +2,7 @@
 
 日期：2026-12-08　范围：`services/bridge/claude_bridge.py`、`services/api/app.py`、`apps/mobile/index.html` 及测试。
 
-Jonty 要求像 T3 Code 一样，在模型菜单里选择 AI 是否需要先问再做，并在网页上批准。
+所有者 要求像 T3 Code 一样，在模型菜单里选择 AI 是否需要先问再做，并在网页上批准。
 
 ## 模式（每个会话单独记住；新会话默认用上次选的；默认完全放权）
 

@@ -8,7 +8,7 @@
 
 本设计改为完全由用户手动归档：归档的项目收进侧栏底部，随时可以取消。自动收起的规则同时去掉，侧栏只剩一种折叠。
 
-两种后端（Windows + Codex 桌面版的 `provider: 'codex'`，217 + 命令行工具的 `provider: 'multi'`）都生效。Windows 用户的侧栏也会变化，Jonty 已确认可以。
+两种后端（Windows + Codex 桌面版的 `provider: 'codex'`，217 + 命令行工具的 `provider: 'multi'`）都生效。Windows 用户的侧栏也会变化，所有者 已确认可以。
 
 ## 一、侧栏规则
 
@@ -58,7 +58,7 @@
   - `codex`：项目的 `id`。
   - CLI 工作区：文件夹分组的 id，即 `folder:` 加文件夹路径（`folderProjects()` 中的 `project.root || project.id`）。归档的是整个文件夹，切换 Claude、Codex、Gemini 时都是归档状态。
 - 云端把标识当普通字符串保存，不解析，不检查项目是否存在。项目被删除后，它的标识留在列表里，不影响显示。
-- 多机器切换（`2026-12-05-machine-switch-design.md`）合并后：列表第一台机器的标识不变，其他机器在标识前加 `<机器 id>:`，例如 `218:folder:/home/jghuang/x`。与该设计「第一台沿用原键名」的规则一致。两个分支谁后合并，谁负责加上这一条。
+- 多机器切换（`2026-12-05-machine-switch-design.md`）合并后：列表第一台机器的标识不变，其他机器在标识前加 `<机器 id>:`，例如 `218:folder:/home/u/x`。与该设计「第一台沿用原键名」的规则一致。两个分支谁后合并，谁负责加上这一条。
 
 ## 五、云端
 
@@ -117,7 +117,7 @@
 ## 八、开发与上线
 
 - main 上另一个会话还有未提交的 `apps/mobile/index.html` 改动（设置按钮移到侧栏底部）。本设计在单独的 worktree 中实现，不碰它。合并前按惯例检查 `git worktree list` 和其他分支（特别是 `machine-switch`，它也改 `app.py` 和侧栏指纹）。
-- 只发布网页和 `services/api/`（`scripts/publish_cloud.py --deploy`），发布前与 Jonty 确认。bridge 不改、不重启，nginx 不改。
+- 只发布网页和 `services/api/`（`scripts/publish_cloud.py --deploy`），发布前与 所有者 确认。bridge 不改、不重启，nginx 不改。
 
 ## 不做的事
 

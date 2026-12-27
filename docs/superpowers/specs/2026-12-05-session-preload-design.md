@@ -4,7 +4,7 @@
 
 ## 背景
 
-Jonty 反映两个时刻要等：从别的 App 切回网页时，当前会话的新输出要等一会儿才出来；点开另一个会话时，要看着灰色占位条加载。
+所有者 反映两个时刻要等：从别的 App 切回网页时，当前会话的新输出要等一会儿才出来；点开另一个会话时，要看着灰色占位条加载。
 
 按代码梳理，原因有三层：
 
@@ -102,8 +102,8 @@ Jonty 反映两个时刻要等：从别的 App 切回网页时，当前会话的
 
 ## 四、上线
 
-1. 先发布网页（`scripts/publish_cloud.py --deploy`），发布前与 Jonty 确认。网页改动对 Windows 用户同样生效，不依赖 bridge 的改动。
-2. 再更新 217 的 bridge：确认 `state.json` 里没有运行中或等待中的任务，备份到 `~/.local/share/workanywhere/backup-<时间>-<名称>/`，复制提交后的文件，`systemctl --user restart workanywhere-claude.service`。重启前与 Jonty 确认。
+1. 先发布网页（`scripts/publish_cloud.py --deploy`），发布前与 所有者 确认。网页改动对 Windows 用户同样生效，不依赖 bridge 的改动。
+2. 再更新 217 的 bridge：确认 `state.json` 里没有运行中或等待中的任务，备份到 `~/.local/share/workanywhere/backup-<时间>-<名称>/`，复制提交后的文件，`systemctl --user restart workanywhere-claude.service`。重启前与 所有者 确认。
 3. 上线后在 217 用同样的方法复测：对正在写入的大会话连续调用 `native_sessions.history()`，第二次起应明显快于整份重读。
 4. 218 的 bridge 在多机器切换上线时一起更新。
 

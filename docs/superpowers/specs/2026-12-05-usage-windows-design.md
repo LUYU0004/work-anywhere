@@ -4,7 +4,7 @@
 
 ## 背景
 
-聊天框下方的模型菜单（`#modelButton` 打开的 `.model-menu`）顶部有额度区 `.usage-box`。现在只显示「周额度已用 N%」和一条进度条；5 小时窗口只显示重置时间，不显示用了多少。Jonty 希望两项都能看到。
+聊天框下方的模型菜单（`#modelButton` 打开的 `.model-menu`）顶部有额度区 `.usage-box`。现在只显示「周额度已用 N%」和一条进度条；5 小时窗口只显示重置时间，不显示用了多少。所有者 希望两项都能看到。
 
 数据已经有了：`/api/codex/usage` 返回的 `usageByProvider[工具].rateLimitsByLimitId` 中，每个限额的 `primary`/`secondary` 带 `usedPercent`、`windowDurationMins`（300 为 5 小时，10080 为一周）、`resetsAt`（秒）。Claude、Codex、Gemini 和 Windows 的 Codex 桌面版都按这个格式。2026-12-05 217 上 Claude 的记录为：5 小时 15%，周 50%，另有「Claude · Fable」周 13%。
 
@@ -51,4 +51,4 @@
 
 ## 上线
 
-只发布网页，发布前与 Jonty 确认。
+只发布网页，发布前与 所有者 确认。

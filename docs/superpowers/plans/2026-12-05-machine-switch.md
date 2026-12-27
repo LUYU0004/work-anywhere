@@ -10,12 +10,12 @@
 
 ## Global Constraints
 
-- 只改 `services/api/app.py`、`services/api/README.md`、`apps/mobile/index.html`、`docs/claude-218.md`，新增 `scripts/test_api_machines.py`、`scripts/test_mobile_machines.cjs`。桥接（`services/bridge/`）和 nginx 不改。
+- 只改 `services/api/app.py`、`services/api/README.md`、`apps/mobile/index.html`、`仓库外私有接入文档`，新增 `scripts/test_api_machines.py`、`scripts/test_mobile_machines.cjs`。桥接（`services/bridge/`）和 nginx 不改。
 - 查询参数名为 `machine`。机器 `id` 为 1 到 16 个字符，只能是字母、数字、`-`、`_`。旧格式的条目视为一台机器，`id` 为 `default`。
 - 文案必须与下面完全一致：「没有这台机器」「此工作区尚未绑定电脑」「<名> 已连接」「<名> 未连接」「<名> 未连接 · 重试」「正在连接 <名>…」「正在读取 <名> 的会话…」「新建任务 · <名>」「●N」「N 新」「离线」。`<名>` 是机器的显示名，`N` 是数字，分隔符一律为「空格 · 空格」。
 - 浏览器存储键：机器列表 `workanywhere-machines`，当前机器 `workanywhere-machine`。按机器分开的键，列表里第一台沿用原名，其他机器在原名后加 `:<id>`。
 - 后台查询其他机器的间隔为 60000 毫秒。
-- 只有一台机器时（管理员；`jontyhuang` 在管理员改配置之前），页面和请求与现在完全相同：不显示切换按钮，请求不带 `machine`。
+- 只有一台机器时（管理员；`<account>` 在管理员改配置之前），页面和请求与现在完全相同：不显示切换按钮，请求不带 `machine`。
 - 现有测试不改，全部通过。
 - `services/api/app.py` 和 `apps/mobile/index.html` 使用 CRLF 换行，每个任务提交前运行下面的「换行规范化」。
 
@@ -34,25 +34,25 @@
 
 3. 本计划每个「找到」的原文都必须在文件里恰好出现一次（写明「共 N 处」的除外）。找不到或出现多次，说明代码在本计划写成后又改过：停下来报告，不要自己猜。
 
-4. Python 测试用 `/home/jghuang/anaconda3/bin/python3`：
+4. Python 测试用 `python3`：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'
-   /home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'
+   python3 -m unittest discover -s scripts -p 'test_*.py'
+   python3 -m unittest discover -s services/runner -p 'test_*.py'
    ```
 
 5. 浏览器测试环境（每个新终端都要设置）和全部浏览器测试：
 
    ```sh
    export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright
-   export CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome
+   export CHROME_PATH=/path/to/chrome
    for t in scripts/test_*.cjs; do timeout 120 node "$t" >/dev/null 2>&1 && echo "ok   $t" || echo "FAIL $t"; done
    ```
 
 6. 换行规范化（编辑工具可能写入 LF）：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 - <<'EOF'
+   python3 - <<'EOF'
    from pathlib import Path
    for name in ('services/api/app.py', 'apps/mobile/index.html'):
        p = Path(name)
@@ -67,7 +67,7 @@
 - Create: `scripts/test_api_machines.py` — 用两个假桥接测试云端转发。
 - Modify: `apps/mobile/index.html` — 侧栏标记和样式、机器状态、`api()`、本地数据键名、任务跟踪、`loadProjects()`、连接状态、新建弹窗标题、切换和提醒。
 - Create: `scripts/test_mobile_machines.cjs` — 页面的机器切换和提醒。
-- Modify: `docs/claude-218.md` — 待办里的多机器路由改为「代码已完成，等待发布」。
+- Modify: `仓库外私有接入文档` — 待办里的多机器路由改为「代码已完成，等待发布」。
 
 ---
 
@@ -164,7 +164,7 @@ class MachineRoutingTests(unittest.TestCase):
         self.token218.write_text('secret-218\n')
         self.b217, self.b218 = FakeBridge('217', self.token217), FakeBridge('218', self.token218)
         self.workspaces = root / 'workspaces.json'
-        self.use({'jontyhuang': {'machines': [self.machine('217'), self.machine('218')]}})
+        self.use({'<account>': {'machines': [self.machine('217'), self.machine('218')]}})
         with patch.dict(os.environ, VOICEIDE_WORKSPACES=str(self.workspaces)):
             spec = importlib.util.spec_from_file_location('api_machines_test', ROOT / 'services/api/app.py')
             self.app = importlib.util.module_from_spec(spec)
@@ -186,7 +186,7 @@ class MachineRoutingTests(unittest.TestCase):
     def use(self, workspaces):
         self.workspaces.write_text(json.dumps(workspaces), encoding='utf-8')
 
-    def call(self, path, payload=None, user='jontyhuang'):
+    def call(self, path, payload=None, user='<account>'):
         """Return (status, raw body text) the way nginx would forward the request."""
         headers = {'X-WorkAnywhere-User': user}
         body = None
@@ -200,7 +200,7 @@ class MachineRoutingTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode('utf-8')
 
-    def call_json(self, path, payload=None, user='jontyhuang'):
+    def call_json(self, path, payload=None, user='<account>'):
         status, text = self.call(path, payload, user)
         return status, json.loads(text)
 
@@ -258,7 +258,7 @@ class MachineRoutingTests(unittest.TestCase):
         self.assertEqual(self.b217.seen + self.b218.seen, [])
 
     def test_offline_machine_is_503_with_the_list(self):
-        self.use({'jontyhuang': {'machines': [self.machine('217'), self.machine('218', bridge_port=closed_port())]}})
+        self.use({'<account>': {'machines': [self.machine('217'), self.machine('218', bridge_port=closed_port())]}})
         status, data = self.call_json('/api/codex/projects?machine=218')
         self.assertEqual(status, 503)
         self.assertEqual(data['machine'], '218')
@@ -271,7 +271,7 @@ class MachineRoutingTests(unittest.TestCase):
                 self.assertNotIn(secret, text, path)
 
     def test_bad_entries_are_skipped_and_the_first_duplicate_wins(self):
-        self.use({'jontyhuang': {'machines': [
+        self.use({'<account>': {'machines': [
             self.machine('217', id='bad id!'),
             self.machine('217', bridge_port=80),
             self.machine('217', bridge_token_file=None),
@@ -285,7 +285,7 @@ class MachineRoutingTests(unittest.TestCase):
         self.assertEqual(data['bridge'], '218')
 
     def test_no_valid_machine_waits_for_a_computer(self):
-        self.use({'jontyhuang': {'machines': [self.machine('217', bridge_port='18998')]}})
+        self.use({'<account>': {'machines': [self.machine('217', bridge_port='18998')]}})
         status, data = self.call_json('/api/codex/projects')
         self.assertEqual((status, data['error']), (503, '此工作区尚未绑定电脑'))
         status, text = self.call('/')
@@ -299,7 +299,7 @@ if __name__ == '__main__':
 
 - [ ] **Step 2: 确认测试失败**
 
-Run: `/home/jghuang/anaconda3/bin/python3 -m unittest scripts/test_api_machines.py`
+Run: `python3 -m unittest scripts/test_api_machines.py`
 Expected: FAIL，10 项中 8 项失败或出错（例如 `KeyError: 'machines'`，以及 `503 != 404`）。
 
 - [ ] **Step 3: 解析机器列表**
@@ -481,7 +481,7 @@ def machine_listing(machines: list[dict]) -> list[dict]:
 
 - [ ] **Step 7: 确认测试通过**
 
-Run: `/home/jghuang/anaconda3/bin/python3 -m unittest scripts/test_api_machines.py`
+Run: `python3 -m unittest scripts/test_api_machines.py`
 Expected: `Ran 10 tests` … `OK`（约 10 秒）。
 
 - [ ] **Step 8: 更新 API 说明**
@@ -501,8 +501,8 @@ Expected: `Ran 10 tests` … `OK`（约 10 秒）。
 - [ ] **Step 9: 全部 Python 测试**
 
 ```sh
-/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'
-/home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'
+python3 -m unittest discover -s scripts -p 'test_*.py'
+python3 -m unittest discover -s services/runner -p 'test_*.py'
 ```
 
 Expected: 两条命令都 `OK`。
@@ -942,7 +942,7 @@ git commit -m "Switch between machines of one login in the sidebar"
 **Files:**
 - Modify: `scripts/test_mobile_machines.cjs`
 - Modify: `apps/mobile/index.html`
-- Modify: `docs/claude-218.md`
+- Modify: `仓库外私有接入文档`
 
 **Interfaces:**
 - Consumes（Task 2）：`machines`、`currentMachine`、`multiMachine()`、`loadActivity(id)`、`storeActivity(state, id)`、`api(path, {machine})`、`switchMachine(id)`、`renderMachineSwitch()`、`isRunning(thread)`。
@@ -1147,19 +1147,19 @@ Expected: `ok`
 
 - [ ] **Step 10: 更新 218 接入文档**
 
-在 `docs/claude-218.md` 的「待办」中找到：
+在 `仓库外私有接入文档` 的「待办」中找到：
 
 ```
-2. 多机器路由：在 `/etc/voiceide-workspaces.json` 中把 `jontyhuang` 改为机器列表，`services/api/app.py` 按网页所选机器转发请求，网页加上 217/218 切换。另写设计文档。
+2. 多机器路由：在 `/etc/voiceide-workspaces.json` 中把 `<account>` 改为机器列表，`services/api/app.py` 按网页所选机器转发请求，网页加上 217/218 切换。另写设计文档。
 ```
 
 改为：
 
 ```
-2. 多机器路由：代码已完成（设计见 `docs/superpowers/specs/2026-12-05-machine-switch-design.md`），等待发布。发布 `app.py` 和网页后，由管理员把 `/etc/voiceide-workspaces.json` 中的 `jontyhuang` 改为机器列表：
+2. 多机器路由：代码已完成（设计见 `docs/superpowers/specs/2026-12-05-machine-switch-design.md`），等待发布。发布 `app.py` 和网页后，由管理员把 `/etc/voiceide-workspaces.json` 中的 `<account>` 改为机器列表：
 
    ```json
-   "jontyhuang": {
+   "<account>": {
      "machines": [
        {"id": "217", "label": "217", "bridge_port": 18998, "bridge_token_file": "/etc/voiceide-jonty-token"},
        {"id": "218", "label": "218", "bridge_port": 18999, "bridge_token_file": "/etc/voiceide-jonty-218-token"}
@@ -1176,7 +1176,7 @@ Expected: `ok`
 
 ```sh
 git -c core.whitespace=cr-at-eol diff --check
-git add apps/mobile/index.html scripts/test_mobile_machines.cjs docs/claude-218.md
+git add apps/mobile/index.html scripts/test_mobile_machines.cjs 仓库外私有接入文档
 git commit -m "Show on the machine switch what the other machine is doing"
 ```
 
@@ -1189,18 +1189,18 @@ git commit -m "Show on the machine switch what the other machine is doing"
 1. 本分支合并进 main 后，在 217 上运行：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 scripts/publish_cloud.py --deploy --from-head
+   python3 scripts/publish_cloud.py --deploy --from-head
    ```
 
-   这时配置里仍是一台机器，用 `jontyhuang` 登录网页，应与发布前完全一样：没有切换按钮，会话能打开，消息能发送。请管理员确认自己的页面也没有变化。
+   这时配置里仍是一台机器，用 `<account>` 登录网页，应与发布前完全一样：没有切换按钮，会话能打开，消息能发送。请管理员确认自己的页面也没有变化。
 
-2. 请管理员一次性完成三件事（需要云端 root 权限，做法见 `docs/claude-218.md`）：
+2. 请管理员一次性完成三件事（需要云端 root 权限，做法见 `仓库外私有接入文档`）：
    - 建立云端 `127.0.0.1:18999` 到 218 `127.0.0.1:18998` 的隧道。
    - 把 218 的令牌复制为 `/etc/voiceide-jonty-218-token`，属主和权限与 `/etc/voiceide-jonty-token` 相同。
-   - 把 `jontyhuang` 的条目改成机器列表。
+   - 把 `<account>` 的条目改成机器列表。
 
 3. 在手机上验证：
    - 切到 218，能看到 218 的会话，能发消息并收到回复。
    - 停在 217 时，让 218 上的一个任务开始运行再结束，一分钟内 218 的按钮上依次出现「●1」和「1 新」。
 
-4. 回滚：请管理员把 `jontyhuang` 的条目改回原来的写法，切换按钮就会消失，不需要回滚代码。
+4. 回滚：请管理员把 `<account>` 的条目改回原来的写法，切换按钮就会消失，不需要回滚代码。

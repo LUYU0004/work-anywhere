@@ -55,7 +55,7 @@ Codex、Claude Code 和 Gemini 只接入独立 CLI 会话。网页创建的会�
 - `test_mobile_rewrite.cjs`：原整理表达异步结果、编辑/切换/发送期间的草稿保护，以及手机操作入口回归。
 - 更新旧测试中因首页新输入栏、近期会话重复入口而过期的定位器。浏览器检查使用 Chromium，未进行 iPhone Safari / 主屏幕应用真机验收。
 
-浏览器命令环境：`PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright`、`CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome`。截图保存在隔离工作区的 `artifacts/cli-controls/`。
+浏览器命令环境：`PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright`、`CHROME_PATH=/path/to/chrome`。截图保存在隔离工作区的 `artifacts/cli-controls/`。
 
 ## 部署
 

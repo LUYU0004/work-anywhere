@@ -26,7 +26,7 @@
 1. 工作区里不能有别人未提交的同名文件改动，否则每个任务的提交会把别人的工作一起带进去：
 
    ```sh
-   cd /home/jghuang/work-anywhere
+   cd ~/work-anywhere
    git status --short -- apps/mobile scripts/*.cjs
    ```
 
@@ -36,7 +36,7 @@
 
    ```sh
    export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright
-   export CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome
+   export CHROME_PATH=/path/to/chrome
    ```
 
 3. 全部浏览器测试（基线应全部为 ok）：
@@ -48,7 +48,7 @@
 4. 换行规范化（编辑工具可能写入 LF，每个任务提交前都运行一次）：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 - <<'EOF'
+   python3 - <<'EOF'
    from pathlib import Path
    p = Path('apps/mobile/index.html')
    p.write_bytes(p.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
@@ -1024,8 +1024,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ```sh
 for t in scripts/test_*.cjs; do node "$t" >/dev/null 2>&1 && echo "ok   $t" || echo "FAIL $t"; done
-/home/jghuang/anaconda3/bin/python3 -m unittest discover -s scripts -p 'test_*.py'
-/home/jghuang/anaconda3/bin/python3 -m unittest discover -s services/runner -p 'test_*.py'
+python3 -m unittest discover -s scripts -p 'test_*.py'
+python3 -m unittest discover -s services/runner -p 'test_*.py'
 git -c core.whitespace=cr-at-eol diff main --check
 file apps/mobile/index.html
 ```
@@ -1108,8 +1108,8 @@ Expected: 输出目录里有 36 张图。逐张检查：
 向用户说明：只发布网页；桥接不改、不重启；Windows 用户的发送和新建不变，但侧栏也会收纳（项目超过 6 个时，第 6 个起收进「更早的项目」）。用户同意后：
 
 ```sh
-/home/jghuang/anaconda3/bin/python3 scripts/publish_cloud.py --deploy --from-head
-/home/jghuang/anaconda3/bin/python3 scripts/publish_cloud.py
+python3 scripts/publish_cloud.py --deploy --from-head
+python3 scripts/publish_cloud.py
 ```
 
 Expected: 两条命令都输出 JSON；第二条（只读查看线上版本）里 `hashes` 中 `apps/mobile/index.html` 的值与第一条发布结果中的值相同。发布被拒绝（基线冲突）时不要用 `--prepare` 跳过，按 `docs/CLOUD-PUBLISH.md` 先合并线上改动。

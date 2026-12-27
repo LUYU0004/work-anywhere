@@ -23,7 +23,7 @@
 1. 工作区里不能有别人未提交的同名文件改动：
 
    ```sh
-   cd /home/jghuang/work-anywhere
+   cd ~/work-anywhere
    git status --short -- apps/mobile scripts/*.cjs
    ```
 
@@ -33,7 +33,7 @@
 
    ```sh
    export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright
-   export CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome
+   export CHROME_PATH=/path/to/chrome
    ```
 
 3. 全部浏览器测试：
@@ -45,7 +45,7 @@
 4. 换行规范化（编辑工具可能写入 LF，每个任务提交前都运行一次）：
 
    ```sh
-   /home/jghuang/anaconda3/bin/python3 - <<'EOF'
+   python3 - <<'EOF'
    from pathlib import Path
    p = Path('apps/mobile/index.html')
    p.write_bytes(p.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
@@ -389,7 +389,7 @@ node "$SHOTS/shoot.cjs" "$SHOTS" "$PWD" && ls "$SHOTS"/*.png
 
 ```bash
 git status --short -- apps/mobile   # 应为空，确保发布的就是已提交版本
-/home/jghuang/anaconda3/bin/python3 scripts/publish_cloud.py --deploy --from-head
+python3 scripts/publish_cloud.py --deploy --from-head
 ```
 
 Expected: 命令成功结束。若提示线上基线冲突，按 `docs/CLOUD-PUBLISH.md`「版本冲突及回滚」处理，不要强行覆盖，并告诉用户。bridge 不改、不重启。

@@ -28,7 +28,7 @@
         "tests": null,
         "skipped": 0,
         "log": "scripts__test_acceptance_lab.py.log",
-        "python": "/home/jghuang/anaconda3/bin/python3"
+        "python": "python3"
       },
       {
         "path": "scripts/test_connect.py",
@@ -48,7 +48,7 @@
         "tests": 7,
         "skipped": 0,
         "log": "scripts__test_preview_routing.py.log",
-        "python": "/home/jghuang/anaconda3/bin/python3"
+        "python": "python3"
       },
       {
         "path": "scripts/test_shared_source_outputs.py",
@@ -58,7 +58,7 @@
         "tests": 22,
         "skipped": 0,
         "log": "scripts__test_shared_source_outputs.py.log",
-        "python": "/home/jghuang/anaconda3/bin/python3"
+        "python": "python3"
       },
       {
         "path": "scripts/test_web_login.py",
