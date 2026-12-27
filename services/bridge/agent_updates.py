@@ -3,15 +3,20 @@
 Never auto-upgrades a CLI without explicit user confirmation (`confirmed=True`).
 Never returns raw CLI stdout/stderr, environment variables, or local paths.
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import secrets
 import shutil
 import signal
 import subprocess
+import tarfile
+import tempfile
 import threading
 import time
 import urllib.request
@@ -23,6 +28,16 @@ NPM_PACKAGES = {
     'codex': '@openai/codex',
 }
 AGY_MANIFEST_BASE = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
+CODEX_PACKAGE_BASE = 'https://registry.npmjs.org/@openai/codex'
+CODEX_TARGETS = {
+    'x86_64-unknown-linux-musl': 'linux-x64',
+    'aarch64-unknown-linux-musl': 'linux-arm64',
+    'x86_64-apple-darwin': 'darwin-x64',
+    'aarch64-apple-darwin': 'darwin-arm64',
+    'x86_64-pc-windows-msvc': 'win32-x64',
+    'aarch64-pc-windows-msvc': 'win32-arm64',
+}
+MAX_CODEX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_REMOTE_BYTES = 262144
 VERSION_RE = re.compile(r'\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b')
 ACTIVE_UPGRADE_STATES = ('waiting_idle', 'upgrading')
@@ -164,6 +179,155 @@ def npm_fallback_command(provider, binary):
     return command
 
 
+def codex_standalone_layout(binary):
+    """Recognise the unpacked CLI at <root>/workanywhere-codex/<version>/<target>/bin/codex."""
+    if not binary:
+        return None
+    try:
+        resolved = Path(str(binary)).resolve()
+    except OSError:
+        return None
+    target_dir = resolved.parent.parent
+    version_dir = target_dir.parent
+    root = version_dir.parent
+    if resolved.name not in ('codex', 'codex.exe') or resolved.parent.name != 'bin':
+        return None
+    if target_dir.name not in CODEX_TARGETS or root.name != 'workanywhere-codex':
+        return None
+    if not (target_dir / 'codex-package.json').is_file():
+        return None
+    return {'binary': Path(str(binary)), 'resolved': resolved, 'root': root,
+            'version': version_dir.name, 'target': target_dir.name, 'target_dir': target_dir}
+
+
+def codex_standalone_package(target, version):
+    version = parse_version(version)
+    platform_tag = CODEX_TARGETS.get(target)
+    if not version or not platform_tag:
+        return None
+    package_version = f'{version}-{platform_tag}'
+    return {'version': version, 'package_version': package_version,
+            'metadata_url': f'{CODEX_PACKAGE_BASE}/{package_version}',
+            'tarball_url': f'{CODEX_PACKAGE_BASE}/-/codex-{package_version}.tgz'}
+
+
+def install_codex_archive(archive, layout, version):
+    """Extract a platform tarball's vendor directory into the standalone layout and repoint ~/.local/bin/codex."""
+    version = parse_version(version)
+    if not version:
+        raise ValueError('invalid version')
+    root, target, link = layout['root'], layout['target'], layout['binary']
+    prefix = f'package/vendor/{target}/'
+    staging = Path(tempfile.mkdtemp(prefix='.codex-install-', dir=str(root)))
+    try:
+        dest = staging / 'target'
+        dest.mkdir(mode=0o700)
+        with tarfile.open(archive, 'r:gz') as tar:
+            for member in tar.getmembers():
+                if not member.name.startswith(prefix):
+                    continue
+                relative = member.name[len(prefix):]
+                if not relative or relative.startswith('/') or '..' in PurePosixPath(relative).parts:
+                    raise ValueError('unsafe archive path')
+                output = dest / relative
+                if member.isdir():
+                    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    continue
+                if not member.isfile():
+                    raise ValueError('unsupported archive entry')
+                output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                source = tar.extractfile(member)
+                with open(output, 'wb') as stream:
+                    shutil.copyfileobj(source, stream)
+                os.chmod(output, 0o700 if member.mode & 0o111 else 0o600)
+        binary_name = 'codex.exe' if target.endswith('windows-msvc') else 'codex'
+        installed_binary = dest / 'bin' / binary_name
+        if not installed_binary.is_file():
+            raise ValueError('missing codex binary')
+        for directory in [dest, *[path for path in dest.rglob('*') if path.is_dir()]]:
+            os.chmod(directory, 0o700)
+        version_root = root / version
+        version_root.mkdir(mode=0o700, exist_ok=True)
+        final = version_root / target
+        if final.exists():
+            shutil.rmtree(final)
+        os.replace(dest, final)
+        if not link.is_symlink():
+            raise RuntimeError('Codex launcher is not a symlink')
+        temporary = link.with_name(link.name + '.update-' + secrets.token_hex(4))
+        os.symlink(str(final / 'bin' / binary_name), temporary)
+        try:
+            os.replace(temporary, link)
+        finally:
+            if temporary.is_symlink() or temporary.exists():
+                temporary.unlink(missing_ok=True)
+        return final / 'bin' / binary_name
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def standalone_codex_upgrade(provider, binary, version, stop_event=None, timeout=300):
+    """Download and install the matching Codex platform package for an unpacked install."""
+    if provider != 'codex':
+        return False
+    layout = codex_standalone_layout(binary)
+    package = codex_standalone_package(layout['target'], version) if layout else None
+    if not package:
+        return False
+    deadline = time.monotonic() + timeout
+
+    def remaining(minimum=1):
+        return max(minimum, deadline - time.monotonic())
+
+    request = urllib.request.Request(package['metadata_url'], headers={'User-Agent': 'workanywhere', 'Accept': 'application/json'})
+    with urllib.request.urlopen(request, timeout=min(15, remaining())) as response:
+        raw = response.read(MAX_REMOTE_BYTES + 1)
+    if len(raw) > MAX_REMOTE_BYTES:
+        raise ValueError('Version metadata too large')
+    metadata = json.loads(raw.decode('utf-8'))
+    dist = metadata.get('dist') if isinstance(metadata, dict) else None
+    if not isinstance(dist, dict):
+        raise ValueError('Missing package metadata')
+    tarball = dist.get('tarball') if isinstance(dist.get('tarball'), str) else package['tarball_url']
+    integrity = dist.get('integrity') if isinstance(dist.get('integrity'), str) else ''
+    staging = Path(tempfile.mkdtemp(prefix='.codex-download-', dir=str(layout['root'])))
+    try:
+        archive = staging / 'codex.tgz'
+        hasher = hashlib.sha512() if integrity.startswith('sha512-') else hashlib.sha1()
+        download = urllib.request.Request(tarball, headers={'User-Agent': 'workanywhere'})
+        total = 0
+        with urllib.request.urlopen(download, timeout=min(30, remaining())) as response, open(archive, 'wb') as out:
+            while True:
+                if stop_event is not None and stop_event.is_set():
+                    raise TimeoutError('Upgrade cancelled')
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Upgrade timed out')
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_CODEX_ARCHIVE_BYTES:
+                    raise ValueError('Archive too large')
+                hasher.update(chunk)
+                out.write(chunk)
+        if integrity.startswith('sha512-'):
+            expected = base64.b64decode(integrity.split('-', 1)[1])
+            if not hmac.compare_digest(hasher.digest(), expected):
+                raise ValueError('Archive digest mismatch')
+        elif isinstance(dist.get('shasum'), str) and hasher.hexdigest() != dist['shasum'].lower():
+            raise ValueError('Archive digest mismatch')
+        install_codex_archive(archive, layout, package['version'])
+        return True
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def codex_standalone_failure_hint(binary):
+    if codex_standalone_layout(binary):
+        return '升级失败：独立包安装的 Codex 未能自动更新，请检查网络、磁盘空间或安装目录权限后重试'
+    return None
+
+
 def claude_update_failure_hint(home=None):
     """Translate Claude's own last update status into a short user-facing reason without local paths."""
     path = (Path(home) / '.claude/.last-update-result.json') if home else (Path.home() / '.claude/.last-update-result.json')
@@ -261,6 +425,7 @@ class AgentUpdateManager:
         latest_fetcher=None,
         command_runner=None,
         npm_fallback=None,
+        standalone_upgrade=None,
     ):
         self.binaries = dict(binaries)
         self.is_busy = is_busy or (lambda _provider: False)
@@ -274,6 +439,7 @@ class AgentUpdateManager:
         self.latest_fetcher = latest_fetcher or fetch_latest_version
         self.command_runner = command_runner or run_cancellable_command
         self.npm_fallback = npm_fallback or npm_fallback_command
+        self.standalone_upgrade = standalone_upgrade or standalone_codex_upgrade
         self.lock = threading.Lock()
         self.states = {}
         self.checking = set()
@@ -454,6 +620,16 @@ class AgentUpdateManager:
                         self._finish_upgrade(provider, upgrade_id, 'cancelled', from_version, None, '已取消后台升级')
                         return
                     new_version = parse_version(self.version_reader(provider, binary) or '')
+                elif provider == 'codex' and latest_version:
+                    try:
+                        installed = self.standalone_upgrade(provider, binary, latest_version, stop_event, remaining)
+                    except Exception:
+                        installed = False
+                    if installed:
+                        code = 0
+                        new_version = parse_version(self.version_reader(provider, binary) or '')
+                    else:
+                        code = code or 1
             if code == 0 and new_version:
                 advanced = (not from_version) or is_newer(new_version, from_version)
                 up_to_date = (not latest_version) or (not is_newer(latest_version, new_version))
@@ -469,6 +645,8 @@ class AgentUpdateManager:
             note = '后台升级未能完成，请检查设备网络或权限后重试'
             if provider == 'claude':
                 note = claude_update_failure_hint() or note
+            elif provider == 'codex':
+                note = codex_standalone_failure_hint(binary) or note
             self._finish_upgrade(provider, upgrade_id, 'failed', from_version, new_version, note)
         except TimeoutError:
             self._finish_upgrade(provider, upgrade_id, 'failed', from_version, None, '后台升级超时，请稍后重试')

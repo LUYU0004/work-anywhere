@@ -1,9 +1,11 @@
 """Tests for coding-agent version checks, confirmed background upgrades, API routing, and packaging."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -256,6 +258,86 @@ class AgentUpdateManagerTests(unittest.TestCase):
             manager.request({'action': 'upgrade', 'provider': 'claude', 'confirmed': True})
             self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['claude']['upgrade']['state'] == 'failed')
             self.assertIn('权限', manager.snapshot(auto_refresh=False)['providers']['claude']['upgrade']['note'])
+
+    def test_codex_standalone_layout_and_archive_install(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / '.local' / 'share' / 'workanywhere-codex'
+        target = root / '0.177.4' / 'x86_64-unknown-linux-musl'
+        (target / 'bin').mkdir(parents=True)
+        (target / 'bin' / 'codex').write_bytes(b'old')
+        (target / 'codex-package.json').write_text('{}', encoding='utf-8')
+        link = Path(tmp.name) / 'bin' / 'codex'
+        link.parent.mkdir()
+        link.symlink_to(target / 'bin' / 'codex')
+        layout = agent_updates.codex_standalone_layout(link)
+        self.assertEqual(layout['root'], root)
+        self.assertEqual(layout['target'], 'x86_64-unknown-linux-musl')
+        self.assertIsNone(agent_updates.codex_standalone_layout('/usr/bin/codex'))
+        package = agent_updates.codex_standalone_package('x86_64-unknown-linux-musl', '0.180.0')
+        self.assertEqual(package['package_version'], '0.180.0-linux-x64')
+        self.assertTrue(package['metadata_url'].endswith('/@openai/codex/0.180.0-linux-x64'))
+
+        archive = Path(tmp.name) / 'codex.tgz'
+        script = b'#!/bin/sh\necho codex-cli 0.180.0\n'
+        with tarfile.open(archive, 'w:gz') as tar:
+            info = tarfile.TarInfo('package/vendor/x86_64-unknown-linux-musl/bin/codex')
+            info.size = len(script)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(script))
+            metadata = b'{"version":"0.180.0","target":"x86_64-unknown-linux-musl"}'
+            info = tarfile.TarInfo('package/vendor/x86_64-unknown-linux-musl/codex-package.json')
+            info.size = len(metadata)
+            tar.addfile(info, io.BytesIO(metadata))
+        installed = Path(agent_updates.install_codex_archive(archive, layout, '0.180.0'))
+        self.assertEqual(installed, root / '0.180.0' / 'x86_64-unknown-linux-musl' / 'bin' / 'codex')
+        self.assertEqual(link.resolve(), installed)
+        self.assertEqual(installed.read_bytes(), script)
+        self.assertTrue(os.access(installed, os.X_OK))
+        with self.assertRaises(ValueError):
+            agent_updates.install_codex_archive(archive, layout, 'not-a-version')
+
+    def test_standalone_codex_fallback_and_failure_note(self):
+        installed = {'codex': '0.177.4'}
+        calls = []
+
+        def standalone(_provider, binary, version, _stop, _timeout):
+            calls.append((binary, version))
+            installed['codex'] = version
+            return True
+
+        manager = AgentUpdateManager(
+            {'codex': lambda: '/fake/bin/codex'},
+            version_reader=lambda p, _b: installed[p],
+            latest_fetcher=lambda _p: '0.180.0',
+            command_runner=lambda _a, _s, _t: (1, False),
+            npm_fallback=lambda _p, _b: None,
+            standalone_upgrade=standalone,
+        )
+        manager.snapshot()
+        self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['codex']['checkedAt'] is not None)
+        manager.request({'action': 'upgrade', 'provider': 'codex', 'confirmed': True})
+        self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['codex']['upgrade']['state'] == 'succeeded')
+        self.assertEqual(calls, [('/fake/bin/codex', '0.180.0')])
+        self.assertEqual(manager.snapshot(auto_refresh=False)['providers']['codex']['currentVersion'], '0.180.0')
+
+        failing = AgentUpdateManager(
+            {'codex': lambda: '/fake/bin/codex'},
+            version_reader=lambda _p, _b: '0.177.4',
+            latest_fetcher=lambda _p: '0.180.0',
+            command_runner=lambda _a, _s, _t: (1, False),
+            npm_fallback=lambda _p, _b: None,
+            standalone_upgrade=lambda *_a: False,
+        )
+        hint = '升级失败：独立包安装的 Codex 未能自动更新，请检查网络、磁盘空间或安装目录权限后重试'
+        with patch.object(agent_updates, 'codex_standalone_failure_hint', return_value=hint):
+            failing.snapshot()
+            self.wait_until(lambda: failing.snapshot(auto_refresh=False)['providers']['codex']['checkedAt'] is not None)
+            failing.request({'action': 'upgrade', 'provider': 'codex', 'confirmed': True})
+            self.wait_until(lambda: failing.snapshot(auto_refresh=False)['providers']['codex']['upgrade']['state'] == 'failed')
+            note = failing.snapshot(auto_refresh=False)['providers']['codex']['upgrade']['note']
+            self.assertIn('独立包', note)
+            self.assertNotIn('/fake/bin', note)
 
     def test_npm_fallback_and_sanitized_failure(self):
         installed = {'codex': '0.177.3'}
