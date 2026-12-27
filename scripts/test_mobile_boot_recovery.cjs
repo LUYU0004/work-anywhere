@@ -47,6 +47,7 @@ test('a started but incomplete boot needs manual recovery; ready cleans up',()=>
 });
 function apiFixture(fetch){
   let serial=0;const timers=new Map(),context=vm.createContext({AbortController,Promise,Set,Error,uiText:text=>text,
+    paneBootstrap:null,paneHost:null,paneBootReads:new Set(),
     authRedirecting:false,machineEpoch:0,currentMachine:'alpha',activeReadRequests:new Set(),machineRequests:new Set(),
     machineUrl:(p,m)=>p+'?machine='+m,supportedThread:()=>true,requireLogin:()=>{context.authRedirecting=true},fetch,
     setTimeout:(fn,delay)=>{const id=++serial;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id)});
@@ -61,9 +62,14 @@ test('hung response body also settles; suspended reads retain the stale distinct
   for(const controller of f.context.activeReadRequests){controller.suspended=true;controller.abort()}
   const outcome=await result;assert.equal(outcome.error.stale,true);assert.equal(f.context.activeReadRequests.size,0);assert.equal(f.timers.size,0);
 });
-test('POST keeps submission semantics with no read timeout or automatic replay',async()=>{
+test('POST is bounded with an uncertain timeout and no automatic replay',async()=>{
   let complete,calls=0;const f=apiFixture(()=>{calls++;return new Promise(resolve=>{complete=resolve})});
-  const result=f.context.api('/api/send',{method:'POST'});assert.equal(f.timers.size,0);assert.equal(f.context.activeReadRequests.size,0);
-  complete({status:202,ok:true,json:async()=>({accepted:true})});assert.equal((await result).accepted,true);assert.equal(calls,1);
+  const result=f.context.api('/api/send',{method:'POST'}).then(value=>({value}),error=>({error}));
+  assert.equal(f.timers.size,1);assert.equal(f.context.activeReadRequests.size,0);assert.equal(f.context.machineRequests.size,0);
+  f.expire();await settle();const outcome=await result;
+  assert.match(outcome.error.message,/请求超时/);assert.equal(outcome.error.uncertain,true);assert.equal(calls,1,'no automatic replay');
+  const ok=apiFixture(()=>new Promise(resolve=>{complete=resolve}));
+  const good=ok.context.api('/api/send',{method:'POST'});complete({status:202,ok:true,json:async()=>({accepted:true})});
+  assert.equal((await good).accepted,true);
 });
 (async()=>{for(const [name,fn] of tests){await fn();console.log('PASS',name)}console.log(`${tests.length} boot recovery/read cancellation tests passed`)})().catch(error=>{console.error(error);process.exitCode=1});

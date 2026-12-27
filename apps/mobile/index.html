@@ -4846,6 +4846,7 @@ const uiText = initLanguage({
   "Coding Agent（可多选）": ["Coding agents (select multiple)","開発エージェント（複数選択可）"],
   "工具默认": ["Tool default","ツールの既定値"],
   "请求超时，请检查网络后重试": ["Request timed out. Check your connection.","タイムアウトしました。接続を確認してください"],
+  "请求超时，可能已提交，请刷新确认结果": ["Request timed out. It may have been submitted — refresh to confirm.","タイムアウトしました。送信済みの可能性があります。更新して確認してください"],
   "页面恢复后重新读取": ["Retry on resume","復帰時に再取得"],
   "请求失败": ["Request failed","リクエスト失敗"],
   "已切换机器": ["Device changed","デバイスが変わりました"],
@@ -5772,15 +5773,16 @@ const uiText = initLanguage({
     // Without options.machine a request belongs to the machine on screen: switching machines aborts its reads
     // and drops their answers (error.stale), so one machine's data never lands on another machine's screen.
     const {machine,...init}=options,own=machine===undefined,epoch=machineEpoch;
-    const controller=(!init.method||init.method.toUpperCase()==='GET')?new AbortController():null;
-    if(controller)activeReadRequests.add(controller);
-    if(own&&controller)machineRequests.add(controller);
+    const isRead=!init.method||init.method.toUpperCase()==='GET';
+    const controller=(isRead||!init.signal)?new AbortController():null;
+    if(controller&&isRead)activeReadRequests.add(controller);
+    if(own&&controller&&isRead)machineRequests.add(controller);
     // Settle our read even when a suspended browser leaves fetch/body pending after abort.
     let rejectRead;
     const cancelled=controller?new Promise((_,reject)=>{rejectRead=()=>reject(new Error(uiText('读取已取消')));controller.signal.addEventListener('abort',rejectRead,{once:true})}):null;
     const bounded=promise=>cancelled?Promise.race([promise,cancelled]):promise;
-    const timeout=controller?setTimeout(()=>controller.abort(),15000):null;
-    const stale=()=>own&&controller&&epoch!==machineEpoch?Object.assign(new Error(uiText('已切换机器')),{stale:true}):null;
+    const timeout=controller?setTimeout(()=>controller.abort(),isRead?15000:60000):null;
+    const stale=()=>own&&isRead&&controller&&epoch!==machineEpoch?Object.assign(new Error(uiText('已切换机器')),{stale:true}):null;
     try{
       const response=await bounded(fetch(machineUrl(path,own?currentMachine:machine),{cache:'no-store',...init,...(controller?{signal:controller.signal}:{})}));
       // Any 401 means the login is gone: our Nginx adds X-WorkAnywhere-Login-Page, the admin's answers with plain HTML.
@@ -5791,7 +5793,7 @@ const uiText = initLanguage({
         for(const project of data.projects)if(Array.isArray(project.threads))project.threads=project.threads.filter(supportedThread);
       }
       return data;
-    }catch(error){if(error.auth)throw error;if(controller?.suspended)throw Object.assign(new Error(uiText('页面恢复后重新读取')),{stale:true});if(error.stale)throw error;const dropped=stale();if(dropped)throw dropped;if(controller?.signal.aborted)throw new Error(uiText('请求超时，请检查网络后重试'));throw error}
+    }catch(error){if(error.auth)throw error;if(controller?.suspended)throw Object.assign(new Error(uiText('页面恢复后重新读取')),{stale:true});if(error.stale)throw error;const dropped=stale();if(dropped)throw dropped;if(controller?.signal.aborted||init.signal?.aborted){if(isRead)throw new Error(uiText('请求超时，请检查网络后重试'));throw Object.assign(new Error(uiText('请求超时，可能已提交，请刷新确认结果')),{uncertain:true})}throw error}
     finally{if(timeout!==null)clearTimeout(timeout);if(rejectRead)controller.signal.removeEventListener('abort',rejectRead);machineRequests.delete(controller);activeReadRequests.delete(controller)}
   }
   async function copyReply(text){
