@@ -2,6 +2,7 @@
 import json
 import http.client
 import threading
+import time
 import unittest
 import urllib.request
 import urllib.error
@@ -75,9 +76,16 @@ class UploadBudget(unittest.TestCase):
         error.exception.close()
         acquired = 0
         try:
-            for _ in range(2):
-                self.assertTrue(self.api.LARGE_MESSAGE_UPLOADS.acquire(blocking=False))
-                acquired += 1
+            # The response can reach the client before the handler thread runs its
+            # finally block, so give the slot a moment to come back.
+            deadline = time.monotonic() + 2
+            while acquired < 2:
+                if self.api.LARGE_MESSAGE_UPLOADS.acquire(blocking=False):
+                    acquired += 1
+                elif time.monotonic() > deadline:
+                    self.fail('invalid large JSON did not release its upload slot')
+                else:
+                    time.sleep(0.01)
         finally:
             for _ in range(acquired): self.api.LARGE_MESSAGE_UPLOADS.release()
 
