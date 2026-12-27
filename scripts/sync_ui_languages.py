@@ -14,6 +14,7 @@ PAGES = (
     'services/personal/login.html',
     'services/connect/static/connect.js',
     'apps/mobile/meetings.js',
+    'apps/mobile/org.js',
     'apps/mobile/sprout-resources.html',
     'services/api/chenfeng-onboarding.html',
 )

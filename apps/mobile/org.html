@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>我的组织 · Work Anywhere</title>
+<style>
+:root{color-scheme:light;--bg:#f5f6fa;--card:#fff;--ink:#25262c;--muted:#666c78;--accent:#4867bd;--line:#dde0e8}
+html[data-theme=orange]{--bg:#f5efe8;--card:#fffaf5;--ink:#47382f;--muted:#827064;--accent:#b66542;--line:#e6d5c8}
+html[data-theme=classic]{--bg:#edf3ed;--card:#f9fcf8;--ink:#253c2b;--muted:#627263;--accent:#42744e;--line:#d3e1d2}
+html[data-theme=gemini-dark]{color-scheme:dark;--bg:#17191e;--card:#23262d;--ink:#e5e6ee;--muted:#a4a7b5;--accent:#9aaff8;--line:#3c414d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}main{max-width:700px;margin:auto;padding:20px 16px 40px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}a{color:var(--accent)}section{background:var(--card);padding:16px;border-radius:16px;margin:12px 0}p{margin:8px 0}.muted,small{color:var(--muted);font-size:13px}button{font:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);min-height:44px;padding:10px 12px;cursor:pointer}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.badge{display:inline-block;background:var(--bg);padding:5px 8px;border-radius:8px;font-size:13px}.meeting-item{display:block;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:8px 0;text-decoration:none;color:var(--ink)}.meeting-item small{display:block;margin-top:4px}.primary{background:var(--accent);color:var(--bg);border-color:transparent;text-decoration:none;display:inline-block;padding:10px 12px;border-radius:10px;min-height:44px}
+</style></head><body><main>
+<header><h1 id="orgName">我的组织</h1><a href="/">返回工作台</a></header>
+<p id="status" role="status" aria-live="polite">正在加载组织信息…</p>
+<section><h2>组织成员</h2><div id="members" class="row"></div><p class="muted" id="memberCount"></p></section>
+<section><div class="row"><h2>组织会议</h2><button id="refresh" type="button">刷新</button></div><div id="meetings"><p class="muted">加载中…</p></div><p><a class="primary" href="/meetings">进入会议页发起会议</a></p></section>
+</main><script src="/assets/org.js"></script></body></html>

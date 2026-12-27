@@ -65,6 +65,17 @@ function initLanguage(labels) {
 const uiText = initLanguage({
   "和好友电话讨论 · Work Anywhere": ["Call a friend · Work Anywhere","通話 · Work Anywhere"],
   "和好友电话讨论": ["Call a friend","友人と通話"],
+  "组织会议 · Work Anywhere": ["Organization meeting · Work Anywhere","組織会議 · Work Anywhere"],
+  "组织会议": ["Organization meeting","組織会議"],
+  "我的组织": ["My organization","私の組織"],
+  "进行中的组织会议": ["Ongoing organization meetings","開催中の組織会議"],
+  "刷新": ["Refresh","更新"],
+  "发起组织会议": ["Start an organization meeting","組織会議を開始"],
+  "选择会议方案要交给哪个项目。Mataria 组织成员可以直接加入。": ["Choose a project for the meeting plan. Mataria members can join directly.","プランの送信先を選択します。Mataria のメンバーは直接参加できます。"],
+  "暂无进行中的组织会议": ["No ongoing organization meetings","開催中の組織会議はありません"],
+  "加入会议": ["Join meeting","会議に参加"],
+  "人进行中": ["active","人が参加中"],
+  "所有参与者同意后加入：": ["All participants must agree.","すべての参加者の同意が必要です。"],
   "返回工作台": ["Back to workspace","ワークスペースに戻る"],
   "正在检查会议服务…": ["Checking meeting service…","会議サービスを確認中…"],
   "发起两人会议": ["Start a 1:1 meeting","2 人で会議"],
@@ -76,6 +87,7 @@ const uiText = initLanguage({
   "复制邀请链接": ["Copy invitation link","招待リンクをコピー"],
   "分享邀请": ["Share invitation","招待を共有"],
   "双方同意后加入：麦克风声音用于通话；启用转写时，声音会发送给豆包，文字保存在会议中并用于 API 总结。原始音频不落盘。建议戴耳机。": ["Both participants must agree. Microphone audio is used for the call. When transcription is enabled, Doubao receives audio and the meeting stores text for API summaries. Raw audio is never saved to disk. Headphones recommended.","双方の同意が必要です。マイク音声は通話に使います。文字起こし時は音声を Doubao に送り、テキストを会議に保存して API 要約に使います。生音声はディスクに保存しません。イヤホンを推奨します。"],
+  "所有参与者同意后加入：麦克风声音用于通话；启用转写时，声音会发送给豆包，文字保存在会议中并用于 API 总结。原始音频不落盘。建议戴耳机。": ["All participants must agree. Microphone audio is used for the call. When transcription is enabled, Doubao receives audio and the meeting stores text for API summaries. Raw audio is never saved to disk. Headphones recommended.","すべての参加者の同意が必要です。マイク音声は通話に使います。文字起こし時は音声を Doubao に送り、テキストを会議に保存して API 要約に使います。生音声はディスクに保存しません。イヤホンを推奨します。"],
   "我同意通话与会议转写": ["I agree to the call and transcription","通話と文字起こしに同意します"],
   "加入语音": ["Join audio","音声で参加"],
   "关闭麦克风": ["Mute","ミュート"],
@@ -127,6 +139,7 @@ const uiText = initLanguage({
   "请点击音频播放按钮，开启同事的声音。": ["Press play to hear your colleague.","再生ボタンで音声を有効にしてください。"],
   "邀请链接已复制。": ["Invitation copied.","招待をコピーしました。"],
   "会议已创建，邀请同事加入后开始通话。": ["Meeting created. Invite your colleague to join.","会議を作成しました。相手を招待してください。"],
+  "会议已创建，组织成员可以从组织会议列表加入。": ["Meeting created. Organization members can join from the meeting list.","会議を作成しました。組織メンバーは会議一覧から参加できます。"],
   "请求失败": ["Request failed","リクエスト失敗"],
   "登录已失效，请返回工作台登录后重新打开会议链接": ["Sign in to the workspace and reopen this link","再ログインしてリンクを開き直してください"]
 });
@@ -135,8 +148,9 @@ const $=id=>document.getElementById(id);
 try{document.documentElement.dataset.theme=localStorage.getItem('workanywhere-theme')||'gemini-light';}catch{}
 const params=new URLSearchParams(location.hash.slice(1));
 let roomId=params.get('room'),invitation=params.get('invite')||'',config={},state=null;
-let stream=null,peer=null,audioContext=null,audioNode=null,cursor=0,polling=false,offered=false;
-let audioQueue=[],uploading=false,audioSeq=0,asrFailed=false,executing=false,joined=false,icePending=[];
+let stream=null,audioContext=null,audioNode=null,cursor=0,polling=false;
+let audioQueue=[],uploading=false,audioSeq=0,asrFailed=false,executing=false,joined=false;
+const peers=new Map();
 const status=text=>{$('status').textContent=text;};
 async function api(path,body){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
@@ -155,6 +169,18 @@ async function projects(){
   $('project').replaceChildren();for(const p of data.projects||[])$('project').add(new Option(p.name,p.id));
   $('create').disabled=!$('project').options.length;
 }
+async function loadList(){
+  const data=await api('/api/meetings');
+  if(data.org){$('pageTitle').textContent=data.org+' · '+uiText('组织会议');document.title=data.org+' · '+uiText('组织会议')+' · Work Anywhere';}
+  const box=$('meetingList');box.replaceChildren();
+  if(!(data.meetings||[]).length){const p=document.createElement('p');p.className='muted';p.textContent=uiText('暂无进行中的组织会议');box.append(p);return;}
+  for(const m of data.meetings){
+    const a=document.createElement('a');a.className='meeting-item';a.href='/meetings#room='+encodeURIComponent(m.id);
+    a.textContent=(m.host_name||m.host)+' · '+uiText('加入会议');
+    const meta=document.createElement('small');meta.textContent=m.active_count+'/'+m.member_count+' '+uiText('人进行中');a.append(meta);box.append(a);
+  }
+}
+bind('refreshList',()=>loadList());
 function showRoom(){
   $('setup').hidden=true;$('room').hidden=false;$('notes').hidden=false;$('planSection').hidden=false;
   $('generate').hidden=true;$('end').hidden=true;
@@ -163,40 +189,64 @@ function inviteURL(){return location.origin+'/meetings#room='+encodeURIComponent
 bind('create',async()=>{
   const data=await api('/api/meetings?machine='+encodeURIComponent($('machine').value),{project:$('project').value});
   roomId=data.id;invitation=data.invite;history.replaceState(null,'','#room='+roomId+'&invite='+invitation);showRoom();
-  $('invite').hidden=false;$('share').hidden=!navigator.share;status(uiText('会议已创建，邀请同事加入后开始通话。'));await poll();
+  $('invite').hidden=false;$('share').hidden=!navigator.share;status(uiText('会议已创建，组织成员可以从组织会议列表加入。'));await poll();
 });
 bind('invite',async()=>{try{await navigator.clipboard.writeText(inviteURL());status(uiText('邀请链接已复制。'));}catch{$('inviteLink').hidden=false;$('inviteLink').textContent=inviteURL();}});
 bind('share',async()=>{await navigator.share({title:uiText('和好友电话讨论'),url:inviteURL()});});
 $('machine').onchange=()=>projects().catch(e=>status(e.message));
 let sessionEpoch=0,pollTimer=0;
-function newPeer(keepPending=false){
-  if(peer)peer.close();if(!keepPending)icePending=[];
-  peer=new RTCPeerConnection({iceServers:config.ice_servers||[]});
-  for(const track of stream.getTracks())peer.addTrack(track,stream);
-  peer.onicecandidate=e=>{if(e.candidate)action('signal',{type:'candidate',candidate:e.candidate.toJSON()}).catch(e=>status(e.message));};
-  peer.ontrack=e=>{$('remote').srcObject=e.streams[0];$('remote').hidden=false;$('remote').play().catch(()=>status(uiText('请点击音频播放按钮，开启同事的声音。')));};
-  peer.onconnectionstatechange=()=>{$('connection').textContent=({connected:uiText('语音已连接'),connecting:uiText('正在建立语音连接…'),disconnected:uiText('语音连接暂时中断'),failed:uiText('连接失败，请离开后重新加入；跨网络通话需要 TURN 中继。'),closed:uiText('通话已关闭')})[peer.connectionState]||uiText('等待同事加入');};
+function remoteAudio(user){
+  let el=document.getElementById('remote-'+user);
+  if(!el){el=document.createElement('audio');el.id='remote-'+user;el.autoplay=true;el.playsInline=true;el.controls=true;el.dataset.peer=user;$('remotes').append(el);}
+  return el;
 }
-async function offer(){
-  if(!joined||offered)return;offered=true;
-  try{newPeer();await peer.setLocalDescription(await peer.createOffer());await action('signal',{type:'offer',sdp:peer.localDescription});}
-  catch(e){offered=false;throw e;}
+function peerFor(user){
+  let entry=peers.get(user);
+  if(entry&&entry.pc.connectionState!=='closed'&&entry.pc.connectionState!=='failed')return entry;
+  if(entry)entry.pc.close();
+  const pc=new RTCPeerConnection({iceServers:config.ice_servers||[]});
+  entry={pc,pending:[]};peers.set(user,entry);
+  for(const track of stream?.getTracks()||[])pc.addTrack(track,stream);
+  pc.onicecandidate=e=>{if(e.candidate)action('signal',{to:user,type:'candidate',candidate:e.candidate.toJSON()}).catch(e=>status(e.message));};
+  pc.ontrack=e=>{const el=remoteAudio(user);el.srcObject=e.streams[0];el.play().catch(()=>status(uiText('请点击音频播放按钮，开启同事的声音。')));};
+  pc.onconnectionstatechange=()=>{
+    if(pc.connectionState==='connected')$('connection').textContent=uiText('语音已连接');
+    else if(pc.connectionState==='failed'||pc.connectionState==='closed'){peers.delete(user);const el=document.getElementById('remote-'+user);if(el){el.srcObject=null;el.remove();}}
+  };
+  return entry;
 }
-async function signal(payload){
-  if(!joined)return;
-  if(payload.type==='ready'&&state?.self===state?.host){offered=false;await offer();return;}
+async function offer(user){
+  if(!joined||!stream)return;
+  const entry=peerFor(user);
+  if(entry.pc.signalingState!=='stable'||entry.pc.localDescription)return;
+  try{await entry.pc.setLocalDescription(await entry.pc.createOffer());await action('signal',{to:user,type:'offer',sdp:entry.pc.localDescription});}
+  catch(e){peers.delete(user);entry.pc.close();throw e;}
+}
+async function signal(payload,from){
+  if(!joined||!from||from===state?.self)return;
   if(payload.type==='offer'){
-    const queued=icePending.slice();
-    newPeer(true);icePending=[];
-    await peer.setRemoteDescription(payload.sdp);
-    for(const candidate of queued){try{await peer.addIceCandidate(candidate)}catch{}}
-    await peer.setLocalDescription(await peer.createAnswer());
-    await action('signal',{type:'answer',sdp:peer.localDescription});
-  }else if(payload.type==='answer'&&peer?.signalingState==='have-local-offer'){
-    await peer.setRemoteDescription(payload.sdp);
-    for(const candidate of icePending){try{await peer.addIceCandidate(candidate)}catch{}}icePending=[];
+    const entry=peerFor(from);const queued=entry.pending.splice(0);
+    await entry.pc.setRemoteDescription(payload.sdp);
+    for(const candidate of queued){try{await entry.pc.addIceCandidate(candidate)}catch{}}
+    await entry.pc.setLocalDescription(await entry.pc.createAnswer());
+    await action('signal',{to:from,type:'answer',sdp:entry.pc.localDescription});
+  }else if(payload.type==='answer'){
+    const entry=peers.get(from);
+    if(entry&&entry.pc.signalingState==='have-local-offer'){
+      await entry.pc.setRemoteDescription(payload.sdp);
+      for(const candidate of entry.pending.splice(0)){try{await entry.pc.addIceCandidate(candidate)}catch{}}
+    }
   }else if(payload.type==='candidate'){
-    if(peer?.remoteDescription){try{await peer.addIceCandidate(payload.candidate)}catch{}}else icePending.push(payload.candidate);
+    const entry=peerFor(from);
+    if(entry.pc.remoteDescription){try{await entry.pc.addIceCandidate(payload.candidate)}catch{}}else entry.pending.push(payload.candidate);
+  }
+}
+function connectPeers(s){
+  if(!joined)return;
+  const now=Date.now()/1000;
+  for(const [name,member] of Object.entries(s.members)){
+    if(name===s.self||!member.active||now-member.seen>=30)continue;
+    if(s.self<name&&!peers.has(name))void offer(name).catch(e=>status(e.message));
   }
 }
 async function upload(epoch=sessionEpoch){
@@ -228,20 +278,21 @@ bind('join',async()=>{
   stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
   try{
     sessionEpoch++;
-    await action('join',{invite:invitation,consent:true});joined=true;offered=false;
+    await action('join',{invite:invitation,consent:true});joined=true;
     const snapshot=await api('/api/meetings/'+roomId);state=snapshot;cursor=snapshot.cursor;
-    newPeer();await beginAudio();$('join').hidden=true;$('mute').hidden=false;$('mute').textContent=uiText('关闭麦克风');$('leave').hidden=false;
+    await beginAudio();$('join').hidden=true;$('mute').hidden=false;$('mute').textContent=uiText('关闭麦克风');$('leave').hidden=false;
     $('consent').disabled=true;
-    if(state.self!==state.host)await action('signal',{type:'ready'});
+    connectPeers(state);
     status(config.asr?uiText('已加入，会议转写已启用。'):uiText('已加入语音；豆包未配置，本次不会产生转写。'));await poll();
   }catch(e){await leave();throw e;}
 });
 bind('mute',async()=>{const track=stream?.getAudioTracks()[0];if(track){track.enabled=!track.enabled;$('mute').textContent=track.enabled?uiText('关闭麦克风'):uiText('打开麦克风');}});
 async function leave(){
   sessionEpoch++;
-  joined=false;offered=false;peer?.close();peer=null;icePending=[];
+  joined=false;
+  for(const {pc} of peers.values())pc.close();peers.clear();
   stream?.getTracks().forEach(t=>t.stop());stream=null;
-  if($('remote')){$('remote').srcObject=null;$('remote').hidden=true;}
+  if($('remotes'))$('remotes').replaceChildren();
   try{audioNode?.disconnect();}catch{}audioNode=null;
   try{if(audioContext)await audioContext.close();}catch{}audioContext=null;audioQueue=[];
   try{await action('leave');}catch{}
@@ -278,10 +329,10 @@ async function poll(){
   try{
     const s=await api('/api/meetings/'+roomId+'?after='+cursor);state=s;render(s);
     for(const item of s.signals){
-      try{await signal(item.payload);}catch(e){if(joined)status(e.message);}
+      try{await signal(item.payload,item.from);}catch(e){if(joined)status(e.message);}
     }
     cursor=s.cursor;
-    if(joined&&s.self===s.host&&Object.entries(s.members).some(([u,m])=>u!==s.self&&m.active&&Date.now()/1000-m.seen<30))await offer();
+    connectPeers(s);
     if(s.ended){
       if(joined)await leave();
       if(pollTimer){clearInterval(pollTimer);pollTimer=0;}
@@ -299,7 +350,8 @@ window.addEventListener('pagehide',()=>{stream?.getTracks().forEach(t=>t.stop())
   try{config=await api('/api/meetings/config');
     const missing=[];if(!config.asr)missing.push(uiText('豆包转写未配置'));if(!config.agent)missing.push(uiText('总结 API 未配置'));if(!config.relay)missing.push(uiText('通话中继未配置，跨网络连接可能失败'));
     status(missing.length?missing.join('；'):uiText('语音、转写和总结服务已配置。'));
+    await loadList().catch(()=>{});
     if(roomId){showRoom();await poll();}else await projects();
-    pollTimer=setInterval(()=>void poll(),1200);
+    pollTimer=setInterval(()=>{void poll();if(!roomId)void loadList().catch(()=>{});},1200);
   }catch(e){status(e.message);}
 })();

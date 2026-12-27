@@ -13,6 +13,7 @@ from contextlib import contextmanager, closing
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from meeting_providers import SpeechStream, make_plan
+import orgs
 
 
 def normalize(text):
@@ -48,10 +49,12 @@ class MeetingStore:
             raise ValueError("会议不存在或无权访问")
         return room
 
-    def create(self, user, machine, project):
+    def create(self, user, machine, project, org=None, max_members=None):
         rid, invitation = secrets.token_urlsafe(18), secrets.token_urlsafe(24)
         now = time.time()
-        room = dict(id=rid, host=user, machine=machine, project=project,
+        room = dict(id=rid, host=user, machine=machine, project=project, org=org,
+                    max_members=max(2, int(max_members or orgs.DEFAULT_MAX_MEETING_MEMBERS)),
+                    created=now,
                     invite_hash=hashlib.sha256(invitation.encode()).hexdigest(),
                     expires=now + 4 * 3600, members={user: {"active": False}},
                     signals=[], signal_seq=0, transcript=[], plan=None, revision=0,
@@ -64,7 +67,7 @@ class MeetingStore:
             self.save(db, room)
         return {"id": rid, "invite": invitation}
 
-    def join(self, rid, user, invitation, consent):
+    def join(self, rid, user, invitation, consent, org=None):
         if consent is not True:
             raise ValueError("加入前请同意会议转写")
         with self.db() as db:
@@ -72,11 +75,17 @@ class MeetingStore:
             if room["ended"]:
                 raise ValueError("会议已结束")
             if user not in room["members"]:
+                limit = room.get("max_members") or orgs.DEFAULT_MAX_MEETING_MEMBERS
+                if len(room["members"]) >= limit:
+                    raise ValueError("会议已满")
+                same_org = bool(org) and org == (room.get("org") or orgs.DEFAULT_ORG_NAME)
                 digest = hashlib.sha256(str(invitation).encode()).hexdigest()
-                if len(room["members"]) >= 2 or not hmac.compare_digest(digest, room["invite_hash"]):
-                    raise ValueError("邀请无效或会议已满")
+                invited = bool(room.get("invite_hash")) and hmac.compare_digest(digest, room["invite_hash"])
+                if not same_org and not invited:
+                    raise ValueError("邀请无效或仅组织成员可以加入")
                 room["members"][user] = {"active": False}
-                room["invite_hash"] = ""  # Single guest; invitation cannot be reused by another account.
+                if not same_org:
+                    room["invite_hash"] = ""  # Single guest; invitation cannot be reused by another account.
             room["members"][user] = {"active": True, "seen": time.time()}
             self.save(db, room)
 
@@ -99,22 +108,53 @@ class MeetingStore:
             self.save(db, room)
             stream = self.streams.get((rid, user))
             return {"id": rid, "host": room["host"], "self": user,
+                    "org": room.get("org") or orgs.DEFAULT_ORG_NAME,
+                    "max_members": room.get("max_members") or orgs.DEFAULT_MAX_MEETING_MEMBERS,
                     "members": room["members"], "ended": room["ended"],
-                    "signals": [s for s in room["signals"] if s["seq"] > after and s["from"] != user],
+                    "signals": [{"seq": s["seq"], "from": s["from"], "payload": s["payload"]}
+                                for s in room["signals"]
+                                if s["seq"] > after and s["from"] != user
+                                and (not s.get("to") or s["to"] == user)],
                     "cursor": room["signal_seq"], "transcript": room["transcript"],
                     "plan": room["plan"], "revision": room["revision"],
                     "arm": room["arm"], "dispatch": room["dispatch"],
                     "asr_error": stream.error if stream else ""}
 
+    def list_org(self, org):
+        now = time.time()
+        result = []
+        with self.db() as db:
+            rows = db.execute("SELECT data FROM meetings WHERE json_extract(data, '$.expires') > ?", (now,)).fetchall()
+        for row in rows:
+            room = json.loads(row[0])
+            if room.get("ended") or (room.get("org") or orgs.DEFAULT_ORG_NAME) != org:
+                continue
+            members = room.get("members", {})
+            active = sum(1 for m in members.values() if m.get("active") and now - m.get("seen", 0) < 30)
+            result.append({"id": room["id"], "host": room["host"], "org": org,
+                           "created": room.get("created", room["expires"] - 4 * 3600),
+                           "expires": room["expires"], "member_count": len(members),
+                           "active_count": active,
+                           "max_members": room.get("max_members") or orgs.DEFAULT_MAX_MEETING_MEMBERS})
+        result.sort(key=lambda item: item["created"], reverse=True)
+        return result
+
     def signal(self, rid, user, payload):
+        target = payload.get("to", "")
+        if target is not None and not isinstance(target, str):
+            raise ValueError("无效通话信令")
         if payload.get("type") not in ("offer", "answer", "candidate", "ready") or len(json.dumps(payload)) > 20000:
             raise ValueError("无效通话信令")
         with self.db() as db:
             room = self.load(db, rid, user)
             if room["ended"] or not room["members"][user]["active"]:
                 raise ValueError("请先加入会议")
+            if target and target not in room["members"]:
+                raise ValueError("无效通话信令")
+            clean = {k: v for k, v in payload.items() if k != "to"}
             room["signal_seq"] += 1
-            room["signals"].append({"seq": room["signal_seq"], "from": user, "payload": payload})
+            room["signals"].append({"seq": room["signal_seq"], "from": user,
+                                    "to": target or "", "payload": clean})
             room["signals"] = room["signals"][-200:]
             self.save(db, room)
 
@@ -147,24 +187,53 @@ class MeetingMixin:
         except (OSError, ValueError):
             return {}
 
+    def meeting_max_members(self):
+        value = self.meeting_config().get("max_members")
+        if type(value) is int:
+            return max(2, min(value, 32))
+        return orgs.DEFAULT_MAX_MEETING_MEMBERS
+
+    def org_payload(self, user):
+        org = orgs.org_for(user)
+        people = orgs.members(org)
+        names = {member["id"]: member["name"] for member in people}
+        meetings = self.meeting_store.list_org(org) if org else []
+        for meeting in meetings:
+            meeting["host_name"] = names.get(meeting["host"], meeting["host"])
+        return {"org": org, "self": user, "self_name": names.get(user, user),
+                "members": people, "meetings": meetings}
+
     def meeting_get(self, path, root):
-        if path in ("/meetings", "/assets/meetings.js", "/assets/meeting-audio.js"):
-            name = {"/meetings": "meetings.html", "/assets/meetings.js": "meetings.js", "/assets/meeting-audio.js": "meeting-audio.js"}[path]
+        if path in ("/meetings", "/assets/meetings.js", "/assets/meeting-audio.js",
+                    "/org", "/assets/org.js"):
+            name = {"/meetings": "meetings.html", "/assets/meetings.js": "meetings.js",
+                    "/assets/meeting-audio.js": "meeting-audio.js",
+                    "/org": "org.html", "/assets/org.js": "org.js"}[path]
             self.send_file(root / "apps/mobile" / name, "text/html; charset=utf-8" if name.endswith("html") else "text/javascript; charset=utf-8")
             return True
-        if not path.startswith("/api/meetings"):
+        if not path.startswith("/api/meetings") and path != "/api/org":
             return False
         try:
+            user = self.workspace()[0]
             config = self.meeting_config()
             if path == "/api/meetings/config":
                 ice = config.get("ice_servers", [])
                 self.send_json(200, {"asr": bool(config.get("asr_key_file")),
                     "agent": bool(config.get("agent_key_file") and config.get("agent_endpoint") and config.get("agent_model")),
                     "ice_servers": ice, "relay": any("turn" in str(s.get("urls", "")) for s in ice)})
+            elif path == "/api/org":
+                self.send_json(200, self.org_payload(user))
+            elif path == "/api/meetings":
+                org = orgs.org_for(user)
+                names = {m["id"]: m["name"] for m in orgs.members(org)}
+                meetings = self.meeting_store.list_org(org) if org else []
+                for meeting in meetings:
+                    meeting["host_name"] = names.get(meeting["host"], meeting["host"])
+                self.send_json(200, {"org": org, "meetings": meetings})
             else:
                 rid = path.split("/")[-1]
                 after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
-                self.send_json(200, self.meeting_store.snapshot(rid, self.workspace()[0], after))
+                self.send_json(200, self.meeting_store.snapshot(rid, user, after))
         except (ValueError, TypeError):
             self.send_json(400, {"error": "会议不存在或请求无效"})
         return True
@@ -198,14 +267,16 @@ class MeetingMixin:
                 code, projects = self.bridge_request("/projects")
                 if code != 200 or not any(p.get("id") == project for p in projects.get("projects", [])):
                     raise ValueError("项目不可用")
-                result = store.create(user, machine["id"], project)
+                result = store.create(user, machine["id"], project,
+                                      org=orgs.org_for(user), max_members=self.meeting_max_members())
             else:
                 match = re.fullmatch(r"/api/meetings/([\w-]{24})/(join|signal|audio|leave|end|plan|arm|execute)", path)
                 if not match:
                     raise ValueError("无效会议操作")
                 rid, action = match.groups()
                 if action == "join":
-                    store.join(rid, user, body.get("invite", ""), body.get("consent"))
+                    store.join(rid, user, body.get("invite", ""), body.get("consent"),
+                               org=orgs.org_for(user))
                     result = {"joined": True}
                 else:
                     with store.db() as db:
