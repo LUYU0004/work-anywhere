@@ -5,7 +5,7 @@
 ## 1. 准备
 
 - 用自己平时运行 Agent 的 Linux 账号登录。不要用 root 或 sudo。
-- 需要 Bash、常见 Linux 命令和 Python 3.10+，包含 sqlite3 和 zlib。安装器会自动查找可用版本。
+- 需要 Bash 和常见 Linux 命令；若本机没有 Python 3.10+，安装器会自动下载经过 SHA-256 校验的独立便携 Python 运行环境（不影响系统环境）。
 - 在同一账号下确认 `codex`、`claude` 或 `agy` 至少有一个已经可以在终端使用。安装器检查可执行文件，不会替你登录或验证模型额度。
 - 从可信来源取得 `workanywhere-install.sh` 并放到服务器主目录。如果拿到了配套校验文件，可以在该目录运行 `sha256sum -c workanywhere-install.sh.sha256`。请通过可信渠道核对发布者给出的摘要。
 

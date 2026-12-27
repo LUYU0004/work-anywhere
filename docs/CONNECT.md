@@ -1,6 +1,6 @@
 # Work Anywhere 自助接入版
 
-客户在自己的电脑或服务器上运行 Agent。网站负责账号、设备授权和请求中转。在「添加设备」里按 Agent 实际运行的位置选命令。Windows 原生版（试用）使用普通 PowerShell。Linux、WSL 和 macOS（试用）使用 Bash，需要 curl 和 Python 3.10+，包含 sqlite3、ssl 和 zlib。WSL 内只能直接发现该 Linux 用户的会话。通过 SSH 使用服务器上的 Agent 时，请在服务器里执行命令。
+客户在自己的电脑或服务器上运行 Agent。网站负责账号、设备授权和请求中转。在「添加设备」里按 Agent 实际运行的位置选命令。Windows 原生版（试用）使用普通 PowerShell。Linux、WSL 和 macOS（试用）使用 Bash，需要 curl；若本机没有 Python 3.10+，安装器会自动下载经过 SHA-256 校验的独立便携 Python 运行环境（不影响系统环境）。WSL 内只能直接发现该 Linux 用户的会话。通过 SSH 使用服务器上的 Agent 时，请在服务器里执行命令。
 
 ## 给客户的操作步骤
 
@@ -75,7 +75,7 @@ $site = 'https://996.oridock.com/connect'
 ### Mac mini 和其他 Mac（试用）
 
 - 在 Mac 上运行的项目请在本机终端绑定。如果通过 SSH 在另一台机器上运行 CLI，请在实际运行 CLI 的机器上绑定。
-- 建议先用独立用户和测试项目。确认终端能运行 `python3 --version` 以及 `claude` 或 `codex`。如果缺少 Python，请先安装 Python 3.10 以上版本及 HTTPS 根证书。网站显示的命令可以直接粘贴到 zsh。
+- 建议先用独立用户和测试项目。确认终端已安装并登录 `claude` 或 `codex`（无需手动装 Python，如果本机没有 Python 3.10+，安装器会自动下载独立便携版 Python 3.13 并校验 SHA-256，不修改系统环境）。网站显示的命令可以直接粘贴到 zsh。
 - 使用 `--autostart` 时，客户端尝试配置当前用户的 `~/Library/LaunchAgents/com.oridock.workanywhere.connect.plist`。首次请在已登录桌面的终端执行。若登录项不可用，安装器会尝试普通后台进程。可用 `~/.local/bin/workanywhere-connect start --autostart` 在停止后重新启用。请确认 macOS 允许应用在后台运行。
 - 请保持 Mac 登录、联网且未睡眠。在线设备会显示系统和客户端版本。退出登录、重启后尚未登录或睡眠期间，工作台可能离线。唤醒后客户端会尝试重连。
 - 原终端仍在使用目标会话时先退出原会话。Claude 进程无法对应到具体会话时，客户端会保守地暂停接续。Codex 使用本地写锁和原生接口，Mac 版不向运行中的终端投递排队消息。

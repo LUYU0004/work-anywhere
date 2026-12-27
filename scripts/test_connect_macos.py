@@ -53,6 +53,63 @@ class MacConnect(unittest.TestCase):
         self.assertNotEqual(run(modified).returncode, 0)
         self.assertFalse(self.program.exists())
 
+    def test_auto_bootstrap_python_selects_arch_verifies_sha256_and_reuses_runtime(self):
+        # 1. Existing private runtime is reused without invoking curl or system python3.
+        bin_dir = self.home/'fakebin'
+        bin_dir.mkdir()
+        for tool in ('mkdir', 'mktemp', 'rm', 'chmod', 'awk', 'tar', 'mv', 'shasum', 'sha256sum'):
+            found = Path('/usr/bin')/tool
+            if not found.exists():
+                found = Path('/bin')/tool
+            if found.exists():
+                (bin_dir/tool).symlink_to(found)
+        (bin_dir/'uname').write_text('#!/bin/sh\nif [ "$1" = "-m" ]; then echo arm64; else echo Darwin; fi\n')
+        (bin_dir/'uname').chmod(0o700)
+        # Simulate macOS built-in Python 3.9 (fails version check) across all candidate names
+        for pyname in ('python3', 'python3.14', 'python3.13', 'python3.12', 'python3.11', 'python3.10'):
+            (bin_dir/pyname).write_text('#!/bin/sh\nexit 1\n')
+            (bin_dir/pyname).chmod(0o700)
+        curl_log = self.home/'curl.log'
+        (bin_dir/'curl').write_text(
+            '#!/bin/sh\n'
+            f'echo "$@" >> "{curl_log}"\n'
+            'out=""\n'
+            'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi; done\n'
+            'printf "corrupted-payload" > "$out"\n'
+        )
+        (bin_dir/'curl').chmod(0o700)
+        env = dict(HOME=str(self.home), PATH=str(bin_dir), LANG='en_US.UTF-8')
+        # First: missing Python triggers download of aarch64-apple-darwin and aborts on SHA-256 mismatch.
+        res = subprocess.run(['/bin/bash', '-s', '--', '--help'], input=self.bundle, env=env, timeout=15, capture_output=True)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('校验失败', res.stderr.decode('utf-8', 'replace'))
+        logged = curl_log.read_text()
+        self.assertIn('aarch64-apple-darwin-install_only_stripped.tar.gz', logged)
+        self.assertFalse((self.home/'.local/share/workanywhere-connect/runtime').exists())
+        # Second: x86_64 Mac selects x86_64-apple-darwin.
+        curl_log.unlink()
+        (bin_dir/'uname').write_text('#!/bin/sh\nif [ "$1" = "-m" ]; then echo x86_64; else echo Darwin; fi\n')
+        res2 = subprocess.run(['/bin/bash', '-s', '--', '--help'], input=self.bundle, env=env, timeout=15, capture_output=True)
+        self.assertNotEqual(res2.returncode, 0)
+        self.assertIn('x86_64-apple-darwin-install_only_stripped.tar.gz', curl_log.read_text())
+        # Third: symlinked runtime directory is rejected before downloading.
+        curl_log.unlink()
+        rt_parent = self.home/'.local/share/workanywhere-connect'
+        rt_parent.mkdir(parents=True, exist_ok=True)
+        (rt_parent/'runtime').symlink_to(self.home)
+        res3 = subprocess.run(['/bin/bash', '-s', '--', '--help'], input=self.bundle, env=env, timeout=15, capture_output=True)
+        self.assertNotEqual(res3.returncode, 0)
+        self.assertIn('符号链接', res3.stderr.decode('utf-8', 'replace'))
+        self.assertFalse(curl_log.exists())
+        (rt_parent/'runtime').unlink()
+        # Fourth: valid pre-existing private runtime is reused without invoking curl.
+        (rt_parent/'runtime/bin').mkdir(parents=True)
+        (rt_parent/'runtime/bin/python3').symlink_to(sys.executable)
+        res4 = subprocess.run(['/bin/bash', '-s', '--', '--help'], input=self.bundle, env=env, timeout=15, capture_output=True)
+        self.assertEqual(res4.returncode, 0, res4.stderr)
+        self.assertIn(b'--autostart', res4.stdout)
+        self.assertFalse(curl_log.exists())
+
     def test_agent_lifecycle(self):
         calls = []
         def control(*args):
