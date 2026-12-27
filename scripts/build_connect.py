@@ -60,9 +60,10 @@ def build(output):
     for name in ('svg_preview.py', 'file_preview.py'):
         files.append((name, (base.BRIDGE/name).read_bytes()))
     files.append(('user_preferences.py', (base.ROOT/'services/api/user_preferences.py').read_bytes()))
+    ps_installer = windows_installer(extra)
     files.extend([('workspace_routes.py', (base.PERSONAL/'workspace_routes.py').read_bytes()),
                   ('static/workspace.html', html.encode()), ('static/install.sh', installer),
-                  ('static/install.ps1', windows_installer(extra))])
+                  ('static/install.ps1', ps_installer)])
     files.extend(('static/'+k, data) for k, data in base.assets().items())
     files.extend((name, (SOURCE/name).read_bytes()) for name in (
         'connect.service', 'nginx.conf', 'site.nginx.example', 'connect-996.nginx'))
@@ -80,6 +81,16 @@ def build(output):
     checksum = hashlib.sha256(package.read_bytes()).hexdigest()
     Path(str(package)+'.sha256').write_text(f'{checksum}  {package.name}\n')
     print(f'{package}  SHA256 {checksum}')
+    for rel_name, content, mode in (
+        ('workanywhere-connect-install.sh', installer, 0o755),
+        ('workanywhere-connect-install.ps1', ps_installer, 0o644),
+    ):
+        artifact = output.parent / rel_name
+        artifact.write_bytes(content)
+        artifact.chmod(mode)
+        digest = hashlib.sha256(content).hexdigest()
+        Path(str(artifact) + '.sha256').write_text(f'{digest}  {artifact.name}\n')
+        print(f'{artifact}  SHA256 {digest}')
 
 
 if __name__ == '__main__':

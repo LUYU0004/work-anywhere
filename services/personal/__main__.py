@@ -238,6 +238,10 @@ def start(args):
             atomic_write(PROGRAM, executable, 0o700)
             print('已安装  ' + CLI)
     if CONNECT:
+        if args.command == 'install' and not args.pair and not (DATA / 'device.json').exists():
+            print('设备尚未绑定账号。请打开 https://996.oridock.com/register 创建账户并点击「添加设备」，')
+            print(f'然后运行网页生成的绑定命令（或 {CLI} install --server https://996.oridock.com/connect --pair=<请求编号> --autostart）。')
+            return
         wa_link.configure(args, DATA, settings, binaries, atomic_write, acquire)
     if current:
         if settings != json.loads(CONFIG.read_text()):
