@@ -137,6 +137,11 @@ class PlanModeTests(unittest.TestCase):
                     _, y_res = req_json("yuhao", "/api/plans?scope=weekly")
                     self.assertEqual(y_res["stats"]["total"], 0)
 
+                    # An explicit empty selection must not arrange or run any task.
+                    st0, empty_res = req_json("wanli", "/api/plans/run", {"scope": "weekly", "task_ids": []})
+                    self.assertEqual(st0, 200)
+                    self.assertEqual({t["status"] for t in empty_res["tasks"]}, {"pending"})
+
                     # 2. Arrange & execute all
                     st2, run_res = req_json("wanli", "/api/plans/run", {"scope": "weekly"})
                     self.assertEqual(st2, 200)

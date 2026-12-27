@@ -427,7 +427,7 @@ def arrange_plan_tasks(
     plan_store.recover_stale_planning()
     arranger = arranger_fn or call_plan_arranger_llm
     all_tasks = plan_store.list_tasks(user, plan_id)
-    id_set = set(task_ids) if task_ids else None
+    id_set = set(task_ids) if task_ids is not None else None
     to_plan = [
         t for t in all_tasks
         if (id_set is None or t["id"] in id_set)
@@ -654,7 +654,7 @@ def execute_plan_tasks(
         arranger_fn=arranger_fn,
     )
 
-    id_set = set(task_ids) if task_ids else None
+    id_set = set(task_ids) if task_ids is not None else None
     running_threads = {th["thread_id"] for th in threads if th.get("running")}
     dispatched_threads: set[str] = set()
     now = int(time.time())
