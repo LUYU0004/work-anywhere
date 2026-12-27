@@ -212,6 +212,11 @@ class AuditRemediationTests(unittest.TestCase):
         self.assertTrue(s1.startswith('wa-team-guest-'))
         # ASCII guest keeps backward-compatible name
         self.assertEqual(team_share.sandbox_project_name('yuhao'), 'wa-team-yuhao')
+        self.assertEqual(team_share.sandbox_project_name('chen-feng'), 'wa-team-chen-feng')
+        # Names that normalization would merge must stay distinct.
+        self.assertNotEqual(team_share.sandbox_project_name('Alice'), team_share.sandbox_project_name('alice'))
+        self.assertNotEqual(team_share.sandbox_project_name('chen feng'), team_share.sandbox_project_name('chen-feng'))
+        self.assertNotEqual(team_share.sandbox_project_name('a' * 40), team_share.sandbox_project_name('a' * 41))
 
         # Prefix collision: user `chen` must NOT match `wa-team-chen-feng` when `chen-feng` is a known user
         known = {'host': {}, 'chen': {}, 'chen-feng': {}}

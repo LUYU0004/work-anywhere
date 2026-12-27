@@ -27,8 +27,11 @@ SHARED_MACHINE_PREFIX = "team-"
 def _safe_slug(name: str) -> str:
     raw = (name or "").strip()
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-._").lower()
-    if raw and raw.isascii() and slug:
-        return slug[:32]
+    # Keep simple lowercase ASCII usernames readable and unchanged, but hash
+    # anything that normalization could merge (Alice/alice, chen feng/chen-feng,
+    # names over 32 characters) so distinct guests never share a sandbox.
+    if raw and raw.isascii() and slug and raw == slug and len(raw) <= 32:
+        return slug
     suffix = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
     base = (slug[:23] or "guest").strip("-._") or "guest"
     return f"{base}-{suffix}"
