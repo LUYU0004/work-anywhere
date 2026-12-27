@@ -10,7 +10,7 @@ from meetings import MeetingMixin, MeetingStore
 
 
 class OrgMembershipTests(unittest.TestCase):
-    def test_all_current_accounts_belong_to_mataria(self):
+    def test_explicit_membership_and_separate_developer_role(self):
         with tempfile.TemporaryDirectory() as tmp:
             workspaces = Path(tmp) / "workspaces.json"
             workspaces.write_text(json.dumps({
@@ -18,29 +18,52 @@ class OrgMembershipTests(unittest.TestCase):
                 "bob": {"login_name": "bob-login"},
                 "carol": {"bridge_port": 8801},
             }), encoding="utf-8")
+            config = Path(tmp) / "orgs.json"
+            config.write_text(json.dumps({
+                "organizations": [{"name": "Mataria", "members": ["alice", "bob"]}],
+                "developers": ["bob"],
+            }), encoding="utf-8")
             with patch.object(orgs, "WORKSPACES", workspaces), \
+                    patch.object(orgs, "ORGS_CONFIG", config), \
                     patch.object(orgs, "ORG_CONFIG", Path(tmp) / "missing-org.json"):
                 self.assertEqual(orgs.org_name(), "Mataria")
                 self.assertEqual(orgs.org_for("alice"), "Mataria")
-                self.assertEqual(orgs.org_for("carol"), "Mataria")
+                self.assertEqual(orgs.org_for("bob"), "Mataria")
+                self.assertIsNone(orgs.org_for("carol"), "workspace accounts are customers unless explicitly added")
                 self.assertIsNone(orgs.org_for("outsider"))
                 self.assertEqual(orgs.members("Mataria"), [
                     {"id": "alice", "name": "alice-login"},
                     {"id": "bob", "name": "bob-login"},
-                    {"id": "carol", "name": "carol"},
                 ])
                 self.assertEqual(orgs.members("Other"), [])
+                self.assertEqual(orgs.developers(), ["bob"])
+                self.assertTrue(orgs.is_developer("bob"))
+                self.assertFalse(orgs.is_developer("alice"))
 
     def test_org_name_can_be_configured(self):
         with tempfile.TemporaryDirectory() as tmp:
             workspaces = Path(tmp) / "workspaces.json"
             workspaces.write_text(json.dumps({"alice": {}}), encoding="utf-8")
-            config = Path(tmp) / "org.json"
-            config.write_text(json.dumps({"name": "Acme"}), encoding="utf-8")
+            config = Path(tmp) / "orgs.json"
+            config.write_text(json.dumps({
+                "organizations": [{"name": "Acme", "members": ["alice"]}],
+            }), encoding="utf-8")
             with patch.object(orgs, "WORKSPACES", workspaces), \
-                    patch.object(orgs, "ORG_CONFIG", config):
+                    patch.object(orgs, "ORGS_CONFIG", config), \
+                    patch.object(orgs, "ORG_CONFIG", Path(tmp) / "missing.json"):
                 self.assertEqual(orgs.org_for("alice"), "Acme")
                 self.assertEqual(orgs.members("Acme"), [{"id": "alice", "name": "alice"}])
+
+    def test_missing_org_config_does_not_put_accounts_into_mataria(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspaces = Path(tmp) / "workspaces.json"
+            workspaces.write_text(json.dumps({"alice": {}}), encoding="utf-8")
+            with patch.object(orgs, "WORKSPACES", workspaces), \
+                    patch.object(orgs, "ORGS_CONFIG", Path(tmp) / "missing-orgs.json"), \
+                    patch.object(orgs, "ORG_CONFIG", Path(tmp) / "missing-org.json"):
+                self.assertEqual(orgs.org_name(), "Mataria")
+                self.assertIsNone(orgs.org_for("alice"))
+                self.assertEqual(orgs.members("Mataria"), [])
 
 
 class OrgMeetingTests(unittest.TestCase):
@@ -150,10 +173,17 @@ class OrgEndpointTests(unittest.TestCase):
                 "alice": {"login_name": "alice-login"},
                 "bob": {"login_name": "bob-login"},
             }), encoding="utf-8")
+            orgs_config = Path(tmp) / "orgs.json"
+            orgs_config.write_text(json.dumps({
+                "organizations": [{"name": "Mataria", "members": ["alice", "bob"]}],
+                "developers": ["alice"],
+            }), encoding="utf-8")
             store = MeetingStore(Path(tmp) / "meetings.sqlite3")
             created = store.create("alice", "machine-1", "p1", org="Mataria")
             store.join(created["id"], "bob", "", True, org="Mataria")
-            with patch.object(orgs, "WORKSPACES", workspaces),                     patch.object(orgs, "ORG_CONFIG", Path(tmp) / "missing.json"):
+            with patch.object(orgs, "WORKSPACES", workspaces), \
+                    patch.object(orgs, "ORGS_CONFIG", orgs_config), \
+                    patch.object(orgs, "ORG_CONFIG", Path(tmp) / "missing.json"):
                 handler = self.Dummy("bob", store)
                 self.assertTrue(handler.meeting_get("/api/org", None))
                 code, data = handler.sent
@@ -164,6 +194,7 @@ class OrgEndpointTests(unittest.TestCase):
                 self.assertEqual(len(data["meetings"]), 1)
                 self.assertEqual(data["meetings"][0]["host_name"], "alice-login")
                 self.assertNotIn("invite_hash", data["meetings"][0])
+                self.assertFalse(data["developer"])
                 handler.meeting_get("/api/meetings", None)
                 code, meetings = handler.sent
                 self.assertEqual(code, 200)

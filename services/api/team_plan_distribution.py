@@ -109,7 +109,7 @@ def commit_assignments(service, handler, actor, rid, body):
         proposals=room.get('packages')
         if not proposals or len(proposals)!=len(raw) or room['state'] not in ('draft','saved'):
             raise TeamWorkError(409,'请先让小助手生成分工建议')
-        known={m['id'] for m in orgs.members(orgs.org_name())}
+        known={m['id'] for m in orgs.members(room.get('org') or orgs.org_name())}
         tasks=room['draft']['tasks']
         today,label=validate_period_key('daily','')
         now=int(time.time())
@@ -188,6 +188,7 @@ def commit_assignments(service, handler, actor, rid, body):
             if p['mode']=='now':
                 request_id=uuid.uuid5(uuid.NAMESPACE_URL,'work-anywhere/team-start/'+p['task_id']).hex
                 service.save(db,{'id':request_id,'kind':'request','sender':actor,'recipient':p['assignee'],
+                                 'org':room.get('org') or orgs.org_name(),
                                  'created':now,'state':'pending','text':p['title']+'\n'+p['detail'],
                                  'plan_task':p['task_id'],'plan_id':p['plan_id']})
         room.update(state='saved',assignments=packages)

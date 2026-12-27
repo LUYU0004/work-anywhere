@@ -122,6 +122,8 @@ const uiText = initLanguage({
   "暂无待处理请求": ["No pending requests", "未処理のリクエストはありません"],
   "（我）": [" (me)", "（自分）"],
   "名成员": ["members", "名"],
+  "你还没有加入组织": ["You are not in an organization yet", "まだ組織に参加していません"],
+  "加入组织后可使用 Team 协作": ["Join an organization to use Team collaboration", "組織に参加するとチーム連携を利用できます"],
   "暂无进行中的组织会议": ["No ongoing organization meetings", "開催中の組織会議はありません"],
   "人进行中": ["active", "人が参加中"],
   "加载失败，请稍后重试。": ["Could not load. Try again later.", "読み込めませんでした。後でもう一度お試しください。"],
@@ -140,10 +142,11 @@ async function api(path) {
   } finally { clearTimeout(timer); }
 }
 function render(data) {
+  const joined = Boolean(data.org);
   $('orgName').textContent = data.org || uiText('我的组织');
   document.title = (data.org || uiText('我的组织')) + ' · Work Anywhere';
-  $('status').textContent = data.org ? '' : uiText('加载失败，请稍后重试。');
-  $('status').hidden = !!data.org;
+  $('status').textContent = joined ? '' : uiText('你还没有加入组织');
+  $('status').hidden = joined;
   $('members').replaceChildren();
   for (const member of data.members || []) {
     const tag = document.createElement('span');
@@ -209,6 +212,11 @@ async function load() {
   try {
     const org = await api('/api/org');
     render(org);
+    if (!org.org) {
+      $('teamSummary').textContent = uiText('加入组织后可使用 Team 协作');
+      $('teamEntries').replaceChildren();
+      return;
+    }
     try {
       const team = await api('/api/team/work');
       renderTeam(team);

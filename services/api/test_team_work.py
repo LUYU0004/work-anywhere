@@ -19,16 +19,25 @@ class TeamWorkTests(unittest.TestCase):
             "alice": {"login_name": "alice-login"},
             "bob": {"login_name": "bob-login"},
             "carol": {},
+            "dave": {},
+        }), encoding="utf-8")
+        self.orgs_config = self.root / "orgs.json"
+        self.orgs_config.write_text(json.dumps({
+            "organizations": [{"name": "Mataria", "members": ["alice", "bob", "carol"]}],
+            "developers": ["alice"],
         }), encoding="utf-8")
         self.org_patch = patch.object(orgs, "WORKSPACES", self.workspaces)
-        self.cfg_patch = patch.object(orgs, "ORG_CONFIG", self.root / "missing-org.json")
+        self.cfg_patch = patch.object(orgs, "ORGS_CONFIG", self.orgs_config)
+        self.legacy_cfg_patch = patch.object(orgs, "ORG_CONFIG", self.root / "missing-org.json")
         self.org_patch.start()
         self.cfg_patch.start()
+        self.legacy_cfg_patch.start()
         self.service = team_work.TeamWork(self.root / "team-work.sqlite3")
 
     def tearDown(self):
         self.org_patch.stop()
         self.cfg_patch.stop()
+        self.legacy_cfg_patch.stop()
         self.tmp.cleanup()
 
     def test_catalog_lists_org_members_and_org_name(self):
@@ -49,6 +58,14 @@ class TeamWorkTests(unittest.TestCase):
         self.assertEqual(error.exception.status, 400)
         with self.assertRaises(team_work.TeamWorkError):
             self.service.create("alice", "request", {"recipient": "outsider", "text": "hello"})
+
+    def test_workspace_customer_outside_org_is_not_mataria(self):
+        self.assertIsNone(orgs.org_for("dave"))
+        with self.assertRaises(team_work.TeamWorkError) as error:
+            self.service.create("dave", "room", {"title": "x", "members": ["alice"]})
+        self.assertEqual(error.exception.status, 403)
+        self.assertTrue(orgs.is_developer("alice"))
+        self.assertFalse(orgs.is_developer("bob"))
 
     def test_room_messages_and_member_isolation(self):
         room = self.service.create("alice", "room", {"title": "发布讨论", "members": ["bob"]})

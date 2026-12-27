@@ -201,7 +201,8 @@ class MeetingMixin:
         for meeting in meetings:
             meeting["host_name"] = names.get(meeting["host"], meeting["host"])
         return {"org": org, "self": user, "self_name": names.get(user, user),
-                "members": people, "meetings": meetings}
+                "members": people, "meetings": meetings,
+                "developer": orgs.is_developer(user)}
 
     def meeting_get(self, path, root):
         if path in ("/meetings", "/assets/meetings.js", "/assets/meeting-audio.js",
