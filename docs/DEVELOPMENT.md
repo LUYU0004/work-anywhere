@@ -1,7 +1,7 @@
 # Work Anywhere 开发手册
 
 适用对象：在本仓库开发、测试、发布 Work Anywhere（996 主站、Linux/Windows 桥接、个人版与 Connect）的开发者。  
-最后更新：2026-12-27。文档中的设备 IP、路径、账号以 217 开发机为准。
+最后更新：2026-12-27。具体机器地址、登录账号、目录路径与部署快照属于环境私有资料，保存在仓库外的维护者私有文档中，不提交到主仓库。
 
 > 相关文档各管一块，本手册是入口：
 > - 测试与回归：[RELEASE-CHECKS.md](RELEASE-CHECKS.md)
@@ -9,8 +9,7 @@
 > - 桥接热更新/空闲重启：[BRIDGE-HOT-UPDATES.md](BRIDGE-HOT-UPDATES.md)
 > - 自动更新与安装包：[AUTOMATIC-UPDATES.md](AUTOMATIC-UPDATES.md)、[PERSONAL-INSTALL.md](PERSONAL-INSTALL.md)
 > - 个人版与 Connect：[PERSONAL-INSTALL.md](PERSONAL-INSTALL.md)、[CONNECT.md](CONNECT.md)
-> - 三台设备接入：[claude-217.md](claude-217.md)、[claude-218.md](claude-218.md)、[claude-130.md](claude-130.md)
-> - 历史变更记录：[DEVELOPMENT-217.md](DEVELOPMENT-217.md)（按日期追加的日志，**不要当成操作手册**）
+> - 设备接入、机器地址与历史部署记录：属于环境私有资料，见仓库外的维护者私有文档（不提交到主仓库）
 
 ## 核心开发原则（一页速查）
 
@@ -39,49 +38,47 @@
 
 - 网页：`apps/mobile/index.html`（动态 bundle 拆分后，大块 CSS/JS 由 API 在 `/assets/bundle-<hash>.css|js` 提供，源码仍内联在 HTML 中）
 - 云端路由：`services/api/app.py`（约 2400 行）、`services/api/web_auth.py`、`services/api/web_sessions.py`
-- 217/218/130 桥接：`services/bridge/claude_bridge.py`；桌面桥接 `services/bridge/desktop_bridge.py`
+- 设备桥接：`services/bridge/claude_bridge.py`；桌面桥接 `services/bridge/desktop_bridge.py`
 - 账号与额度：`services/bridge/account_details.py`、`claude_account.py`
 - 网页登录编程工具：`services/bridge/cli_login.py` + `apps/mobile/index.html` 的 `canLogin()`/`beginLogin()`
 
-## 2. 运行拓扑（2026-12-27）
+## 2. 运行拓扑
 
 ```
-浏览器/手机 ──HTTPS──> 996.oridock.com (Nginx)
-                              │
-                              ├─ /api/* ──> voiceide.service 127.0.0.1:18996（services/api/app.py）
-                              │                 │  X-WorkAnywhere-User（由 Nginx 校验 Cookie 后写入）
-                              │                 └─ /etc/voiceide-workspaces.json 映射账号 → 设备端口/令牌
-                              │
-                              ├─ 127.0.0.1:18998（SSH 隧道）──> 217 桥接（jghuang）
-                              └─ 127.0.0.1:18999（SSH 隧道）──> 218 桥接（jghuang）
+浏览器/手机 ──HTTPS──> 站点 Nginx（登录/认证）
+                          │
+                          ├─ /api/* ──> API 服务 127.0.0.1:18996（services/api/app.py）
+                          │                 │  X-WorkAnywhere-User（由 Nginx 校验后写入）
+                          │                 └─ /etc/voiceide-workspaces.json 映射账号 → 设备端口/令牌
+                          │
+                          └─ 本机隧道端口 ──> 各设备桥接 127.0.0.1:18998（services/bridge/claude_bridge.py）
 
-217 桥接 ── relays.py + SSH 转发 ──> 130 桥接（jianguo，cron + flock，无 systemd user）
+设备桥接 ── relays.py + SSH 转发 ──> 内网设备桥接
 ```
 
-| 机器 | 别名 / 地址 | 登录用户 | 桥接运行方式 | 关键路径 |
-| --- | --- | --- | --- | --- |
-| 217 | `cil-ami-gpu1` / `100.81.183.30` | `jghuang` | `systemctl --user` 服务 `workanywhere-claude.service`，监听 `127.0.0.1:18998` | 代码 `~/.local/share/workanywhere/`；配置/令牌/状态 `~/.config/workanywhere/`；默认项目 `/home/jghuang/mat_llm` |
-| 218 | `cil-ami-gpu2` / `10.96.176.218` | `jghuang` | 同 217，服务 `workanywhere-claude.service` | 同上；217 可免密 SSH 登录 218 |
-| 130 | `hpc-boan-gpu1` / `10.96.184.130` | `jianguo` | 无 D-Bus/systemd user；`run-bridge.sh` + cron 守护，`restart-bridge.sh` 重启 | 同上；217 可 SSH 登录 130，在网页里经 217 中转访问 |
-| 云端 | `47.250.220.160` / `996.oridock.com` | 发布用受限账号 `workanywhere-publisher`（仅固定协议） | `voiceide.service`（API）、`workanywhere-jonty-tunnel.service`（217）、`workanywhere-jonty-218-tunnel.service`（218） | 线上代码 `/opt/voice-ide`，备份 `/opt/voice-ide-backups/`，Nginx 模板由管理员维护 |
+部署角色与要点（具体主机、地址、账号与路径见仓库外私有文档）：
+
+- **云端**：Nginx、API 服务、发布通道与备份目录；API 只监听回环地址，由 Nginx 反代。
+- **Linux 设备**：桥接运行在独立用户下，代码在 `~/.local/share/workanywhere/`，配置/令牌/状态在 `~/.config/workanywhere/`；有 systemd 用户服务的用 `systemctl --user` 管理，没有的用 `run-bridge.sh` + cron/flock 守护。
+- **中继设备**：通过 `relays.py` 和 SSH 转发访问内网设备；每台启用中继的 Linux 桥接都必须部署 `relays.py`。
 
 注意：
 
-- 桥接令牌、`/etc/voiceide-*.json`、Cloudflare/SSH 私钥、账号数据不提交仓库，也不在日志/工单里打印。
+- 桥接令牌、`/etc/voiceide-*.json`、SSH 私钥、账号数据不提交仓库，也不在日志/工单里打印。
 - 网页登录能力目前只支持 Codex（设备码）和 Gemini/Antigravity（Google 授权码）；Claude Code 只展示状态和官方登录说明，登录必须在目标机器终端执行 `claude`（原因见 `docs/CLI-LOGIN.md`）。
-- 设备通过 `relays.json`/`POST /relays` 配置内网设备；130 的记录在 217 上，**每台 Linux 桥接的部署都必须带 `relays.py`**。
+- 设备通过 `relays.json`/`POST /relays` 配置内网设备。
 
 ## 3. 本地开发环境
 
-在 217 的仓库目录 `/home/jghuang/work-anywhere`：
+在仓库根目录（`~/work-anywhere`）：
 
-- Python：`/home/jghuang/anaconda3/bin/python3`（3.13）
-- Node：v22
-- Playwright（本机已有）：
+- Python 3.10+（本机可用 `python3` 或项目虚拟环境）
+- Node 22
+- Playwright（按本机安装路径设置）：
   ```sh
-  export PLAYWRIGHT_MODULE=/tmp/workanywhere-browser-check/node_modules/playwright
-  export NODE_PATH=/tmp/workanywhere-browser-check/node_modules
-  export CHROME_PATH=/home/jghuang/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome
+  export PLAYWRIGHT_MODULE=/path/to/node_modules/playwright
+  export NODE_PATH=/path/to/node_modules
+  export CHROME_PATH=/path/to/chrome
   ```
 - 浏览器测试也可以通过 `PREVIEW_CDP_URL` 连接真实浏览器。
 - Connect / 个人版测试的依赖与系统 Python 不同（`services/connect/requirements.txt` 固定 `aiohttp==3.14.5`、`argon2-cffi==25.1.0`、`websockets==15.0.1`）。**不要直接改系统 Python**，用独立虚拟环境并传给 `check_release.py`：
@@ -125,7 +122,7 @@ node scripts/test_mobile_multiplatform_sync.cjs
 - 先写失败测试，再修实现；修复后单独再跑一次相关回归。
 - `scripts/test_mobile_preferences.cjs` 等 VM 测试要求：不要给 `<html>` 加/删 class（`document.documentElement.className` 有断言）；VM 环境可能没有 `document.body`，访问前判空；不要无条件调用 `clearTimeout`/使用未定义变量。
 - 浏览器测试脚本使用 `type="module"`/普通脚本都可以，但依赖 `PLAYWRIGHT_MODULE`、`NODE_PATH`、`CHROME_PATH` 三个环境变量。
-- 涉及 `killpg`/子进程的 Python 测试在 217 上不要被 `MagicMock` 的假 pid 误伤（历史事故：`killpg(MagicMock pid)` 触发 `kill(-1)`）；如写这类测试请用真实子进程或用 `unshare -Ufp --map-root-user --mount-proc` 隔离运行。
+- 涉及 `killpg`/子进程的 Python 测试不要被 `MagicMock` 的假 pid 误伤（历史事故：`killpg(MagicMock pid)` 触发 `kill(-1)`）；如写这类测试请用真实子进程或用 `unshare -Ufp --map-root-user --mount-proc` 隔离运行。
 - 不向测试环境提供真实模型、SMTP 或生产凭据；测试使用临时 HOME 和模拟 CLI。
 - 当前环境的已知“环境型”失败：未装匹配 Connect 依赖时 `test_connect*.py` 会因 `scripts/build_connect.py` 的版本检查失败；`test_preview_routing.py` 的浏览器子测需要设置上面的 Playwright 环境变量。这两类不是产品 bug。
 
@@ -155,7 +152,7 @@ node scripts/test_mobile_multiplatform_sync.cjs
    git diff --stat -- apps/mobile/index.html   # 改动行数应与实际改动相符
    ```
 5. **提交前先跑最小相关测试**，合并前 rebase/merge 到最新 `origin/main` 并跑对应回归；交付前按 §4 跑完整检查（必要时 `check_release.py --suite all`）。有 PR 或 CI 时不得绕过检查；直接推 `origin main` 也只做已完成验证的提交。
-6. 提交信息写清动机、用户可见变化与验证结果；需要部署的改动注明部署目标（云端 / 217 / 218 / 130 桥接模块）。沿用仓库现有提交风格。
+6. 提交信息写清动机、用户可见变化与验证结果；需要部署的改动注明部署目标（云端 / 各设备桥接模块）。沿用仓库现有提交风格。
 7. 不提交：密钥、token、备份目录、个人产物、敏感商务/客户资料、`artifacts/`、`dist/`、`.worktrees/` 等（见 `.gitignore`）。发现误提交：未推送就撤出并移到仓库外；已推送立即通知并走凭据轮换/清理流程。
 8. 远端只有 `origin`（GitHub `wanli-max/work-anywhere`），主要分支 `main`。历史功能分支不再使用时，确认未合并提交已归档（再删除），不要堆在本地。
 9. 任务结束时清理工作树、临时分支、`/tmp` 暂存和测试产物；`git stash list` 应为空（确需暂存时先确认归属并尽快处理）。
@@ -184,11 +181,11 @@ node scripts/test_mobile_multiplatform_sync.cjs
 - 公开的 `/updates/` 只读白名单制品，不挂整个目录。
 - **发布后验收以实际结果为准，不只看退出码或 HTTP 200**：
   1. `python3 scripts/publish_cloud.py` 重新读取线上哈希，与 `origin/main` 逐文件一致（`null` 应为空）；
-  2. `voiceide.service` 为 active，`/api/health` 返回 `ok`，`https://996.oridock.com/login` 正常；
+  2. `voiceide.service` 为 active，`/api/health` 返回 `ok`，`<站点域名>/login` 正常；
   3. 实际登录/刷新页面，检查会话读取、发送、移动/桌面布局和本次改动相关的真实路径；
   4. 记录源提交、文件清单、云端备份目录和验证结果。CI/脚本显示成功但线上验收不通过时，按失败处理并先回滚。
 
-### 6.2 设备桥接（217 / 218 / 130）
+### 6.2 设备桥接
 
 桥接运行目录是扁平模块目录，**`services/bridge/*.py` 中 `claude_bridge.py` 的依赖闭包必须整体同步**（约 33 个模块，含 `native_sessions.py`、`codex_native.py`、`account_details.py`、`relays.py`、`bridge_updates.py`、`claude_account.py`、`gemini_*`、`queue_*`、`release_*` 等）。不要只拷单个文件。
 
@@ -202,7 +199,7 @@ python3 scripts/deploy_bridge_patch_when_idle.py /path/to/stage --mode auto --re
 
 部署是否成功以 `result.json` 的 `"result": "deployed"`、回读的模块 SHA-256、重启后的 `/projects`/`/usage` 健康检查和实际会话为准；不要只看命令退出码。失败时保留 `backup-*` 与日志，先确认服务恢复再排查。
 
-手工发布/重启步骤（以 217 为例）：
+手工发布/重启步骤（以 systemd 用户服务设备为例）：
 
 ```sh
 # 1. 确认没有正在运行或排队中的网页任务（避免中断任务）
@@ -219,12 +216,12 @@ systemctl --user restart workanywhere-claude.service
 
 **重要**：网页会话是桥接启动的 `claude -p` 子进程。在网页会话里直接重启桥接会把自己和当前会话一起杀掉；清理/部署请在服务进程组外用 `systemd-run --user` 或 `at now` 执行。服务配置 `KillMode=control-group`，重启会结束桥接启动的所有 AI 进程。
 
-各机器差异：
+各部署形态差异（具体主机见仓库外私有文档）：
 
-- **217**：`workanywhere-claude.service`；配置 `~/.config/workanywhere/config.json`；日志用 `journalctl --user -u workanywhere-claude`。作为中继还维护到 130 的 SSH 转发（`relays.py`）。
-- **218**：`ssh jghuang@10.96.176.218`；同样 `systemctl --user restart workanywhere-claude.service`；确认 `relays.py` 已同步；重启前确认 `state.json` 无运行/排队任务。
-- **130**：`ssh jianguo@10.96.184.130`；没有 systemd user，用 `~/.local/share/workanywhere/restart-bridge.sh`（cron + flock 守护，不会结束 AI 子进程）；日志 `~/.local/share/workanywhere/bridge.log`；Python 3.12（uv 安装）。
-- 修改 `services/bridge/relays.py` 时三台都要部署，且 217 的中继转发依赖对 130 的免密 SSH。
+- **systemd 用户服务设备**：服务名 `workanywhere-claude.service`，配置 `~/.config/workanywhere/config.json`，日志用 `journalctl --user -u workanywhere-claude`。
+- **无 systemd 用户服务的设备**：用 `~/.local/share/workanywhere/restart-bridge.sh`（cron + flock 守护，不会结束 AI 子进程）；日志 `~/.local/share/workanywhere/bridge.log`；部署 manifest 需设置 `"restart": "script"`。
+- **中继设备**：还维护到内网设备的 SSH 转发（`relays.py`）。
+- 修改 `services/bridge/relays.py` 时所有相关设备都要部署，并确认中继设备到内网设备的 SSH 转发可用。
 
 回滚：恢复备份的代码文件，确认 `state.json` 仍是当前状态（不要用旧备份覆盖新消息），空闲时重启，再验证。
 
@@ -237,16 +234,16 @@ systemctl --user restart workanywhere-claude.service
 ## 7. 运行时运维与排查
 
 ```sh
-# 217 桥接状态与日志
+# 设备桥接状态与日志（systemd 用户服务）
 systemctl --user status workanywhere-claude
 journalctl --user -u workanywhere-claude -n 50 --no-pager
 
 # 云端线上摘要（只读）
 python3 scripts/publish_cloud.py
 
-# 218 / 130 状态
-ssh jghuang@10.96.176.218 'systemctl --user status workanywhere-claude --no-pager | head -8'
-ssh jianguo@10.96.184.130 'pgrep -af workanywhere/claude_bridge.py; tail -5 ~/.local/share/workanywhere/bridge.log'
+# 其他设备（替换 <host>；无 systemd 的设备直接看进程与日志）
+ssh <host> 'systemctl --user status workanywhere-claude --no-pager | head -8'
+ssh <host> 'pgrep -af workanywhere/claude_bridge.py; tail -5 ~/.local/share/workanywhere/bridge.log'
 
 # 桥接 HTTP 快速检查（本机）
 curl -fsS -H "Authorization: Bearer $(cat ~/.config/workanywhere/token)" http://127.0.0.1:18998/projects | head -c 300
@@ -262,7 +259,7 @@ curl -fsS -H "Authorization: Bearer $(cat ~/.config/workanywhere/token)" http://
 - **`apps/mobile/index.html`**：单页源码、CRLF/LF 混合、体积大；改前先看 diff 是否包含并行会话的改动。新增 CSS/JS 超过 8 KB 的内联 `<style>/<script>` 会被 `_load_index_bundled` 自动抽成 `/assets/bundle-<hash>.{css,js}`，因此不要依赖内联脚本的实际位置或假设 `</script>` 不会出现在字符串里（字面量必须写 `<\/script>`）。脚本 `id` 会被保留，`test_perf_overhaul.py` 有断言。
 - **行为开关**：网页的 `sendMode`/`runningSend`/`fastDelivery` 等偏好由服务端 `user_preferences.py` 与 `apps/mobile/index.html` 的 `syncAccountPreferences()` 同步。首次初始化有并发竞态，已加 `workspaceReady` 等待；改偏好默认值要同时跑 `test_user_preferences.py`、`test_mobile_preferences.cjs`、`test_mobile_multiplatform_sync.cjs`。
 - **桥接 HTTP**：桥接和云端 API 都已切 HTTP/1.1 + keep-alive 连接池；`app.py` 的 `_bridge_http_exchange` 只对 GET 做复用连接重试（POST 可能已在桥接执行，不能自动重试）。`/events` SSE 响应必须带 `Connection: close` 并关闭连接。
-- **进程与测试**：不要在测试里对 `MagicMock` 得到的 pid 调 `killpg`；在 217 上跑可能误杀所有用户进程。
+- **进程与测试**：不要在测试里对 `MagicMock` 得到的 pid 调 `killpg`；可能误杀所有用户进程。
 - **账号登录**：网页登录仅支持 codex/gemini，Claude Code 需要本机终端登录；前端 `canLogin()` 与桥接 `CLI_LOGIN` 必须一致。
 - **发布前提**：发布窗口只接受干净且等于 `origin/main` 的 HEAD；`meetings/org` 等新静态文件需管理员发布，不在自动发布白名单。
 
@@ -272,15 +269,11 @@ curl -fsS -H "Authorization: Bearer $(cat ~/.config/workanywhere/token)" http://
 
 1. **工作树与分支**：`git worktree list` 中已合并/废弃的工作树及时 `git worktree remove`；本地分支只保留正在进行的；`git stash list` 通常为空（临时备份不要长期堆叠）。
 2. **主工作区**：保持干净；不要把其他工作树的文件手工拷进主目录后不提交（会与新增的 origin/main 文件重名/冲突）。
-3. **桥接运行目录**：保留最近 10 个 `backup-*` 即可（2026-12-27 清理前 217 有 82 个、218 62 个、130 32 个目录，合计约 440 MB；更早的已打包到各机器 `~/.local/state/workanywhere/backup-archive-20261227-*.tar.gz`）；删除残留的 `claude_bridge.next.py`、`claude_bridge.parallel.py` 等旧补丁文件（确认没有对应服务单元引用）。
-4. **systemd**：`systemctl --user reset-failed` 清理失败的历史部署单元，删除对应的临时 `.service` 文件（2026-12-27 已清理 217 的 6 个失败单元）。
+3. **桥接运行目录**：保留最近 10 个 `backup-*` 即可（更早的已打包到各机器 `~/.local/state/workanywhere/backup-archive-*.tar.gz`）；删除残留的 `claude_bridge.next.py`、`claude_bridge.parallel.py` 等旧补丁文件（确认没有对应服务单元引用）。
+4. **systemd**：`systemctl --user reset-failed` 清理失败的历史部署单元，删除对应的临时 `.service` 文件。
 5. **云端对账**：发布前用 `publish_cloud.py` 对照线上哈希与 `origin/main`，不要盲目 `--prepare` 覆盖未知差异；把线上漂移记录到发布记录里。
 6. **测试产物**：`/tmp/wa-*` 可定期清理，仓库内 `artifacts/`、`dist/`、`build/` 不提交。
 
-## 10. 2026-12-27 巡检快照（易变）
+## 10. 部署快照与私有资料
 
-- 本地（2026-12-27 整理后）：`main` 与 `origin/main` 同步（`94bdc08`）；主工作区干净；`.worktrees/` 已清理（旧分支 `fix-cloud`、`fix-tests`、`new-task-while-sending`、`org-meetings` 已打包到 `~/.local/state/workanywhere/git-archive-20261227/` 后删除）；stash 已清空。
-- GitHub：只有 `main` 分支。
-- 云端线上（2026-12-27 覆盖后）：42 个受管文件全部等于 `origin/main`，发布基线已用 `publish_cloud.py --prepare` 重新接受。此前 `/opt/voice-ide` 是旧 `voice-ide` 独立仓库（`f132358`）加手工同步，live-only 的 `team_work.py`、`team_plan_distribution.py`、`team-work.html` 与 `/opt/wa-preview` 缩略图逻辑已备份后移除；覆盖前完整备份在云端 `/opt/voice-ide-backups/overwrite-20261227/pre-overwrite-product.tar.gz`，live 快照在 `~/.config/workanywhere/cloud-backups/live-snapshot-20261227.tar.gz`。若以后仍需线上独有的 team-work/缩略图功能，需从备份或旧记录中移植回 main，不要直接只改线上。
-- 130 桥接：已部署到 `94bdc08`（`claude_bridge.py`、`claude_account.py` 等）。
-- 217 桥接：已安排 `94bdc08` 空闲部署（等运行/排队任务清空后自动备份、重启；当前会话结束前不会重启）。218 桥接同样安排了 `94bdc08` 空闲部署（被现有运行任务阻塞）。部署结果看 `~/.local/state/workanywhere/deploy-main-94bdc08-217.log` 和 218 的 `~/.cache/wa-stage-main-94bdc08-218/deploy.log`。
+具体设备地址、登录账号、服务名、备份路径与巡检快照属于环境私有资料，不随主仓库分发；需要时查看仓库外的维护者私有文档目录（例如 `~/.config/workanywhere/private-docs/`）。
