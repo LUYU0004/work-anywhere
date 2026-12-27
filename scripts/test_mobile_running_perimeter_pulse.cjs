@@ -1,8 +1,8 @@
 const fs = require('fs'), assert = require('assert');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-// Verifies that while a coding agent is running, the output pane perimeter
-// pulses independently of its text, the reply composer stays still, and the
+// Verifies that while a coding agent is running, the reply composer pulses
+// independently of its text, the output pane perimeter stays still, and the
 // pulse stops when waiting/idle/approval-blocked, respecting reduced motion.
 (async () => {
   const browser = await chromium.launch({
@@ -117,50 +117,54 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       };
     });
 
-    // Running state: the output pane perimeter pulses, the reply composer stays still.
+    // Running state: the reply composer pulses, the output pane perimeter stays still.
     const active = await readPulse();
     assert.equal(active.executing, true);
-    assert.equal(active.paneAnim, 'running-perimeter-pulse');
+    assert.equal(active.paneAnim, 'none');
     assert.notEqual(active.paneShadow, 'none');
     assert.equal(active.panePointer, 'none');
     assert.equal(active.compOpacity, '1');
-    assert.equal(active.compAnim, 'none');
-    assert.equal(active.compContent, 'none');
+    assert.equal(active.compAnim, 'running-perimeter-pulse');
+    assert.notEqual(active.compShadow, 'none');
+    assert.equal(active.compPointer, 'none');
+    assert.notEqual(active.compContent, 'none');
     assert.equal(active.replyAnims, 0, 'reply textarea stays still');
     assert.equal(active.sendAnims, 0, 'send button stays still');
 
-    // Theme check: every supported theme yields a visible pane glow and no composer pulse.
+    // Theme check: every supported theme yields a visible composer pulse and no pane animation.
     for (const theme of ['gemini-light', 'gemini-dark', 'classic', 'orange']) {
       await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
       await frames();
       const themed = await readPulse();
-      assert.equal(themed.compAnim, 'none', `theme ${theme} composer stays still`);
-      assert.equal(themed.compContent, 'none', `theme ${theme} composer has no overlay`);
-      assert.equal(themed.paneAnim, 'running-perimeter-pulse', `theme ${theme} pane pulses`);
+      assert.equal(themed.compAnim, 'running-perimeter-pulse', `theme ${theme} composer pulses`);
+      assert.notEqual(themed.compShadow, 'none', `theme ${theme} composer has shadow`);
+      assert.equal(themed.paneAnim, 'none', `theme ${theme} pane stays still`);
     }
 
-    // Reduced motion: animations stop, static pane outline stays visible.
+    // Reduced motion: composer animation stops, static composer glow stays visible.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await frames();
     const reduced = await readPulse();
     assert.equal(reduced.paneAnim, 'none');
     assert.notEqual(reduced.paneShadow, 'none');
     assert.equal(reduced.compAnim, 'none');
+    assert.notEqual(reduced.compShadow, 'none');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-    // Waiting for approval pauses perimeter pulse.
+    // Waiting for approval pauses composer pulse.
     pending = 1;
     await refresh();
     const blocked = await readPulse();
     assert.equal(blocked.executing, false);
-    assert.equal(blocked.paneAnim, 'none');
+    assert.equal(blocked.compAnim, 'none');
+    assert.equal(blocked.compContent, 'none');
 
     // Resuming turns pulse back on.
     pending = 0;
     await refresh();
     const resumed = await readPulse();
     assert.equal(resumed.executing, true);
-    assert.equal(resumed.paneAnim, 'running-perimeter-pulse');
+    assert.equal(resumed.compAnim, 'running-perimeter-pulse');
 
     // Waiting runtime_phase stops pulse.
     phase = 'waiting';
@@ -172,7 +176,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await refresh();
     const stopped = await readPulse();
     assert.equal(stopped.executing, false);
-    assert.equal(stopped.paneAnim, 'none');
+    assert.equal(stopped.compAnim, 'none');
 
     // Mobile viewport check when running again.
     phase = 'running';
@@ -180,11 +184,11 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await refresh();
     const mobile = await readPulse();
     assert.equal(mobile.executing, true);
-    assert.equal(mobile.paneAnim, 'running-perimeter-pulse');
-    assert.equal(mobile.compAnim, 'none');
+    assert.equal(mobile.paneAnim, 'none');
+    assert.equal(mobile.compAnim, 'running-perimeter-pulse');
 
     assert.deepEqual(errors, []);
-    console.log('PASS: running coding agent pulses the output pane only across themes, mobile, reduced-motion, and state transitions');
+    console.log('PASS: running coding agent pulses the reply composer only across themes, mobile, reduced-motion, and state transitions');
   } finally {
     await browser.close();
   }
