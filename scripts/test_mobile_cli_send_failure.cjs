@@ -109,7 +109,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  release=await sendAndGoBack(idle,'之前的文字','稍后重试');
  await thread(idle).click();await page.fill('#reply','之后新写的草稿');
  release();await page.waitForFunction(()=>!directBusy);
- assert.equal(await page.inputValue('#reply'),'之后新写的草稿');
+ assert.equal(await page.inputValue('#reply'),'之前的文字\n之后新写的草稿','the failed text and the new draft are both preserved');
  assert.deepEqual(dialogs,[],'no browser dialogs');
  assert.deepEqual(errors,[]);
  console.log('PASS: a send that fails after going back to the list is reported there, and its session gets the text back');

@@ -5882,6 +5882,7 @@ const uiText = initLanguage({
   const providerNames={codex:'Codex',gemini:'Gemini',claude:'Claude Code'};
   const providerIcons={codex:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',gemini:'<path d="M12 2c1.2 6 4 8.8 10 10-6 1.2-8.8 4-10 10-1.2-6-4-8.8-10-10 6-1.2 8.8-4 10-10Z"/>',claude:'<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21 16 3"/>'};
   let workspaceFingerprint='',workspaceTools=[],workspaceConfigured=false,imagePasteSupported=false,fileAttachmentsSupported=false,imageDeliveryMode='';
+  let resolveWorkspaceReady;const workspaceReady=new Promise(resolve=>{resolveWorkspaceReady=resolve});
   function setWorkspaceMode(provider){workspaceProvider=provider;document.documentElement.classList.toggle('cli-mode',cliMode());refreshHint()}
   function mergedProviderInfo(primaryData,only=false){
     const ids=only?[]:activeMachineIds();
@@ -6096,6 +6097,7 @@ const uiText = initLanguage({
       renderToolBadges();
     }
     syncProviderFilter();
+    resolveWorkspaceReady();
   }
   // Browser tabs identify the active project. Keep names out of the persisted pane targets.
   let tabProjectName='';
@@ -11309,7 +11311,9 @@ const uiText = initLanguage({
       }
       // Only the first device initializes an account. The server atomically keeps the winner.
       if(data.revision===0){
-        const settings=owner&&owner!==data.user?{theme:'gemini-light',sendMode:'fast',runningSend:'queued',fastDelivery:'queue'}:localPreferences();
+        if(!workspaceConfigured)await Promise.race([workspaceReady,new Promise(resolve=>setTimeout(resolve,2000))]);
+        let settings=owner&&owner!==data.user?{theme:'gemini-light',sendMode:'fast',runningSend:'queued',fastDelivery:'queue'}:localPreferences();
+        if(!workspaceConfigured){try{if(!localStorage.getItem(sendModeKey)&&['fast','confirm'].includes(data.settings?.sendMode))settings={...settings,sendMode:data.settings.sendMode}}catch{}}
         data=await api('/api/preferences',{machine:null,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,initialize:true})});
         if(!validPreferences(data)||data.user!==accountPreferencesUser)throw new Error(uiText('账号设置响应不匹配'));
       }

@@ -237,7 +237,9 @@ def _bridge_http_exchange(base: str, path: str, body: bytes | None, headers: dic
                 conn.close()
             except OSError:
                 pass
-            if reused:
+            # Retrying is only safe for GET: a POST may already have been
+            # executed by the bridge before the connection dropped.
+            if reused and body is None:
                 continue
             raise
         except BaseException:
