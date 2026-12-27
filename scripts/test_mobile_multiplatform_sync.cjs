@@ -174,7 +174,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await computer.page.evaluate(() => syncAccountPreferences());
     await computer.page.waitForSelector('html[lang="en"]');
     assert.equal(await computer.page.inputValue('#uiLanguage'), 'en');
-    assert.equal(await computer.page.textContent('#settingsTitle'), 'Settings', 'static UI translated live to English');
+    assert.equal(await computer.page.textContent('#settingsTitle'), 'Account', 'static UI translated live to English');
     assert.match(await computer.page.textContent('#send'), /Send/, 'send button translated live');
     assert.equal(await computer.page.textContent('#threadTitle'), '设置', 'thread title untouched');
     assert.match(await computer.page.innerText('[data-message-id="m1"]'), /发送/, 'user message untouched');
@@ -184,7 +184,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await saved(phone.page);
     await computer.page.evaluate(() => syncAccountPreferences());
     await computer.page.waitForSelector('html[lang="zh-CN"]');
-    assert.equal(await computer.page.textContent('#settingsTitle'), '设置', 'live restore back to zh-CN');
+    assert.equal(await computer.page.textContent('#settingsTitle'), '用户中心', 'live restore back to zh-CN');
 
     // 4. Multi-machine selection sync between two desktop multi-machine browsers (without hijacking CLI phone).
     const desktopA = await openDevice(1280, {machine: '218', desktopUi: true});

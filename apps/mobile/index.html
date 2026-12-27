@@ -11251,6 +11251,7 @@ const uiText = initLanguage({
     if(changed||!previous){
       clearChangedOverrides(previous,settings);refreshModelPicker();
       if($('newDialog').open)fillNewModels();
+      if($('settingsDialog').open)renderModelDefaults();
     }
     const thinkingChanged=Object.keys({...previous,...settings}).some(k=>k.startsWith('thinking:')&&previous?.[k]!==settings[k]);
     if(thinkingChanged){
@@ -11268,6 +11269,12 @@ const uiText = initLanguage({
       applyProviderMode(settings.providerMode,false,syncedAgents);
     }else if(syncedAgents?.length&&(syncedAgents.length>1||providerFilter().mode==='multi')){
       applyProviderMode('multi',false,syncedAgents);
+    }else if(!paneHost&&!('providerMode' in pendingPreferences)){
+      // Account records created before sidebar-mode sync carry no value: publish this device's
+      // explicit local choice once so every other device converges instead of keeping its own.
+      let storedMode='';
+      try{storedMode=navStorage.getItem(providerFilter().key+'-mode')||navStorage.getItem(cliFilter.key+'-mode')||navStorage.getItem(desktopFilter.key+'-mode')||''}catch{}
+      if(storedMode==='single'||storedMode==='multi')queuePreference('providerMode',storedMode);
     }
     if(settings.providerMode==='multi'&&!settings.selectedAgents&&!('selectedAgents' in pendingPreferences)&&!paneHost&&providerFilter().choices.length>1){
       queuePreference('selectedAgents',providerFilter().choices.join(','));
@@ -11284,11 +11291,20 @@ const uiText = initLanguage({
       applySyncedMachines();
     }else if(previous?.selectedMachines&&!settings.selectedMachines){
       syncedSelectedMachines=null;
+    }else if(!paneHost&&!('selectedMachines' in pendingPreferences)&&multiMachine()&&!oneMachineAtATime()&&machinesSelectionInitialized&&selectedMachines.size&&selectedMachines.size<machines.length){
+      // A device that already narrowed its machine bar locally publishes that choice once.
+      const savedMachines=[...selectedMachines].sort().join(',');
+      if(validMachineListPreference(savedMachines))queuePreference('selectedMachines',savedMachines);
     }
-    if(['full','auto','edits','ask'].includes(settings.defaultPermission)&&permissionChoices.default!==settings.defaultPermission){
-      permissionChoices.default=settings.defaultPermission;
-      try{localStorage.setItem('workanywhere-permissions',JSON.stringify(permissionChoices))}catch{}
-      renderPermission();renderQuickPermission();
+    if(['full','auto','edits','ask'].includes(settings.defaultPermission)){
+      if(permissionChoices.default!==settings.defaultPermission){
+        permissionChoices.default=settings.defaultPermission;
+        try{localStorage.setItem('workanywhere-permissions',JSON.stringify(permissionChoices))}catch{}
+        renderPermission();renderQuickPermission();
+      }
+    }else if(!paneHost&&!('defaultPermission' in pendingPreferences)&&['full','auto','edits','ask'].includes(permissionChoices.default)){
+      // Same legacy convergence for the default permission chosen before it was synced.
+      queuePreference('defaultPermission',permissionChoices.default);
     }
     if(['zh-CN','en','ja'].includes(settings.uiLanguage)){
       try{localStorage.setItem('wa-ui-language',settings.uiLanguage)}catch{}
