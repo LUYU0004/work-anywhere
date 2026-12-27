@@ -6780,7 +6780,8 @@ const uiText = initLanguage({
     };
     body.after(toggle);
   }
-  const mdRenderCache=new Map(),mdRenderCacheLimit=400,mdRenderCacheMaxLen=32768;
+  const mdRenderCache=new Map(),mdRenderCacheLimit=200,mdRenderCacheMaxLen=32768,mdRenderCacheMaxBytes=8*1024*1024;
+  let mdRenderCacheBytes=0;
   function renderMarkdownCached(text){
     const raw=text||'';
     if(!raw)return '';
@@ -6790,8 +6791,12 @@ const uiText = initLanguage({
     }
     const rendered=markdown.render(raw);
     if(raw.length<=mdRenderCacheMaxLen){
-      mdRenderCache.set(raw,rendered);
-      if(mdRenderCache.size>mdRenderCacheLimit)mdRenderCache.delete(mdRenderCache.keys().next().value);
+      const size=raw.length+rendered.length;
+      mdRenderCache.set(raw,rendered);mdRenderCacheBytes+=size;
+      while(mdRenderCache.size>mdRenderCacheLimit||mdRenderCacheBytes>mdRenderCacheMaxBytes){
+        const oldest=mdRenderCache.keys().next().value,oldHtml=mdRenderCache.get(oldest);
+        mdRenderCache.delete(oldest);mdRenderCacheBytes-=oldest.length+oldHtml.length;
+      }
     }
     return rendered;
   }
@@ -7365,8 +7370,7 @@ const uiText = initLanguage({
   }
   function scheduleStreamFlush(){
     if(streamRafId!==null)return;
-    if(typeof requestAnimationFrame==='function'&&!document.hidden)streamRafId=requestAnimationFrame(tickStreamReveal);
-    else streamRafId=setTimeout(tickStreamReveal,16);
+    streamRafId=setTimeout(tickStreamReveal,document.hidden?120:60);
   }
   function upsertStreamCache(threadId,message){
     const cached=cachedThreadEntry(threadId)||{messages:[],nextCursor:historyCursor};
@@ -13810,6 +13814,7 @@ const uiText = initLanguage({
   $('quickReply').addEventListener('keydown',event=>{if(isSendKey(event)){event.preventDefault();if($('quickReply').value.trim())void sendQuickChat()}});
   // Cross-user forwarding & homepage inbox.
   let inboxMessages=[],inboxUnread=0,activeInboxMsg=null,inboxUsersCache=null;
+  let inboxSeq=0;
   const inboxDeliveries=new Map(),inboxMachineProjects=new Map();let inboxDeliveryBusy=false,legacyInboxBusy=false,inboxDeliveryEpoch=0,inboxTargetChoices=new Map(),inboxTargetsLoading=false,inboxTargetsEpoch=0;
   let superAgentCfg={enabled:true,auto_reply:true,allow_new_thread:true,role:'',rules:''},superAgentSummaries=[],superAgentTeam=[],inboxPollTimer=null;
   function renderInboxBadge(){
@@ -13958,13 +13963,17 @@ const uiText = initLanguage({
     return '';
   }
   async function loadInbox(){
+    if(document.hidden)return;
+    const seq=++inboxSeq;
     try{
       if(sealedHosted&&!$('inboxDialog').open){
         const data=await api('/api/inbox/sealed/summary');
+        if(seq!==inboxSeq)return;
         if(!$('inboxDialog').open){inboxUnread=Number(data.unread)||0;renderInboxBadge()}
         return;
       }
       const data=await api(sealedHosted?'/api/inbox/sealed':'/api/inbox');
+      if(seq!==inboxSeq)return;
       inboxMessages=Array.isArray(data.messages)?data.messages:[];
       inboxUnread=Number(data.unread)||0;
       renderInboxBadge();
@@ -13973,11 +13982,12 @@ const uiText = initLanguage({
         else if(activeInboxMsg){const fresh=inboxMessages.find(m=>m.id===activeInboxMsg.id);if(fresh){activeInboxMsg=fresh;renderInboxAgentBanner(fresh)}}
       }
       const hasPending=inboxMessages.some(m=>m.agent?.status==='routing'||($('inboxDialog').open&&m.agent?.reply_status==='watching'));
-      if(hasPending&&!inboxPollTimer){
+      if(hasPending&&!inboxPollTimer&&!document.hidden){
         inboxPollTimer=setTimeout(()=>{inboxPollTimer=null;void loadInbox()},3000);
       }
     }catch{}
   }
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('inboxDialog')?.open)void loadInbox()});
   // A one-message read-only copy. Device pairing keys and workspace APIs are
   // deliberately absent here. Only the recipient and sealed bytes go to the inbox.
   const privateShare=(()=>{
@@ -14763,6 +14773,7 @@ const uiText = initLanguage({
   if(!paneHost)void loadModels();
   // Plan Mode (daily / weekly plans auto-scheduled & tracked by 小助理).
   let planScope='daily',planState={plan:null,tasks:[],stats:{total:0,done:0,running:0,failed:0,pending:0,overall_progress:0,done_percent:0}},planPollTimer=null;
+  let planSeq=0,planActionBusy=false;
   const PLAN_ST_LABELS={pending:uiText('待安排'),planning:uiText('AI 匹配中…'),planned:uiText('已安排'),queued:uiText('排队中'),running:uiText('执行中'),done:uiText('已完成'),failed:uiText('执行失败'),need_human:uiText('需人工')};
   function renderPlanBadge(){
     const st=planState.stats||{},btn=$('planButton'),bd=$('planBadge');
@@ -14868,30 +14879,37 @@ const uiText = initLanguage({
     }
   }
   async function loadPlan(){
+    if(document.hidden)return;
+    const scope=planScope,seq=++planSeq;
     try{
-      const d=await api('/api/plans?scope='+encodeURIComponent(planScope));
+      const d=await api('/api/plans?scope='+encodeURIComponent(scope));
+      if(seq!==planSeq||scope!==planScope)return;
       if(d&&d.stats){planState=d;renderPlanBadge();if($('planDialog')?.open)renderPlanDialog()}
       const active=(planState.tasks||[]).some(t=>['planning','queued','running'].includes(t.status));
-      if(active&&$('planDialog')?.open&&!planPollTimer){
+      if(active&&$('planDialog')?.open&&!planPollTimer&&!document.hidden){
         planPollTimer=setTimeout(()=>{planPollTimer=null;void loadPlan()},3000);
       }
     }catch{}
   }
   async function postPlanAction(url,body,okMsg){
-    const st=$('planStatus');
+    if(planActionBusy)return null;
+    planActionBusy=true;
+    const st=$('planStatus'),scope=body&&body.scope;
     try{
       const d=await api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-      if(d&&d.stats){planState=d;renderPlanBadge();renderPlanDialog()}
+      if(d&&d.stats&&(!scope||scope===planScope)){planState=d;renderPlanBadge();if($('planDialog')?.open)renderPlanDialog()}
       if(st&&okMsg)st.textContent=okMsg;
       const active=(planState.tasks||[]).some(t=>['planning','queued','running'].includes(t.status));
-      if(active&&!planPollTimer)planPollTimer=setTimeout(()=>{planPollTimer=null;void loadPlan()},3000);
+      if(active&&!planPollTimer&&!document.hidden)planPollTimer=setTimeout(()=>{planPollTimer=null;void loadPlan()},3000);
       return d;
     }catch(err){if(st)st.textContent=uiText('操作失败：')+(err.message||uiText('请重试'));return null}
+    finally{planActionBusy=false}
   }
   $('planButton')?.addEventListener?.('click',()=>{renderPlanDialog();$('planDialog').showModal();$('planDialog').focus({preventScroll:true});if($('planStatus'))$('planStatus').textContent='';void loadPlan()});
   $('planClose')?.addEventListener?.('click',()=>$('planDialog').close());
   $('planTabDaily')?.addEventListener?.('click',()=>{if(planScope==='daily')return;planScope='daily';if($('planStatus'))$('planStatus').textContent='';void loadPlan()});
   $('planTabWeekly')?.addEventListener?.('click',()=>{if(planScope==='weekly')return;planScope='weekly';if($('planStatus'))$('planStatus').textContent='';void loadPlan()});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('planDialog')?.open&&planState&&!planPollTimer)void loadPlan()});
   async function addPlanFromInput(){
     const inp=$('planInput'),text=(inp?.value||'').trim();
     if(!text)return false;
