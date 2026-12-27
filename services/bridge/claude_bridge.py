@@ -750,7 +750,7 @@ def task_details(item, jobs, pending, latest, last_message):
     return result
 
 
-def snapshot(*, tasks=False):
+def snapshot(*, tasks=False, goals_by_thread=None):
     projects, aliases = project_index()
     jobs_by_thread = {}
     latest_by_thread = {}
@@ -760,7 +760,8 @@ def snapshot(*, tasks=False):
         if j['status'] in ('running', 'waiting'):
             jobs_by_thread.setdefault(j['thread_id'], []).append(j)
     shared_settings = MULTI and codex_shared.available()
-    goals_by_thread = codex_native.read_goals_sqlite() if MULTI else {}
+    if goals_by_thread is None:
+        goals_by_thread = codex_native.read_goals_sqlite() if MULTI else {}
     for item in STATE['threads'].values():
         provider = item.get('provider', 'claude')
         cwd = item.get('cwd', str(ROOT))
@@ -4285,7 +4286,8 @@ def plan_controller(tid):
 
 
 class Handler(BaseHTTPRequestHandler):
-    timeout = 30
+    protocol_version = 'HTTP/1.1'
+    timeout = 60
 
     def log_message(self, *args):
         pass
@@ -4375,6 +4377,9 @@ class Handler(BaseHTTPRequestHandler):
         if len(body) >= 1024 and 'gzip' in (self.headers.get('Accept-Encoding') or '').lower():
             body = gzip.compress(body, compresslevel=4)
             compressed = True
+        close_after = getattr(self, 'command', None) in ('POST', 'PUT', 'PATCH') and code >= 400
+        if close_after:
+            self.close_connection = True
         try:
             self.send_response(code)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -4383,6 +4388,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Vary', 'Accept-Encoding')
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
+            if close_after:
+                self.send_header('Connection', 'close')
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -4471,9 +4478,11 @@ class Handler(BaseHTTPRequestHandler):
                     sock.settimeout(30)
                 except OSError:
                     pass
+            self.close_connection = True
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Connection', 'close')
             self.send_header('X-Accel-Buffering', 'no')
             self.end_headers()
             subscriber, snap = subscribe_events(thread_id, with_snapshot=True)
@@ -4642,10 +4651,11 @@ class Handler(BaseHTTPRequestHandler):
             native_sessions.refresh_codex_models()
         data = None
         task_ids = {}
+        goals_by_thread = codex_native.read_goals_sqlite() if (MULTI and url.path == '/projects') else None
         with LOCK:
             if url.path == '/projects':
                 tasks = parse_qs(url.query).get('tasks') == ['1']
-                data = snapshot(tasks=tasks)
+                data = snapshot(tasks=tasks, goals_by_thread=goals_by_thread)
                 if tasks and MULTI:
                     task_ids = {t['id']: t.get('native_id') for t in STATE['threads'].values()
                                 if t.get('provider') == 'codex' and t.get('native_id')}

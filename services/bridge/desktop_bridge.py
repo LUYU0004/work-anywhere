@@ -1462,8 +1462,25 @@ def plan_controller(tid):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    _token_cache: tuple[tuple[int, int], str] | None = None
+    _token_cache_lock = threading.Lock()
+
+    @classmethod
+    def _expected_token(cls) -> str:
+        st = TOKEN_FILE.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        with cls._token_cache_lock:
+            if cls._token_cache is not None and cls._token_cache[0] == sig:
+                return cls._token_cache[1]
+        token = TOKEN_FILE.read_text(encoding="ascii").strip()
+        with cls._token_cache_lock:
+            cls._token_cache = (sig, token)
+        return token
+
     def authorized(self) -> bool:
-        expected = TOKEN_FILE.read_text(encoding="ascii").strip()
+        expected = self._expected_token()
         supplied = self.headers.get("X-Voiceide-Bridge-Token", "")
         return hmac.compare_digest(expected, supplied)
 
@@ -1473,12 +1490,17 @@ class Handler(BaseHTTPRequestHandler):
         compressed = len(body) >= 512 and "gzip" in self.headers.get("Accept-Encoding", "").lower()
         if compressed:
             body = gzip.compress(body, compresslevel=4)
+        close_after = getattr(self, "command", None) in ("POST", "PUT", "PATCH") and code >= 400
+        if close_after:
+            self.close_connection = True
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         if compressed:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if close_after:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1493,9 +1515,11 @@ class Handler(BaseHTTPRequestHandler):
                 thread_id = parse_qs(url.query).get('thread', [''])[0]
                 if thread_id and (not UUID.fullmatch(thread_id) or (not visible_thread(thread_id) and not GEMINI.has_thread(thread_id))):
                     return self.send_json(404, {'error': 'Thread unavailable'})
+                self.close_connection = True
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
                 self.send_header('Cache-Control', 'no-cache')
+                self.send_header('Connection', 'close')
                 self.send_header('X-Accel-Buffering', 'no')
                 self.end_headers()
                 inbox = MONITOR.subscribe(thread_id)

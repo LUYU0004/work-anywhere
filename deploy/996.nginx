@@ -1,3 +1,10 @@
+upstream voiceide_api {
+    server 127.0.0.1:18996;
+    keepalive 32;
+    keepalive_requests 1000;
+    keepalive_timeout 60s;
+}
+
 server {
     listen 80;
     listen [::]:80;
@@ -10,27 +17,29 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
     server_name 996.oridock.com;
     ssl_certificate /etc/letsencrypt/live/996.oridock.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/996.oridock.com/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 32m;
 
-location = /_wa_verify { internal; proxy_pass http://127.0.0.1:18996/api/auth/verify; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Cookie $http_cookie; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /_wa_verify { internal; proxy_pass http://voiceide_api/api/auth/verify; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Cookie $http_cookie; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
 location = /api/auth/verify { return 404; }
-location = /login { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
-location = /api/auth/session { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
-location = /api/auth/logout { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
-location = /api/auth/login { auth_basic "Work Anywhere login"; auth_basic_user_file /etc/nginx/voiceide.htpasswd; error_page 401 = @failed; proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User $remote_user; proxy_set_header X-WorkAnywhere-Login "1"; }
+location = /login { proxy_pass http://voiceide_api; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /api/auth/session { proxy_pass http://voiceide_api; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /api/auth/logout { proxy_pass http://voiceide_api; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User ""; proxy_set_header X-WorkAnywhere-Login ""; }
+location = /api/auth/login { auth_basic "Work Anywhere login"; auth_basic_user_file /etc/nginx/voiceide.htpasswd; error_page 401 = @failed; proxy_pass http://voiceide_api; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; proxy_set_header X-WorkAnywhere-User $remote_user; proxy_set_header X-WorkAnywhere-Login "1"; }
 location @failed { return 403; }
 location @signin { return 302 /login; }
     # Only the API's whitelisted release manifests and packages are public.
     # Existing business routes retain their normal authentication boundary.
     location ^~ /updates/ {
         limit_except GET { deny all; }
-        proxy_pass http://127.0.0.1:18996;
+        proxy_pass http://voiceide_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header Cookie "";
         proxy_set_header Authorization "";
@@ -43,7 +52,7 @@ location @signin { return 302 /login; }
         auth_request /_wa_verify;
         auth_request_set $wa_user $upstream_http_x_workanywhere_user;
         
-        proxy_pass http://127.0.0.1:18996;
+        proxy_pass http://voiceide_api;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -65,7 +74,9 @@ location @signin { return 302 /login; }
         auth_request /_wa_verify;
         auth_request_set $wa_user $upstream_http_x_workanywhere_user;
         
-        proxy_pass http://127.0.0.1:18996;
+        proxy_pass http://voiceide_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-WorkAnywhere-User $wa_user;
         proxy_set_header X-WorkAnywhere-Login "";
@@ -76,5 +87,5 @@ location @signin { return 302 /login; }
         proxy_read_timeout 60s;
         proxy_connect_timeout 5s;
     }
-location /api/ { proxy_pass http://127.0.0.1:18996; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; auth_request /_wa_verify; auth_request_set $wa_api_user $upstream_http_x_workanywhere_user; proxy_set_header X-WorkAnywhere-User $wa_api_user; proxy_set_header X-WorkAnywhere-Login ""; proxy_read_timeout 60s;}
+location /api/ { proxy_pass http://voiceide_api; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Authorization ""; auth_request /_wa_verify; auth_request_set $wa_api_user $upstream_http_x_workanywhere_user; proxy_set_header X-WorkAnywhere-User $wa_api_user; proxy_set_header X-WorkAnywhere-Login ""; proxy_read_timeout 60s;}
 }

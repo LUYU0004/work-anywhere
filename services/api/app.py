@@ -143,6 +143,112 @@ BRIDGE_POST_TIMEOUT = 25
 BRIDGE_CIRCUIT_COOLDOWN = 12.0
 
 
+class _BridgeConnPool:
+    """Thread-safe HTTP/1.1 keep-alive connection pool keyed by bridge base URL."""
+
+    MAX_IDLE_PER_HOST = 8
+    IDLE_TTL = 45.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pools: dict[str, list[tuple[http.client.HTTPConnection, float]]] = {}
+
+    def acquire(self, base: str, timeout: float) -> tuple[http.client.HTTPConnection, bool]:
+        now = time.monotonic()
+        stale: list[http.client.HTTPConnection] = []
+        chosen: http.client.HTTPConnection | None = None
+        with self._lock:
+            bucket = self._pools.get(base)
+            while bucket:
+                conn, last_used = bucket.pop()
+                if now - last_used <= self.IDLE_TTL and conn.sock is not None:
+                    chosen = conn
+                    break
+                stale.append(conn)
+        for conn in stale:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        if chosen is not None:
+            try:
+                chosen.timeout = timeout
+                if chosen.sock is not None:
+                    chosen.sock.settimeout(timeout)
+                return chosen, True
+            except OSError:
+                try:
+                    chosen.close()
+                except OSError:
+                    pass
+        parsed = urlsplit(base)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        return http.client.HTTPConnection(host, port, timeout=timeout), False
+
+    def release(self, base: str, conn: http.client.HTTPConnection) -> None:
+        if conn.sock is None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+            return
+        evicted: http.client.HTTPConnection | None = None
+        with self._lock:
+            bucket = self._pools.setdefault(base, [])
+            if len(bucket) >= self.MAX_IDLE_PER_HOST:
+                evicted, _ = bucket.pop(0)
+            bucket.append((conn, time.monotonic()))
+        if evicted is not None:
+            try:
+                evicted.close()
+            except OSError:
+                pass
+
+
+_BRIDGE_POOL = _BridgeConnPool()
+
+
+def _bridge_http_exchange(base: str, path: str, body: bytes | None, headers: dict[str, str],
+                          timeout: float) -> tuple[int, str, bytes]:
+    """Execute one non-redirecting HTTP/1.1 request over the bridge keep-alive pool."""
+    parsed = urlsplit(base)
+    pool_key = f"{parsed.scheme}://{parsed.netloc}"
+    full_path = parsed.path.rstrip("/") + path
+    method = "POST" if body is not None else "GET"
+    req_headers = {**headers, "Connection": "keep-alive"}
+    for _ in range(2):
+        conn, reused = _BRIDGE_POOL.acquire(pool_key, timeout)
+        try:
+            conn.request(method, full_path, body=body, headers=req_headers)
+            response = conn.getresponse()
+            raw = response.read()
+            status = response.status
+            encoding = (response.getheader("Content-Encoding") or "").lower()
+            will_close = response.will_close or (response.getheader("Connection") or "").lower() == "close"
+            if will_close:
+                conn.close()
+            else:
+                _BRIDGE_POOL.release(pool_key, conn)
+            return status, encoding, raw
+        except (http.client.RemoteDisconnected, http.client.BadStatusLine,
+                BrokenPipeError, ConnectionResetError):
+            try:
+                conn.close()
+            except OSError:
+                pass
+            if reused:
+                continue
+            raise
+        except BaseException:
+            try:
+                conn.close()
+            except OSError:
+                pass
+            raise
+    raise http.client.RemoteDisconnected("bridge keep-alive retry exhausted")
+
+
 def _read_bridge_token(token_file: Path) -> str:
     key = str(token_file)
     st = token_file.stat()
@@ -167,6 +273,7 @@ def bridge_request(path: str, payload: dict | None = None, *, base: str, token_f
                 return 503, {"error": "本机 Codex 未连接", "online": False}
     attempts = 2 if is_get else 1
     timeout = BRIDGE_GET_TIMEOUT if is_get else BRIDGE_POST_TIMEOUT
+    use_pool = urllib.request.urlopen is _STDLIB_URLOPEN and base.startswith("http://")
     for attempt in range(attempts):
         started = time.monotonic()
         try:
@@ -175,6 +282,18 @@ def bridge_request(path: str, payload: dict | None = None, *, base: str, token_f
             headers = {"X-Voiceide-Bridge-Token": token, "Accept-Encoding": "gzip"}
             if body is not None:
                 headers["Content-Type"] = "application/json"
+            if use_pool:
+                status, encoding, raw = _bridge_http_exchange(base, path, body, headers, timeout)
+                if encoding == "gzip":
+                    raw = gzip.decompress(raw)
+                with _BRIDGE_CIRCUIT_LOCK:
+                    _BRIDGE_CIRCUIT.pop(base, None)
+                if 200 <= status < 300:
+                    return status, json.loads(raw)
+                try:
+                    return status, json.loads(raw)
+                except ValueError:
+                    return status, {"error": f"桥接服务异常（HTTP {status}）"}
             request = urllib.request.Request(base + path, data=body, headers=headers)
             with _urlopen(request, timeout=timeout) as response:
                 raw = response.read()
@@ -292,6 +411,8 @@ def known_task(task_id: str) -> bool:
 
 
 class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentMixin, TeamShareMixin, PushMixin, RewriteMixin, InboxMixin, MeetingMixin, WebAuthMixin, BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 65
     package_dispatch_supported = True
     session_store = SessionStore(os.environ.get("VOICEIDE_SESSIONS", "/var/lib/voiceide/auth-sessions.sqlite3"))
     allowed_origin = ALLOWED_ORIGIN
@@ -913,6 +1034,13 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
 
     _static_cache: dict[str, tuple[tuple[int, int], bytes, bytes | None, str]] = {}
     _static_cache_lock = threading.Lock()
+    _index_bundle_cache: dict[str, tuple[tuple[int, int], bytes, bytes | None, str]] = {}
+    _bundle_assets: dict[str, tuple[str, bytes, bytes | None, str]] = {}
+    _INLINE_BLOCK_RE = re.compile(r"<(style|script)\b([^>]*)>(.*?)</\1>", re.S)
+    _ID_ATTR_RE = re.compile(r"""\bid\s*=\s*(?:"([^"]+)"|'([^']+)')""")
+    _SRC_ATTR_RE = re.compile(r"\bsrc\s*=", re.I)
+    _BUNDLE_MIN_BYTES = 8192
+    _BUNDLE_MAX_ENTRIES = 64
 
     @classmethod
     def _load_static_cached(cls, path: Path, content_type: str) -> tuple[bytes, bytes | None, str]:
@@ -933,12 +1061,100 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                 cls._static_cache[key] = (sig, body, gz, etag)
         return body, gz, etag
 
+    @classmethod
+    def _load_index_bundled(cls, path: Path) -> tuple[bytes, bytes | None, str]:
+        """Extract large inline <style>/<script> blocks into content-hashed /assets/bundle-* URLs.
+
+        Keeps apps/mobile/index.html self-contained on disk while allowing browsers and the
+        Service Worker to immutably cache and bytecode-cache the ~1.45 MB of static CSS/JS.
+        """
+        st = path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        key = str(path)
+        with cls._static_cache_lock:
+            hit = cls._index_bundle_cache.get(key)
+            if hit and hit[0] == sig:
+                return hit[1], hit[2], hit[3]
+        source = path.read_text(encoding="utf-8")
+        new_assets: dict[str, tuple[str, bytes, bytes | None, str]] = {}
+
+        def _extract(match: re.Match[str]) -> str:
+            tag, attrs, content = match.group(1), match.group(2), match.group(3)
+            if tag == "script" and cls._SRC_ATTR_RE.search(attrs):
+                return match.group(0)
+            raw_bytes = content.encode("utf-8")
+            if len(raw_bytes) < cls._BUNDLE_MIN_BYTES:
+                return match.group(0)
+            digest = hashlib.sha256(raw_bytes).hexdigest()
+            short = digest[:16]
+            if tag == "style":
+                url = f"/assets/bundle-{short}.css"
+                mime = "text/css; charset=utf-8"
+                replacement = f'<link rel="stylesheet" href="{url}">'
+            else:
+                url = f"/assets/bundle-{short}.js"
+                mime = "application/javascript; charset=utf-8"
+                id_match = cls._ID_ATTR_RE.search(attrs)
+                id_attr = f' id="{id_match.group(1) or id_match.group(2)}"' if id_match else ""
+                replacement = f'<script{id_attr} src="{url}"></script>'
+            gz_asset = gzip.compress(raw_bytes, compresslevel=5)
+            new_assets[url] = (mime, raw_bytes, gz_asset, f'"{short}"')
+            return replacement
+
+        rewritten = cls._INLINE_BLOCK_RE.sub(_extract, source).encode("utf-8")
+        etag = 'W/"' + hashlib.sha256(rewritten).hexdigest() + '"'
+        gz = gzip.compress(rewritten, compresslevel=5) if len(rewritten) >= 512 else None
+        with cls._static_cache_lock:
+            for asset_url, asset_val in new_assets.items():
+                cls._bundle_assets[asset_url] = asset_val
+            while len(cls._bundle_assets) > cls._BUNDLE_MAX_ENTRIES:
+                oldest = next(iter(cls._bundle_assets))
+                if oldest in new_assets:
+                    break
+                cls._bundle_assets.pop(oldest, None)
+            cls._index_bundle_cache[key] = (sig, rewritten, gz, etag)
+        return rewritten, gz, etag
+
+    def _serve_bundle_asset(self, path: str) -> bool:
+        if not path.startswith("/assets/bundle-"):
+            return False
+        with self._static_cache_lock:
+            entry = self._bundle_assets.get(path)
+        if entry is None:
+            index_path = ROOT / "apps" / "mobile" / "index.html"
+            if index_path.is_file():
+                try:
+                    self._load_index_bundled(index_path)
+                except OSError:
+                    pass
+                with self._static_cache_lock:
+                    entry = self._bundle_assets.get(path)
+        if entry is None:
+            return False
+        mime, body, gz, etag = entry
+        cache_control = "public, max-age=31536000, immutable"
+        headers = [("X-Content-Type-Options", "nosniff"), ("ETag", etag), ("Vary", "Accept-Encoding")]
+        supplied = self.headers.get("If-None-Match", "")
+        validators = [value.strip().removeprefix("W/") for value in supplied.split(",")]
+        if "*" in validators or etag.removeprefix("W/") in validators:
+            try:
+                self.send_response(304)
+                self.send_header("Cache-Control", cache_control)
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.end_headers()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return True
+        self._write_body(200, mime, body, cache_control, headers, precompressed_gzip=gz)
+        return True
+
     def _write_body(self, status: int, content_type: str, body: bytes, cache_control: str = "no-store",
                     extra_headers: list[tuple[str, str]] | None = None, *,
                     precompressed_gzip: bytes | None = None) -> None:
         accept = self.headers.get("Accept-Encoding", "")
         compressed = False
-        if "gzip" in accept.lower() and not content_type.startswith(("application/zip", "application/octet-stream")):
+        if status not in (204, 304) and "gzip" in accept.lower() and not content_type.startswith(("application/zip", "application/octet-stream")):
             if precompressed_gzip is not None:
                 body = precompressed_gzip
                 compressed = True
@@ -946,6 +1162,9 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                 body = gzip.compress(body, compresslevel=4)
                 compressed = True
         has_vary = any(k.lower() == "vary" for k, _ in (extra_headers or ()))
+        close_after = getattr(self, "command", None) in ("POST", "PUT", "PATCH") and status >= 400
+        if close_after:
+            self.close_connection = True
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -953,13 +1172,17 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                 self.send_header("Content-Encoding", "gzip")
                 if not has_vary:
                     self.send_header("Vary", "Accept-Encoding")
-            self.send_header("Content-Length", str(len(body)))
+            if status not in (204, 304):
+                self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache_control)
+            if close_after:
+                self.send_header("Connection", "close")
             if extra_headers:
                 for key, value in extra_headers:
                     self.send_header(key, value)
             self.end_headers()
-            self.wfile.write(body)
+            if status not in (204, 304) and body:
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -969,13 +1192,17 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
 
     def send_file(self, path: Path, content_type: str, download_name: str | None = None,
                   cache_control: str = "no-store") -> None:
-        body, gz, etag = self._load_static_cached(path, content_type)
+        is_index = path == ROOT / "apps" / "mobile" / "index.html" and not download_name
+        body, gz, etag = self._load_index_bundled(path) if is_index else self._load_static_cached(path, content_type)
         headers = [("X-Content-Type-Options", "nosniff")]
-        if path == ROOT / "apps" / "mobile" / "index.html" and not download_name:
-            # Private browser cache; every reuse still passes Nginx authentication
-            # and checks the current file version. API/login data stays no-store.
-            cache_control = "private, no-cache"
-            headers.extend([("ETag", etag), ("Vary", "Cookie, Accept-Encoding")])
+        if is_index or (not download_name and cache_control.startswith("public,")):
+            if is_index:
+                # Private browser cache; every reuse still passes Nginx authentication
+                # and checks the current file version. API/login data stays no-store.
+                cache_control = "private, no-cache"
+                headers.extend([("ETag", etag), ("Vary", "Cookie, Accept-Encoding")])
+            else:
+                headers.extend([("ETag", etag), ("Vary", "Accept-Encoding")])
             supplied = self.headers.get("If-None-Match", "")
             validators = [value.strip().removeprefix("W/") for value in supplied.split(",")]
             if "*" in validators or etag.removeprefix("W/") in validators:
@@ -1079,9 +1306,11 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                 return self.send_json(503, {'error': '本机 Codex 未连接'})
             try:
                 with upstream:
+                    self.close_connection = True
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/event-stream')
                     self.send_header('Cache-Control', 'no-cache')
+                    self.send_header('Connection', 'close')
                     self.send_header('X-Accel-Buffering', 'no')
                     self.end_headers()
                     self.wfile.write(b': connected\n\n')
@@ -1436,6 +1665,8 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                 if provider in share["providers"]:
                     self.team_store.record_thread(data["thread_id"], share, provider, guest_user=caller)
             return self.send_json(code, data)
+        if self._serve_bundle_asset(path):
+            return
         if path == "/assets/markdown-it.min.js":
             return self.send_file(ROOT / "apps" / "mobile" / "vendor" / "markdown-it.min.js",
                                   "application/javascript; charset=utf-8",

@@ -89,7 +89,10 @@ def main():
                         '-out', str(fixture / 'cert.pem')], check=True, capture_output=True)
         site = (ROOT / 'deploy/996.nginx').read_text()
         for old, new in [('listen 80;', f'listen 127.0.0.1:{http_port};'),
-                         ('listen [::]:80;', ''), ('listen 443 ssl;', f'listen 127.0.0.1:{tls_port} ssl;'),
+                         ('listen [::]:80;', ''),
+                         ('listen 443 ssl http2;', f'listen 127.0.0.1:{tls_port} ssl http2;'),
+                         ('listen [::]:443 ssl http2;', ''),
+                         ('listen 443 ssl;', f'listen 127.0.0.1:{tls_port} ssl;'),
                          ('listen [::]:443 ssl;', ''),
                          ('/etc/letsencrypt/live/996.oridock.com/fullchain.pem', '/fixture/cert.pem'),
                          ('/etc/letsencrypt/live/996.oridock.com/privkey.pem', '/fixture/key.pem'),

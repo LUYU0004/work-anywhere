@@ -39,11 +39,15 @@ def session_cookie(token, remember=False):
 
 
 class SessionStore:
+    CACHE_TTL = 10.0
+    CACHE_MAX = 2048
+
     def __init__(self, path, clock=time.time):
         self.path = Path(path)
         self.clock = clock
         self._lock = threading.Lock()
         self._initialized = False
+        self._cache: dict[str, tuple[str, float, float]] = {}
 
     def connect(self):
         if not self._initialized or not self.path.exists():
@@ -68,37 +72,74 @@ class SessionStore:
     def digest(token):
         return hashlib.sha256(token.encode("ascii")).hexdigest()
 
+    def _cache_put(self, digest: str, username: str, expires: float, mono: float) -> None:
+        with self._lock:
+            if len(self._cache) >= self.CACHE_MAX:
+                expired = [k for k, (_, _, until) in self._cache.items() if until <= mono]
+                for k in expired:
+                    self._cache.pop(k, None)
+                if len(self._cache) >= self.CACHE_MAX:
+                    self._cache.clear()
+            self._cache[digest] = (username, expires, mono + self.CACHE_TTL)
+
     def create(self, username, remember):
         token = secrets.token_urlsafe(32)
         now = self.clock()
+        expires = now + (REMEMBER_SECONDS if remember else SESSION_SECONDS)
+        digest = self.digest(token)
         db = self.connect()
         try:
             with db:
                 db.execute("DELETE FROM sessions WHERE expires <= ?", (now,))
                 db.execute("INSERT INTO sessions VALUES (?, ?, ?)",
-                           (self.digest(token), username,
-                            now + (REMEMBER_SECONDS if remember else SESSION_SECONDS)))
+                           (digest, username, expires))
         finally:
             db.close()
+        self._cache_put(digest, username, expires, time.monotonic())
         return token
 
     def user(self, token):
-        if not token or not TOKEN.fullmatch(token) or not self.path.exists():
+        if not token or not TOKEN.fullmatch(token):
             return None
+        if not self.path.exists():
+            with self._lock:
+                self._cache.clear()
+            return None
+        digest = self.digest(token)
+        now = self.clock()
+        mono = time.monotonic()
+        with self._lock:
+            cached = self._cache.get(digest)
+            if cached is not None:
+                username, expires, until = cached
+                if expires <= now:
+                    self._cache.pop(digest, None)
+                    return None
+                if mono < until:
+                    return username
+                self._cache.pop(digest, None)
         db = self.connect()
         try:
-            row = db.execute("SELECT username FROM sessions WHERE token_hash = ? AND expires > ?",
-                             (self.digest(token), self.clock())).fetchone()
-            return row[0] if row else None
+            row = db.execute("SELECT username, expires FROM sessions WHERE token_hash = ? AND expires > ?",
+                             (digest, now)).fetchone()
         finally:
             db.close()
+        if not row:
+            return None
+        self._cache_put(digest, row[0], row[1], mono)
+        return row[0]
 
     def revoke(self, token):
-        if not token or not TOKEN.fullmatch(token) or not self.path.exists():
+        if not token or not TOKEN.fullmatch(token):
+            return
+        digest = self.digest(token)
+        with self._lock:
+            self._cache.pop(digest, None)
+        if not self.path.exists():
             return
         db = self.connect()
         try:
             with db:
-                db.execute("DELETE FROM sessions WHERE token_hash = ?", (self.digest(token),))
+                db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest,))
         finally:
             db.close()

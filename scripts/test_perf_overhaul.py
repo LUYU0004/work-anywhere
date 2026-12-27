@@ -183,6 +183,170 @@ class PerfOverhaulTests(unittest.TestCase):
             c2 = claude_account.CodexAccount(lambda: '/bin/true', state_file=c_state)
             self.assertEqual(c2.usage['rateLimitsByLimitId']['codex']['primary']['usedPercent'], 45)
 
+    def test_index_html_dynamic_bundle_splitting_and_immutable_cache(self):
+        import http.client
+        import re
+        from web_sessions import SessionStore
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            workspaces = root / 'workspaces.json'
+            workspaces.write_text(json.dumps({'alice': {'bridge_port': 59999, 'bridge_token_file': str(root / 'tok')}}))
+            (root / 'tok').write_text('tok', encoding='ascii')
+            prev_ws = api_app.WORKSPACES
+            prev_store = api_app.Handler.session_store
+            prev_team = api_app.Handler.team_store
+            prev_names = api_app.Handler.machine_names
+            api_app.WORKSPACES = workspaces
+            api_app.Handler.session_store = SessionStore(root / 'sessions.sqlite3')
+            api_app.Handler.team_store = api_app.TeamShareStore(root / 'team.sqlite3')
+            api_app.Handler.machine_names = api_app.MachineNames(root)
+            server = api_app.ApiHTTPServer(('127.0.0.1', 0), api_app.Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                conn = http.client.HTTPConnection(*server.server_address, timeout=10)
+                headers = {'X-WorkAnywhere-User': 'alice', 'Accept-Encoding': 'gzip'}
+                conn.request('GET', '/', headers=headers)
+                r1 = conn.getresponse()
+                raw_gz = r1.read()
+                self.assertEqual(r1.status, 200)
+                self.assertEqual(r1.getheader('Content-Encoding'), 'gzip')
+                etag = r1.getheader('ETag')
+                self.assertTrue(etag)
+                html_text = gzip.decompress(raw_gz).decode('utf-8')
+                orig_size = (ROOT / 'apps/mobile/index.html').stat().st_size
+                self.assertLess(len(html_text.encode('utf-8')), orig_size // 4,
+                                'slimmed HTML should shed >75% of inline CSS/JS')
+                self.assertLess(len(raw_gz), 60_000, 'gzipped slim HTML should be under 60 KB')
+                # Small boot scripts stay inline
+                self.assertIn('<script id="connectionBootRecovery">', html_text)
+                self.assertIn('<script id="themeBoot">', html_text)
+                # Large bundles are extracted to content-hashed /assets/bundle-* URLs
+                bundle_urls = re.findall(r'/assets/bundle-[0-9a-f]{16}\.(?:css|js)', html_text)
+                self.assertGreaterEqual(len(bundle_urls), 4)
+                self.assertIn('<script id="markdownBundled" src="/assets/bundle-', html_text)
+                self.assertIn('<script id="uiLanguages" src="/assets/bundle-', html_text)
+                # Reuse the SAME HTTP/1.1 connection for 304 on / and immutable 200+304 on a bundle
+                conn.request('GET', '/', headers={**headers, 'If-None-Match': etag})
+                r2 = conn.getresponse()
+                self.assertEqual(r2.status, 304)
+                self.assertEqual(r2.read(), b'')
+                first_bundle = bundle_urls[0]
+                conn.request('GET', first_bundle, headers=headers)
+                r3 = conn.getresponse()
+                b_raw = r3.read()
+                self.assertEqual(r3.status, 200)
+                self.assertEqual(r3.getheader('Content-Encoding'), 'gzip')
+                self.assertIn('immutable', r3.getheader('Cache-Control') or '')
+                b_etag = r3.getheader('ETag')
+                self.assertGreater(len(gzip.decompress(b_raw)), 8192)
+                conn.request('GET', first_bundle, headers={**headers, 'If-None-Match': b_etag})
+                r4 = conn.getresponse()
+                self.assertEqual(r4.status, 304)
+                self.assertEqual(r4.read(), b'')
+                conn.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                api_app.WORKSPACES = prev_ws
+                api_app.Handler.session_store = prev_store
+                api_app.Handler.team_store = prev_team
+                api_app.Handler.machine_names = prev_names
+
+    def test_session_store_caches_lookups_and_revokes_immediately(self):
+        import sqlite3
+        from web_sessions import SessionStore
+
+        with tempfile.TemporaryDirectory() as td:
+            now = [1_800_000_000.0]
+            store = SessionStore(Path(td) / 'sessions.sqlite3', clock=lambda: now[0])
+            token = store.create('alice', False)
+            with patch.object(sqlite3, 'connect', side_effect=AssertionError('should hit memory cache')):
+                self.assertEqual(store.user(token), 'alice')
+                self.assertEqual(store.user(token), 'alice')
+            # Revoking must invalidate cache immediately
+            store.revoke(token)
+            self.assertIsNone(store.user(token))
+            # Expiry must also invalidate cache immediately without waiting for TTL
+            token2 = store.create('bob', False)
+            self.assertEqual(store.user(token2), 'bob')
+            now[0] += 9 * 3600
+            with patch.object(sqlite3, 'connect', side_effect=AssertionError('expired cache entry should fail without DB')):
+                self.assertIsNone(store.user(token2))
+
+    def test_bridge_http11_pool_reuses_connection_and_recovers_stale_socket(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        seen_ports = []
+        close_next = [False]
+
+        class KeepAliveBridge(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                seen_ports.append(self.client_address[1])
+                if close_next[0]:
+                    close_next[0] = False
+                    self.close_connection = True
+                    self.connection.close()
+                    return
+                body = json.dumps({'ok': True, 'n': len(seen_ports)}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), KeepAliveBridge)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{srv.server_port}'
+        with tempfile.TemporaryDirectory() as td:
+            tok = Path(td) / 'tok'
+            tok.write_text('secret', encoding='ascii')
+            try:
+                for _ in range(5):
+                    code, data = api_app.bridge_request('/projects', base=base, token_file=tok)
+                    self.assertEqual(code, 200)
+                    self.assertTrue(data['ok'])
+                self.assertEqual(len(set(seen_ports)), 1, f'expected 1 reused TCP connection, got ports {seen_ports}')
+                # Simulate remote idle drop on the pooled socket; bridge_request must recover transparently
+                close_next[0] = True
+                code, data = api_app.bridge_request('/projects', base=base, token_file=tok)
+                self.assertEqual(code, 200)
+                self.assertTrue(data['ok'])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_read_goals_sqlite_caches_by_file_signature(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            db = home / 'goals_1.sqlite'
+            with sqlite3.connect(db) as con:
+                con.execute(
+                    'CREATE TABLE thread_goals (thread_id TEXT, objective TEXT, status TEXT, '
+                    'token_budget INTEGER, tokens_used INTEGER, time_used_seconds INTEGER, '
+                    'created_at_ms INTEGER, updated_at_ms INTEGER)'
+                )
+                con.execute("INSERT INTO thread_goals VALUES ('t1', 'ship fast', 'active', 0, 0, 0, 1000, 2000)")
+                con.commit()
+            first = codex_native.read_goals_sqlite(home)
+            self.assertEqual(first['t1']['objective'], 'ship fast')
+            with patch.object(codex_native.sqlite3, 'connect', side_effect=AssertionError('should hit goals cache')):
+                second = codex_native.read_goals_sqlite(home)
+            self.assertEqual(second['t1']['objective'], 'ship fast')
+            # Mutating DB invalidates cache
+            with sqlite3.connect(db) as con:
+                con.execute("UPDATE thread_goals SET objective = 'ship even faster' WHERE thread_id = 't1'")
+                con.commit()
+            st = db.stat()
+            os.utime(db, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            third = codex_native.read_goals_sqlite(home)
+            self.assertEqual(third['t1']['objective'], 'ship even faster')
+
 
 if __name__ == '__main__':
     unittest.main()

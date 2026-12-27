@@ -290,10 +290,12 @@ class Relays:
             return handler.send_json(502, {'error': item['label'] + ' 的桥接不再接受本机保存的令牌（那台设备可能重装过），'
                                                     '请在设置「内网设备」里删除它，再重新添加'})
         try:
+            handler.close_connection = True
             handler.send_response(response.status)
             for name in PASSED_HEADERS:
                 if response.getheader(name):
                     handler.send_header(name, response.getheader(name))
+            handler.send_header('Connection', 'close')
             handler.end_headers()
             while True:
                 chunk = response.read1(65536)

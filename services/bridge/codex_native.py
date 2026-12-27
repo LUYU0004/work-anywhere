@@ -216,11 +216,29 @@ def with_task_times(catalog, identities, codex_home=None):
         return catalog
 
 
+_GOALS_SQLITE_CACHE: dict[str, tuple[tuple, dict[str, dict]]] = {}
+_GOALS_SQLITE_LOCK = threading.Lock()
+
+
 def read_goals_sqlite(codex_home: Path | None = None) -> dict[str, dict]:
     home = codex_home or Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
     db = home / "goals_1.sqlite"
-    if not db.is_file():
+    try:
+        st = db.stat()
+    except OSError:
         return {}
+    wal = Path(str(db) + "-wal")
+    try:
+        wst = wal.stat()
+        wal_sig = (wst.st_mtime_ns, wst.st_size)
+    except OSError:
+        wal_sig = None
+    sig = (st.st_mtime_ns, st.st_size, wal_sig)
+    key = str(db)
+    with _GOALS_SQLITE_LOCK:
+        hit = _GOALS_SQLITE_CACHE.get(key)
+        if hit and hit[0] == sig:
+            return {k: dict(v) for k, v in hit[1].items()}
     result: dict[str, dict] = {}
     try:
         with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.5)) as con:
@@ -243,6 +261,10 @@ def read_goals_sqlite(codex_home: Path | None = None) -> dict[str, dict]:
                     result[g["thread_id"]] = g
     except (sqlite3.Error, OSError):
         return {}
+    with _GOALS_SQLITE_LOCK:
+        if len(_GOALS_SQLITE_CACHE) > 16:
+            _GOALS_SQLITE_CACHE.clear()
+        _GOALS_SQLITE_CACHE[key] = (sig, {k: dict(v) for k, v in result.items()})
     return result
 
 
