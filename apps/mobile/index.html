@@ -2197,6 +2197,19 @@ html.chat-window #filePreviewSplit{display:inline-flex}
 .settings-nav button[aria-selected=true]{color:var(--on-accent-soft);background:var(--accent-soft);font-weight:600}
 .settings-nav svg,.avatar-buttons svg,.settings-entry svg{width:19px;height:19px;flex:none}
 .settings-nav [aria-selected=true] svg{color:var(--accent)}
+.account-banner{flex:none;display:flex;align-items:center;gap:14px;width:calc(100% - 48px);max-width:var(--settings-max);margin:16px auto 0;padding:14px 18px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.account-banner-avatar{width:48px;height:48px}
+.account-banner-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.account-banner-info strong{font-size:16px;line-height:1.4;overflow-wrap:anywhere}
+.account-banner-info small{font-size:12.5px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.account-banner-actions{display:flex;gap:8px;flex:none;flex-wrap:wrap}
+.account-banner-link{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font-size:13.5px;text-decoration:none;white-space:nowrap}
+.account-banner-link.primary-link{background:var(--accent);border-color:transparent;color:var(--bg);font-weight:600}
+@media(hover:hover){.account-banner-link:hover{border-color:var(--accent);color:var(--accent)}.account-banner-link.primary-link:hover{color:var(--bg);opacity:.92}}
+.account-banner-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#settingsDialog .settings-group-title{margin:0 0 10px;font-size:14px;font-weight:600;line-height:1.5;color:var(--ink-2)}
+#settingsDialog #prefs-devices>.settings-group-title:first-child{margin-top:0}
+#settingsDialog .settings-delivery{margin-bottom:22px}
 #settingsDialog .settings-body{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:32px 12px calc(32px + env(safe-area-inset-bottom));scrollbar-width:thin;scrollbar-color:var(--scrollbar) transparent;scroll-padding-block:16px}
 .settings-section{min-width:0}
 .settings-section>h3{margin:26px 0 10px;font-size:14px;font-weight:600;line-height:1.5;color:var(--ink-2)}
@@ -2294,8 +2307,13 @@ html:not(.cli-mode) #prefs-general>h3{margin-top:0}
   #settingsDialog>.settings-head{min-height:54px;padding:calc(5px + env(safe-area-inset-top)) 14px 5px 18px;border:none}
   #settingsTitle{font-size:19px}
   .settings-layout{width:100%;display:flex;flex-direction:column;gap:0}
-  .settings-nav{flex:none;flex-direction:row;align-items:center;align-self:stretch;justify-content:space-between;gap:0;padding:0 12px;background:var(--card);border-bottom:1px solid var(--line)}
-  .settings-nav button{justify-content:center;min-width:44px;min-height:44px;padding:8px 5px;border-radius:0;border-bottom:2px solid transparent;font-size:14px}
+  .account-banner{width:calc(100% - 24px);margin:10px auto 0;padding:12px 14px;gap:10px;flex-wrap:wrap}
+  .account-banner-avatar{width:42px;height:42px}
+  .account-banner-actions{width:100%;justify-content:flex-start}
+  .account-banner-link{flex:1 1 0;min-height:42px}
+  .settings-nav{flex:none;flex-direction:row;align-items:stretch;align-self:stretch;justify-content:space-around;gap:2px;padding:0 8px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+  .settings-nav::-webkit-scrollbar{display:none}
+  .settings-nav button{flex:1 1 0;justify-content:center;min-width:0;min-height:46px;padding:8px 6px;border-radius:0;border-bottom:2px solid transparent;font-size:13.5px;white-space:nowrap}
   .settings-nav button[aria-selected=true]{color:var(--accent);background:transparent;border-bottom-color:var(--accent)}
   .settings-nav svg{display:none}
   #settingsDialog .settings-body{flex:1;padding:18px 14px calc(24px + env(safe-area-inset-bottom))}
@@ -2484,7 +2502,7 @@ SOFTWARE.
 <div class="shell" id="shell">
   <aside class="sidebar" id="sidebar">
     <div class="side-top">
-      <div class="brand-row"><div class="brand"><div class="brand-name">Work <span>Anywhere</span></div></div><div class="brand-actions"><button id="feishuButton" class="feishu-button" type="button" hidden aria-label="飞书 CLI" aria-haspopup="dialog" aria-controls="feishuDialog" title="飞书 CLI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3 6 8 5 10-7-6 16-5-7-7-7Zm7 7 11-9"/></svg><span id="feishuDot" class="feishu-dot hidden" aria-hidden="true"></span></button><button hidden id="sproutButton" class="feishu-button" type="button" aria-label="Sprout 方案验证" aria-haspopup="dialog" aria-controls="sproutVerificationDialog" title="Sprout 方案验证"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21v-9M12 15C4 15 3 10 3 5c7 0 9 3 9 10ZM12 12c0-7 4-9 9-9 0 6-3 9-9 9Z"/></svg></button><button id="planButton" class="plan-button" type="button" aria-label="计划模式" aria-haspopup="dialog" aria-controls="planDialog" title="每日/每周计划模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9.5 10.6 11l2.8-3"/><path d="M15 9.5h2"/><path d="M9 15h8"/></svg><span id="planBadge" class="plan-badge hidden" aria-hidden="true"></span></button><button id="inboxButton" class="inbox-button" type="button" aria-label="站内消息" aria-haspopup="dialog" aria-controls="inboxDialog" title="收到的转发消息"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="inboxBadge" class="inbox-badge hidden" aria-hidden="true"></span></button><button id="settingsButton" class="secondary settings-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settingsDialog" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>设置</span><span id="settingsUpdateDot" class="agent-update-dot hidden" aria-hidden="true"></span></button>
+      <div class="brand-row"><div class="brand"><div class="brand-name">Work <span>Anywhere</span></div></div><div class="brand-actions"><button id="feishuButton" class="feishu-button" type="button" hidden aria-label="飞书 CLI" aria-haspopup="dialog" aria-controls="feishuDialog" title="飞书 CLI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3 6 8 5 10-7-6 16-5-7-7-7Zm7 7 11-9"/></svg><span id="feishuDot" class="feishu-dot hidden" aria-hidden="true"></span></button><button hidden id="sproutButton" class="feishu-button" type="button" aria-label="Sprout 方案验证" aria-haspopup="dialog" aria-controls="sproutVerificationDialog" title="Sprout 方案验证"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21v-9M12 15C4 15 3 10 3 5c7 0 9 3 9 10ZM12 12c0-7 4-9 9-9 0 6-3 9-9 9Z"/></svg></button><button id="planButton" class="plan-button" type="button" aria-label="计划模式" aria-haspopup="dialog" aria-controls="planDialog" title="每日/每周计划模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9.5 10.6 11l2.8-3"/><path d="M15 9.5h2"/><path d="M9 15h8"/></svg><span id="planBadge" class="plan-badge hidden" aria-hidden="true"></span></button><button id="inboxButton" class="inbox-button" type="button" aria-label="站内消息" aria-haspopup="dialog" aria-controls="inboxDialog" title="收到的转发消息"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="inboxBadge" class="inbox-badge hidden" aria-hidden="true"></span></button><button id="settingsButton" class="secondary settings-button" type="button" aria-label="用户中心" aria-haspopup="dialog" aria-controls="settingsDialog" title="用户中心"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>用户中心</span><span id="settingsUpdateDot" class="agent-update-dot hidden" aria-hidden="true"></span></button>
         <button id="sidebarToggle" class="pane-icon-btn sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B" aria-label="收起列表" title="收起列表 (Ctrl+B / ⌘B)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M9 4v16"/><path class="sidebar-arrow" d="m16.5 9-3 3 3 3"/>
@@ -2598,21 +2616,32 @@ SOFTWARE.
 </dialog>
 <dialog id="settingsDialog" tabindex="-1" aria-labelledby="settingsTitle">
   <div class="settings-head">
-    <h2 id="settingsTitle">设置</h2>
+    <h2 id="settingsTitle">用户中心</h2>
     <p id="preferenceSyncStatus" role="status">读取中…</p>
     <button id="settingsClose" type="button" aria-label="关闭设置" title="返回工作区"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   </div>
+  <section class="account-banner" aria-label="账号与组织">
+    <span class="my-avatar account-banner-avatar" id="accountBannerAvatar" role="img" aria-label="当前头像"></span>
+    <div class="account-banner-info">
+      <strong id="accountBannerName">当前用户</strong>
+      <small id="accountBannerMeta">正在读取账号信息…</small>
+    </div>
+    <div class="account-banner-actions">
+      <a class="account-banner-link" href="/org">我的组织</a>
+      <a class="account-banner-link primary-link" href="/meetings">组织会议</a>
+    </div>
+  </section>
   <div class="settings-layout">
     <nav class="settings-nav" role="tablist" aria-label="设置分类">
       <button type="button" role="tab" id="tab-general" aria-controls="prefs-general"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>常用</button>
       <button type="button" role="tab" id="tab-models" aria-controls="prefs-models"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>默认模型</button>
       <button type="button" role="tab" id="tab-appearance" aria-controls="prefs-appearance"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 0 0 0 18h1a2 2 0 0 0 1.6-3.2c-1.25-1.6-.3-3.3 1.65-3.3H18c2.1 0 3.5-1.4 3-4A9 9 0 0 0 12 3Z"/><path stroke-width="3" d="M7.5 12h0M10.5 8h0M15.5 8.5h0"/></svg>外观</button>
-      <button type="button" role="tab" id="tab-devices" aria-controls="prefs-devices"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2.5"/><path d="M9 21h6m-3-4v4"/></svg>设备与通知</button>
-      <button type="button" role="tab" id="tab-updates" aria-controls="prefs-updates"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 6a8 8 0 0 1 13 2M18 18a8 8 0 0 1-13-2"/></svg>版本与更新</button>
+      <button type="button" role="tab" id="tab-devices" aria-controls="prefs-devices"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2.5"/><path d="M9 21h6m-3-4v4"/></svg>设备与更新</button>
     </nav>
     <div class="settings-body">
       <section class="settings-section" role="tabpanel" id="prefs-general" aria-labelledby="tab-general" hidden>
         <label class="language-row settings-links" for="uiLanguage">界面语言<select id="uiLanguage" aria-label="界面语言"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option><option value="ja" lang="ja">日本語</option></select></label>
+        <h3 class="settings-group-title">对话与显示</h3>
         <div class="settings-delivery cli-only">
           <fieldset id="sendModeOptions" class="running-send-options">
             <legend>发送模式</legend>
@@ -2638,14 +2667,14 @@ SOFTWARE.
             <small id="visibleAgentsHint">关闭后将从左侧列表和新建选项中隐藏，至少保留一个。</small>
           </fieldset>
         </div>
-        <h3>账号与工作区</h3>
+        <h3 class="settings-group-title">账号与工作区</h3>
         <div class="settings-links">
           <button id="accountSettings" class="settings-entry" type="button" aria-haspopup="dialog" aria-controls="accountsDialog"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></svg><span><strong>账号与订阅 <span class="account-experiment">实验</span></strong><small>登录编程工具，查看订阅</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <button id="agentUpdateSettings" class="settings-entry" type="button" aria-haspopup="dialog" aria-controls="agentUpdatesDialog"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/><path d="M5 19h14"/></svg><span><strong>编程工具版本<span id="agentUpdateBadge" class="agent-update-badge hidden">有更新</span></strong><small>自动检测最新版本，确认后后台升级</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
-          <button id="projectPinsSettings" class="settings-entry" type="button" aria-haspopup="dialog" aria-controls="projectPinsDialog" aria-labelledby="projectPinsLabel" aria-describedby="projectPinsHint"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6m-5 0v6l-4 4v2h12v-2l-4-4V4m-2 12v5"/></svg><span><strong id="projectPinsLabel">项目置顶</strong><small id="projectPinsHint">管理侧栏中的置顶项目</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
-          <button id="forwardSettings" class="settings-entry" type="button" aria-labelledby="forwardSettingsTitle" aria-describedby="forwardSettingsHint"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5 7 7-7 7v-4c-5 0-8 1-11 4 1-7 4-10 11-10z"/></svg><span><strong id="forwardSettingsTitle">转发消息</strong><small id="forwardSettingsHint">选择会话和消息，发给其他用户</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <details id="moreSettings">
-            <summary class="settings-entry"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span><strong>更多工具</strong><small>飞书 CLI、保留队列</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <summary class="settings-entry"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span><strong>更多功能</strong><small>项目置顶、转发、飞书 CLI、保留队列</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <button id="projectPinsSettings" class="settings-entry" type="button" aria-haspopup="dialog" aria-controls="projectPinsDialog" aria-labelledby="projectPinsLabel" aria-describedby="projectPinsHint"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6m-5 0v6l-4 4v2h12v-2l-4-4V4m-2 12v5"/></svg><span><strong id="projectPinsLabel">项目置顶</strong><small id="projectPinsHint">管理侧栏中的置顶项目</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+            <button id="forwardSettings" class="settings-entry" type="button" aria-labelledby="forwardSettingsTitle" aria-describedby="forwardSettingsHint"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5 7 7-7 7v-4c-5 0-8 1-11 4 1-7 4-10 11-10z"/></svg><span><strong id="forwardSettingsTitle">转发消息</strong><small id="forwardSettingsHint">选择会话和消息，发给其他用户</small></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
             <section class="settings-extension" aria-labelledby="feishuToolName"><div class="settings-extension-row"><div><strong id="feishuToolName">飞书 CLI</strong><small>日程、云文档、消息和任务</small></div><button id="feishuSettingsOpen" class="secondary" type="button" aria-label="打开飞书 CLI" aria-haspopup="dialog" aria-controls="feishuDialog">打开</button></div><label class="settings-extension-toggle"><input id="feishuShortcutToggle" type="checkbox" disabled><span>在侧栏显示飞书入口</span></label><p class="settings-extension-note">仅在此浏览器生效。</p></section>
             <button class="settings-entry" type="button" id="recoverySettings"><span><strong>核对保留队列</strong></span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           </details>
@@ -2680,21 +2709,21 @@ SOFTWARE.
           </div>
         </div>
       </section>
-      <section class="settings-section" role="tabpanel" id="prefs-updates" aria-labelledby="tab-updates" hidden>
-        <section class="relay-settings" aria-labelledby="updateHeading">
-          <h3 id="updateHeading">设备版本</h3>
-          <label for="updateMachine">选择设备</label><select id="updateMachine"></select>
-          <div class="settings-extension-row update-versions"><span>当前版本 <strong id="updateCurrent">—</strong></span><span>最新版本 <strong id="updateLatest">—</strong></span></div>
-          <p id="updateStatus" class="settings-note" role="status" aria-live="polite">读取中…</p>
-          <label class="settings-extension-toggle"><input id="updateAutomatic" type="checkbox" disabled><span>自动安装稳定版本</span></label>
-          <p class="settings-note">后台下载，等当前任务结束后更新。排队消息和会话会保留，更新失败会恢复旧版程序。</p>
-          <div class="update-actions"><button id="updateCheck" type="button" class="secondary" disabled>检查更新</button><button id="updateInstall" type="button" class="primary" hidden>空闲时更新</button></div>
-          <p id="updateChecked" class="settings-note"></p>
-          <div id="updateNotes" class="settings-note" hidden></div>
-        </section>
-        <p class="settings-note">网页会在下次打开或刷新时使用新版，正在进行的聊天不会被强制刷新。</p>
-      </section>
       <section class="settings-section" role="tabpanel" id="prefs-devices" aria-labelledby="tab-devices" hidden>
+        <h3 class="settings-group-title">版本与更新</h3>
+<section class="relay-settings" aria-labelledby="updateHeading">
+                  <h3 id="updateHeading">设备版本</h3>
+                  <label for="updateMachine">选择设备</label><select id="updateMachine"></select>
+                  <div class="settings-extension-row update-versions"><span>当前版本 <strong id="updateCurrent">—</strong></span><span>最新版本 <strong id="updateLatest">—</strong></span></div>
+                  <p id="updateStatus" class="settings-note" role="status" aria-live="polite">读取中…</p>
+                  <label class="settings-extension-toggle"><input id="updateAutomatic" type="checkbox" disabled><span>自动安装稳定版本</span></label>
+                  <p class="settings-note">后台下载，等当前任务结束后更新。排队消息和会话会保留，更新失败会恢复旧版程序。</p>
+                  <div class="update-actions"><button id="updateCheck" type="button" class="secondary" disabled>检查更新</button><button id="updateInstall" type="button" class="primary" hidden>空闲时更新</button></div>
+                  <p id="updateChecked" class="settings-note"></p>
+                  <div id="updateNotes" class="settings-note" hidden></div>
+                </section>
+                <p class="settings-note">网页会在下次打开或刷新时使用新版，正在进行的聊天不会被强制刷新。</p>
+
         <div id="hostedEncryption" class="settings-links hidden">
           <a href="/secure" class="settings-entry" style="text-decoration:none">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -3192,6 +3221,20 @@ const uiText = initLanguage({
   "站内消息": ["Inbox","受信箱"],
   "收到的转发消息": ["Forwarded messages","転送されたメッセージ"],
   "设置": ["Settings","設定"],
+  "用户中心": ["Account","アカウント"],
+  "账号与组织": ["Account & organization","アカウントと組織"],
+  "当前用户": ["Current user","現在のユーザー"],
+  "正在读取账号信息…": ["Loading account…","アカウントを読み込み中…"],
+  "我的组织": ["My organization","私の組織"],
+  "组织会议": ["Organization meetings","組織会議"],
+  "位成员": ["members","メンバー"],
+  "个进行中会议": ["ongoing meetings","進行中の会議"],
+  "组织信息暂时无法读取": ["Organization info unavailable","組織情報を読み込めません"],
+  "对话与显示": ["Conversation & display","会話と表示"],
+  "账号与工作区": ["Account & workspace","アカウントとワークスペース"],
+  "更多功能": ["More features","その他の機能"],
+  "项目置顶、转发、飞书 CLI、保留队列": ["Pinned projects, forwarding, Feishu CLI, retained queue","ピン留め、転送、Feishu CLI、保留キュー"],
+  "设备与更新": ["Devices & updates","デバイスと更新"],
   "收起列表": ["Collapse sidebar","サイドバーを閉じる"],
   "收起列表 (Ctrl+B / ⌘B)": ["Collapse sidebar (Ctrl+B / ⌘B)","サイドバーを閉じる (Ctrl+B / ⌘B)"],
   "设备": ["Devices","デバイス"],
@@ -10983,6 +11026,7 @@ const uiText = initLanguage({
     for(const button of $('avatarPresets').children)button.setAttribute('aria-pressed',String(button.dataset.choice===choice));
     $('resetAvatar').disabled=choice===defaultAvatar;
     $('profileAvatar').setAttribute('aria-label',uiText('当前头像，')+(avatarChoices.get(choice)?.label||uiText('自选图片')));
+    $('accountBannerAvatar')?.setAttribute('aria-label',$('profileAvatar').getAttribute('aria-label'));
   }
   let avatarSync=null;
   const avatarPath='/api/preferences/avatar';
@@ -11413,11 +11457,33 @@ const uiText = initLanguage({
     openSettingsPage();
     modelDefaultMachine=currentMachine;renderModelDefaults();
     void syncAccountPreferences();void loadModels().then(renderModelDefaults);
-    refreshLoginState();relayStatus('');teamShareStatus('');
+    refreshLoginState();relayStatus('');teamShareStatus('');void loadAccountBanner();
     void loadTeamShares();
   };
   async function refreshLoginState(){
     try{const session=await api('/api/auth/session');$('signOut').hidden=!session.remembered}catch{}
+  }
+  let accountBannerSeq=0;
+  async function loadAccountBanner(){
+    const seq=++accountBannerSeq;
+    try{
+      const [orgResult,sessionResult]=await Promise.allSettled([api('/api/org'),api('/api/auth/session')]);
+      if(seq!==accountBannerSeq)return;
+      const org=orgResult.status==='fulfilled'?orgResult.value:null;
+      const session=sessionResult.status==='fulfilled'?sessionResult.value:null;
+      const name=(org&&org.self_name)||(session&&session.username)||'';
+      $('accountBannerName').textContent=name||uiText('当前用户');
+      if(org&&org.org){
+        const parts=[org.org];
+        if(Array.isArray(org.members))parts.push(org.members.length+' '+uiText('位成员'));
+        if(Array.isArray(org.meetings)&&org.meetings.length)parts.push(org.meetings.length+' '+uiText('个进行中会议'));
+        $('accountBannerMeta').textContent=parts.join(' · ');
+      }else{
+        $('accountBannerMeta').textContent=uiText('组织信息暂时无法读取');
+      }
+    }catch{
+      if(seq===accountBannerSeq)$('accountBannerMeta').textContent=uiText('组织信息暂时无法读取');
+    }
   }
   $('signOut').onclick=async()=>{
     const button=$('signOut');button.disabled=true;$('settingsAuthStatus').textContent='';
@@ -11933,7 +11999,7 @@ const uiText = initLanguage({
     (agentUpdateReturn?.offsetWidth?agentUpdateReturn:$('reply')).focus({preventScroll:true});
   });
   let updateRead=0,updateTimer=0,updateBusy=false;
-  const updateVisible=()=>$('settingsDialog').open&&!$('prefs-updates').hidden;
+  const updateVisible=()=>$('settingsDialog').open&&!$('prefs-devices').hidden;
   const updateLabels={idle:uiText('自动检查已开启'),checking:uiText('正在检查更新…'),downloading:uiText('正在后台下载…'),waiting_idle:uiText('等待当前任务结束'),installing:uiText('正在切换版本，稍后会自动重新连接'),up_to_date:uiText('已是最新版本'),available:uiText('有新版本可用'),rollout_wait:uiText('新版正在分批发布'),rolled_back:uiText('已恢复旧版程序'),error:uiText('更新暂未完成'),setup_required:uiText('此设备需要先接入版本更新'),unavailable:uiText('更新服务暂时未响应')};
   function renderUpdates(data){
     $('updateCurrent').textContent=data.current_version||'—';$('updateLatest').textContent=data.latest_version||'—';
@@ -12004,8 +12070,8 @@ const uiText = initLanguage({
   };
   const categoryButtons=Array.from(settingsTabs.querySelectorAll('[role=tab]'));
   const compactTabLabels = {
-    en: ['General','Models','Theme','Devices','Updates'],
-    ja: ['一般','モデル','外観','端末','更新']
+    en: ['General','Models','Theme','Devices'],
+    ja: ['一般','モデル','外観','端末']
   }[document.documentElement.lang];
   if(compactTabLabels)categoryButtons.forEach((button,i)=>{
     const label=button.lastChild;
@@ -12024,8 +12090,8 @@ const uiText = initLanguage({
     }
     preferencesBody.scrollTop=0;
     if(compactSettings.matches)tab.scrollIntoView({block:'nearest',inline:'nearest'});
-    if(tab.id==='tab-devices'){void loadRelays();void renderPush()}
-    ++updateRead;clearTimeout(updateTimer);if(tab.id==='tab-updates')openUpdates();
+    ++updateRead;clearTimeout(updateTimer);
+    if(tab.id==='tab-devices'){void loadRelays();void renderPush();openUpdates()}
     // Keep browser Back for returning to the conversation, even after several tab switches.
     if(!paneHost&&location.hash==='#settings'&&window.history.state?.settingsTab!==tab.id){
       window.history.replaceState({...window.history.state,settingsTab:tab.id},'');

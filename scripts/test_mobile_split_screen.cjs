@@ -399,6 +399,7 @@ const md = fs.readFileSync('apps/mobile/vendor/markdown-it.min.js', 'utf8');
       assert.equal(await right.locator('.skeleton-list').count(),0);
       await right.locator('#messages [data-message-id="s2"]').click();
       await page.click('#settingsButton');
+      if(!await page.locator('#moreSettings').evaluate(el=>el.open))await page.click('#moreSettings summary');
       await page.click('#forwardSettings');
       await right.locator('[data-message-id="s2"] .forward-select').check();
       assert(await right.locator('#forwardSelectionNext').isEnabled());
@@ -902,6 +903,7 @@ const md = fs.readFileSync('apps/mobile/vendor/markdown-it.min.js', 'utf8');
         assert.equal(await owner.locator('#messages .message-avatar').first().evaluate(el=>getComputedStyle(el).backgroundImage),avatar);
       }
       await page.click('#tab-general');
+      if(!await page.locator('#moreSettings').evaluate(el=>el.open))await page.click('#moreSettings summary');
       await page.click('#forwardSettings');
       await thirdFrame.locator('[data-message-id="t2"] .forward-select').check();
       assert(await thirdFrame.locator('#forwardSelectionNext').isEnabled());

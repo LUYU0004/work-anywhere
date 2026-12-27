@@ -11,9 +11,9 @@ const tid = '22222222-2222-4222-8222-000000000001';
 const second = tid.slice(0,-1)+'2';
 const base = 'https://workspace.test';
 const labels = {
-  'zh-CN': ['设置', '发送', '分屏', '创建账户', '登录你的工作区'],
-  en: ['Settings', 'Send', 'Split', 'Create account', 'Sign in to your workspace'],
-  ja: ['設定', '送信', '分割', 'アカウントを作成', 'ワークスペースにログイン']
+  'zh-CN': ['用户中心', '发送', '分屏', '创建账户', '登录你的工作区'],
+  en: ['Account', 'Send', 'Split', 'Create account', 'Sign in to your workspace'],
+  ja: ['アカウント', '送信', '分割', 'アカウントを作成', 'ワークスペースにログイン']
 };
 
 async function check(browser, lang, width) {

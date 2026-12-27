@@ -32,7 +32,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
    const errors=[];page.on('pageerror',error=>errors.push(error.message));
    await page.goto('http://127.0.0.1:'+server.address().port);
-   await page.click('#settingsButton');await page.click('#tab-updates');
+   await page.click('#settingsButton');await page.click('#tab-devices');
    await page.waitForFunction(()=>document.getElementById('updateCurrent').textContent==='2026.12.20.1');
    assert(await page.locator('#updateAutomatic').isChecked());
    assert.equal(await page.evaluate(()=>window.unsafeRelease),undefined);

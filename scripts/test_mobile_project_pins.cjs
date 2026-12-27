@@ -28,6 +28,7 @@ const tid=n=>'11111111-1111-4111-8111-'+String(n).padStart(12,'0');
   const dialog=page.locator('#projectPinsDialog'),search=dialog.getByRole('searchbox');
   const openPins=async()=>{
    await page.locator('#settingsButton').click();
+   if(!await page.locator('#moreSettings').evaluate(el=>el.open))await page.locator('#moreSettings summary').click();
    await page.getByRole('button',{name:'项目置顶',exact:true}).click();
    await dialog.waitFor();
   };

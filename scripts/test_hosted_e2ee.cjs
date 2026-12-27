@@ -100,6 +100,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
       await page.click('#inboxClose');
       await page.click('#settingsButton');
       await page.click('#tab-general');
+      if(!await page.locator('#moreSettings').evaluate(el=>el.open))await page.click('#moreSettings summary');
       assert.equal(await page.innerText('#forwardSettingsTitle'),'加密转发');
       await page.click('#forwardSettings');
       await page.waitForSelector('#messages .forward-select');

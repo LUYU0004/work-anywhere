@@ -16,7 +16,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    const group=id=>page.locator('details.project[data-project-id="'+id+':folder:/same/project"]');
    await group('alpha').waitFor();await group('beta').waitFor();await page.getByRole('button',{name:'全部会话 · 24',exact:true}).waitFor();
    // Identical names and paths must remain distinguishable in the pin manager.
-   await page.locator('#settingsButton').click();await page.locator('#projectPinsSettings').click();
+   await page.locator('#settingsButton').click();if(!await page.locator('#moreSettings').evaluate(el=>el.open))await page.locator('#moreSettings summary').click();await page.locator('#projectPinsSettings').click();
    const pinRows=page.locator('#projectPinsList .project-pin-row:visible');
    assert.equal(await pinRows.count(),2);
    await page.locator('#projectPinsSearch').fill('Device Beta');
