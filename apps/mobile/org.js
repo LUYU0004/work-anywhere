@@ -208,7 +208,10 @@ function renderTeam(data) {
     add('团队请求 · ' + (request.text || '').slice(0, 40), '待你确认', '/team#request=' + encodeURIComponent(request.id));
   }
 }
-async function load() {
+let loading = false, lastTeam = null;
+async function load(background = false) {
+  if (loading || (background && document.hidden)) return;
+  loading = true;
   try {
     const org = await api('/api/org');
     render(org);
@@ -219,14 +222,19 @@ async function load() {
     }
     try {
       const team = await api('/api/team/work');
-      renderTeam(team);
+      lastTeam = team;
+      renderTeam(lastTeam);
     } catch (e) {
-      $('teamSummary').textContent = e.message || uiText('加载失败，请稍后重试。');
-      $('teamEntries').replaceChildren();
+      if (!lastTeam) {
+        $('teamSummary').textContent = e.message || uiText('加载失败，请稍后重试。');
+        $('teamEntries').replaceChildren();
+      }
     }
-  } catch (e) { $('status').hidden = false; $('status').textContent = e.message; }
+  } catch (e) { if (!background) { $('status').hidden = false; $('status').textContent = e.message; } }
+  finally { loading = false; }
 }
 $('refresh').onclick = () => void load();
 $('teamRefresh').onclick = () => void load();
 void load();
-setInterval(() => void load(), 5000);
+setInterval(() => void load(true), 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(true); });

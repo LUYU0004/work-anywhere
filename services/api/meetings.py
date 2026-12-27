@@ -25,13 +25,22 @@ class MeetingStore:
         self.path = Path(path)
         self.lock = threading.RLock()
         self.streams = {}
+        self.seen = {}
+        self._ready = False
 
     @contextmanager
-    def db(self):
+    def db(self, write=True):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.lock, closing(sqlite3.connect(self.path, timeout=10)) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
-            db.execute("BEGIN IMMEDIATE")
+            if not self._ready:
+                db.execute("CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
+                try:
+                    db.execute("PRAGMA journal_mode=WAL")
+                except sqlite3.Error:
+                    pass
+                self._ready = True
+            if write:
+                db.execute("BEGIN IMMEDIATE")
             yield db
 
     @staticmethod
@@ -87,6 +96,7 @@ class MeetingStore:
                 if not same_org:
                     room["invite_hash"] = ""  # Single guest; invitation cannot be reused by another account.
             room["members"][user] = {"active": True, "seen": time.time()}
+            self.seen[(rid, user)] = room["members"][user]["seen"]
             self.save(db, room)
 
     def transcript(self, rid, user, item, text):
@@ -101,11 +111,14 @@ class MeetingStore:
                 self.save(db, room)
 
     def snapshot(self, rid, user, after):
-        with self.db() as db:
+        with self.db(write=False) as db:
             room = self.load(db, rid, user)
-            member = room["members"][user]
-            member["seen"] = time.time()
-            self.save(db, room)
+            now = time.time()
+            self.seen[(rid, user)] = now
+            for name, member in room["members"].items():
+                seen = self.seen.get((rid, name))
+                if seen is not None:
+                    member["seen"] = seen
             stream = self.streams.get((rid, user))
             return {"id": rid, "host": room["host"], "self": user,
                     "org": room.get("org") or orgs.DEFAULT_ORG_NAME,
@@ -123,14 +136,15 @@ class MeetingStore:
     def list_org(self, org):
         now = time.time()
         result = []
-        with self.db() as db:
+        with self.db(write=False) as db:
             rows = db.execute("SELECT data FROM meetings WHERE json_extract(data, '$.expires') > ?", (now,)).fetchall()
         for row in rows:
             room = json.loads(row[0])
             if room.get("ended") or (room.get("org") or orgs.DEFAULT_ORG_NAME) != org:
                 continue
             members = room.get("members", {})
-            active = sum(1 for m in members.values() if m.get("active") and now - m.get("seen", 0) < 30)
+            active = sum(1 for uid, m in members.items()
+                         if m.get("active") and now - self.seen.get((room["id"], uid), m.get("seen", 0)) < 30)
             result.append({"id": room["id"], "host": room["host"], "org": org,
                            "created": room.get("created", room["expires"] - 4 * 3600),
                            "expires": room["expires"], "member_count": len(members),

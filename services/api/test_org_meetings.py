@@ -123,6 +123,16 @@ class OrgMeetingTests(unittest.TestCase):
         self.assertEqual(carol_signals, [])
         self.assertNotIn("to", bob_signals[0]["payload"])
 
+    def test_snapshot_and_list_do_not_write_room_rows(self):
+        created = self.store.create("alice", "machine-1", "p1", org="Mataria")
+        self.store.join(created["id"], "alice", "", True, org="Mataria")
+        self.store.join(created["id"], "bob", "", True, org="Mataria")
+        with patch.object(MeetingStore, "save", side_effect=AssertionError("read paths must not write")):
+            snap = self.store.snapshot(created["id"], "alice", 0)
+            listed = self.store.list_org("Mataria")
+        self.assertIn("bob", snap["members"])
+        self.assertEqual(listed[0]["active_count"], 2)
+
     def test_legacy_meeting_without_org_is_mataria(self):
         created = self.store.create("alice", "machine-1", "p1", org="Mataria")
         with self.store.db() as db:

@@ -170,6 +170,9 @@ async function projects(){
   $('create').disabled=!$('project').options.length;
 }
 async function loadList(){
+  if(listLoading)return;
+  listLoading=true;
+  try{
   const data=await api('/api/meetings');
   if(data.org){$('pageTitle').textContent=data.org+' · '+uiText('组织会议');document.title=data.org+' · '+uiText('组织会议')+' · Work Anywhere';}
   const box=$('meetingList');box.replaceChildren();
@@ -179,6 +182,7 @@ async function loadList(){
     a.textContent=(m.host_name||m.host)+' · '+uiText('加入会议');
     const meta=document.createElement('small');meta.textContent=m.active_count+'/'+m.member_count+' '+uiText('人进行中');a.append(meta);box.append(a);
   }
+  }finally{listLoading=false;}
 }
 bind('refreshList',()=>loadList());
 function showRoom(){
@@ -194,7 +198,7 @@ bind('create',async()=>{
 bind('invite',async()=>{try{await navigator.clipboard.writeText(inviteURL());status(uiText('邀请链接已复制。'));}catch{$('inviteLink').hidden=false;$('inviteLink').textContent=inviteURL();}});
 bind('share',async()=>{await navigator.share({title:uiText('和好友电话讨论'),url:inviteURL()});});
 $('machine').onchange=()=>projects().catch(e=>status(e.message));
-let sessionEpoch=0,pollTimer=0;
+let sessionEpoch=0,pollTimer=0,listTimer=0,listLoading=false;
 function remoteAudio(user){
   let el=document.getElementById('remote-'+user);
   if(!el){el=document.createElement('audio');el.id='remote-'+user;el.autoplay=true;el.playsInline=true;el.controls=true;el.dataset.peer=user;$('remotes').append(el);}
@@ -352,6 +356,7 @@ window.addEventListener('pagehide',()=>{stream?.getTracks().forEach(t=>t.stop())
     status(missing.length?missing.join('；'):uiText('语音、转写和总结服务已配置。'));
     await loadList().catch(()=>{});
     if(roomId){showRoom();await poll();}else await projects();
-    pollTimer=setInterval(()=>{void poll();if(!roomId)void loadList().catch(()=>{});},1200);
+    pollTimer=setInterval(()=>void poll(),1200);
+    listTimer=setInterval(()=>{if(!roomId&&!document.hidden)void loadList().catch(()=>{});},5000);
   }catch(e){status(e.message);}
 })();
