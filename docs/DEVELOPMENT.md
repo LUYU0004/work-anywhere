@@ -248,16 +248,15 @@ curl -fsS -H "Authorization: Bearer $(cat ~/.config/workanywhere/token)" http://
 
 1. **工作树与分支**：`git worktree list` 中已合并/废弃的工作树及时 `git worktree remove`；本地分支只保留正在进行的；`git stash list` 通常为空（临时备份不要长期堆叠）。
 2. **主工作区**：保持干净；不要把其他工作树的文件手工拷进主目录后不提交（会与新增的 origin/main 文件重名/冲突）。
-3. **桥接运行目录**：保留最近几次 `backup-*` 即可（当前 217 有 110+、218 62 个、130 32 个目录，合计约 286 MB），更早的按日期删除；删除残留的 `claude_bridge.next.py`、`claude_bridge.parallel.py` 等旧补丁文件（确认没有对应服务单元引用）。
-4. **systemd**：`systemctl --user reset-failed` 清理失败的历史部署单元，删除对应的临时 `.service` 文件；当前 217 有 6 个失败的历史单元。
+3. **桥接运行目录**：保留最近 10 个 `backup-*` 即可（2026-12-27 清理前 217 有 82 个、218 62 个、130 32 个目录，合计约 440 MB；更早的已打包到各机器 `~/.local/state/workanywhere/backup-archive-20261227-*.tar.gz`）；删除残留的 `claude_bridge.next.py`、`claude_bridge.parallel.py` 等旧补丁文件（确认没有对应服务单元引用）。
+4. **systemd**：`systemctl --user reset-failed` 清理失败的历史部署单元，删除对应的临时 `.service` 文件（2026-12-27 已清理 217 的 6 个失败单元）。
 5. **云端对账**：发布前用 `publish_cloud.py` 对照线上哈希与 `origin/main`，不要盲目 `--prepare` 覆盖未知差异；把线上漂移记录到发布记录里。
 6. **测试产物**：`/tmp/wa-*` 可定期清理，仓库内 `artifacts/`、`dist/`、`build/` 不提交。
 
 ## 10. 2026-12-27 巡检快照（易变）
 
-- 本地：`main` 在 `b62ec2a`，落后 `origin/main`（`3cf978a`）1 个提交；主工作区有另一会话的 org/meetings 改动未提交（内容与 `3cf978a` 一致，含 4 个未跟踪文件）以及本次审计的 2 个修复未提交；`.worktrees/` 有 4 个工作树（`fix-cloud`、`fix-tests` 各有 3 个未合并提交且工作区脏，`new-task-while-sending` 已全并入但工作区脏，`org-meetings` 干净且等于 `origin/main`）；2 个 stash；外部另有 2 个历史分离 worktree 和 1 个 `/tmp` worktree。
-- GitHub：只有 `main`（`3cf978a`）；`fix-cloud` / `fix-tests` 的 3 个独有提交未合并。
-- 云端线上：42 个受管文件中 32 个等于 `origin/main`；9 个哈希与本地历史不一致（`apps/mobile/index.html`、`services/api/app.py`、`plan_mode.py`、`sprout_auth.py`、`sprout_monitor.py`、`super_agent.py`、`web_sessions.py`、`workanywhere_identity.py` 等），`services/api/orgs.py` 线上不存在；其中 `web_sessions.py` 与本地 `fix-cloud` 工作树一致。**下次发布前必须先对账，不能用 `--prepare` 直接覆盖。**
-- 217 桥接运行版本：36 个模块等于 `origin/main`，5 个落后（`claude_bridge.py` 为 `d4b0a6a`、`agent_updates.py` 为 `829c40b`、`codex_native.py` 为 `c3ceb21`、`relays.py` 为 `216b199`、`release_info.py` 为 `998051f`）。
-- 218 桥接：约落后一周（`claude_bridge.py`/`native_sessions.py` 为 12-21，`relays.py` 12-10，`codex_native.py` 12-17）。
-- 130 桥接：较新（`claude_bridge.py` 12-26，`native_sessions.py`/`codex_native.py` 12-25，`relays.py` 12-23）。
+- 本地（2026-12-27 整理后）：`main` 与 `origin/main` 同步（`94bdc08`）；主工作区干净；`.worktrees/` 已清理（旧分支 `fix-cloud`、`fix-tests`、`new-task-while-sending`、`org-meetings` 已打包到 `~/.local/state/workanywhere/git-archive-20261227/` 后删除）；stash 已清空。
+- GitHub：只有 `main` 分支。
+- 云端线上：42 个受管文件中 34 个等于 `origin/main`；8 个不一致（`apps/mobile/index.html`、`services/api/app.py`、`plan_mode.py`、`sprout_auth.py`、`sprout_monitor.py`、`super_agent.py`、`web_sessions.py`、`workanywhere_identity.py`）。原因是 `/opt/voice-ide` 是旧 `voice-ide` 独立仓库（`f132358`）加多年手工同步，live 还有未进入 GitHub 的功能（`team_work.py`、`team_plan_distribution.py`、`team-work.html`、`/opt/wa-preview` 缩略图），同时缺少 main 最近的优化/bundle 拆分/脉冲样式等。**不要用 main 整文件覆盖 live `app.py`/`index.html`，也不要 `--prepare`；需要先把 live-only 功能并入 main，再发布。** live 快照备份在 `~/.config/workanywhere/cloud-backups/live-snapshot-20261227.tar.gz` 与云端 `/opt/voice-ide-backups/cleanup-20261227/`；云端 `*.backup-*`、`*.before-*` 旧文件已归档清理。
+- 130 桥接：已部署到 `94bdc08`（`claude_bridge.py`、`claude_account.py` 等）。
+- 217 桥接：已安排 `94bdc08` 空闲部署（等运行/排队任务清空后自动备份、重启；当前会话结束前不会重启）。218 桥接同样安排了 `94bdc08` 空闲部署（被现有运行任务阻塞）。部署结果看 `~/.local/state/workanywhere/deploy-main-94bdc08-217.log` 和 218 的 `~/.cache/wa-stage-main-94bdc08-218/deploy.log`。
