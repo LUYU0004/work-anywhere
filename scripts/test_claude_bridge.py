@@ -317,6 +317,28 @@ for line in sys.stdin:
                 self.assertNotIn('starting', str(usage))
         self.assertEqual(json.dumps(b.STATE), initial)
 
+    def test_usage_snapshots_run_outside_bridge_lock(self):
+        b = self.bridge
+        request = self._bridge_server()
+        acquired = []
+
+        def probe_snapshot():
+            def probe():
+                got = b.LOCK.acquire(timeout=1.5)
+                acquired.append(got)
+                if got:
+                    b.LOCK.release()
+            worker = threading.Thread(target=probe)
+            worker.start()
+            worker.join(2)
+            return {'probe': bool(acquired and acquired[-1])}
+
+        with patch.object(b.ACCOUNT_DETAILS, 'snapshot', return_value={'providers': {}}), \
+             patch.object(b.AGENT_UPDATES, 'snapshot', side_effect=probe_snapshot):
+            code, payload = request('/usage')
+        self.assertEqual(code, 200)
+        self.assertEqual(payload['agentUpdates'], {'probe': True}, 'usage must not hold the bridge LOCK while taking snapshots')
+
     def test_account_summary_is_added_without_changing_usage_or_jobs(self):
         b = self.bridge
         request = self._bridge_server()

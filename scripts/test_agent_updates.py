@@ -339,6 +339,35 @@ class AgentUpdateManagerTests(unittest.TestCase):
             self.assertIn('独立包', note)
             self.assertNotIn('/fake/bin', note)
 
+    def test_upgrade_request_checks_busy_outside_manager_lock(self):
+        seen = []
+        holder = {}
+
+        def is_busy(_provider):
+            locked = not holder['manager'].lock.acquire(blocking=False)
+            if not locked:
+                holder['manager'].lock.release()
+            seen.append(locked)
+            return True
+
+        manager = AgentUpdateManager(
+            {'claude': lambda: '/fake/bin/claude'},
+            is_busy=is_busy,
+            idle_poll_interval=0.01,
+            version_reader=lambda *_a: '1.0.0',
+            latest_fetcher=lambda _p: '1.0.0',
+            npm_fallback=lambda *_a: None,
+        )
+        holder['manager'] = manager
+        manager.snapshot()
+        self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['claude']['checkedAt'] is not None)
+        code, body = manager.request({'action': 'upgrade', 'provider': 'claude', 'confirmed': True})
+        self.assertEqual(code, 200)
+        self.assertTrue(seen)
+        self.assertFalse(any(seen), 'is_busy must not run while AgentUpdateManager.lock is held')
+        manager.request({'action': 'cancel', 'provider': 'claude', 'id': body['providers']['claude']['upgrade']['id']})
+        self.wait_until(lambda: manager.snapshot(auto_refresh=False)['providers']['claude']['upgrade']['state'] == 'cancelled')
+
     def test_npm_fallback_and_sanitized_failure(self):
         installed = {'codex': '0.177.3'}
         seen = []

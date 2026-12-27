@@ -704,17 +704,18 @@ class AgentUpdateManager:
                 return 404, {'error': '当前设备未启用此工具的后台升级'}
             if payload.get('confirmed') is not True:
                 return 400, {'error': '请先确认后再执行后台升级'}
+            # Ask the bridge/worker state before taking our lock: is_busy may acquire the bridge LOCK.
+            busy = False
+            try:
+                busy = bool(self.is_busy(provider))
+            except Exception:
+                busy = False
             with self.lock:
                 entry = self._entry(provider)
                 if entry['upgrade'].get('state') in ACTIVE_UPGRADE_STATES:
                     return 409, {'error': '该工具正在后台升级中，请稍候'}
                 upgrade_id = secrets.token_hex(16)
                 stop_event = threading.Event()
-                busy = False
-                try:
-                    busy = bool(self.is_busy(provider))
-                except Exception:
-                    busy = False
                 entry['upgrade'] = {
                     'state': 'waiting_idle' if busy else 'upgrading',
                     'id': upgrade_id,

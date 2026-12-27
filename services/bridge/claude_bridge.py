@@ -4649,6 +4649,17 @@ class Handler(BaseHTTPRequestHandler):
             return AGENT_UPDATES.handle_get(self, refresh=force)
         if CODEX_ACCOUNT is not None and url.path == '/models':
             native_sessions.refresh_codex_models()
+        if url.path == '/usage':
+            with LOCK:
+                usage = {'claude': ACCOUNT.usage} if 'claude' in ENABLED else {}
+                if CODEX_ACCOUNT is not None:
+                    usage['codex'] = CODEX_ACCOUNT.usage
+                if GEMINI_ACCOUNT is not None:
+                    usage['gemini'] = GEMINI_ACCOUNT.usage
+            data = {'usageByProvider': usage, 'accounts': ACCOUNT_DETAILS.snapshot(),
+                    'loginProviders': sorted(CLI_LOGIN.binaries),
+                    'agentUpdates': AGENT_UPDATES.snapshot()}
+            return self.send_json(200, data)
         data = None
         task_ids = {}
         goals_by_thread = codex_native.read_goals_sqlite() if (MULTI and url.path == '/projects') else None
@@ -4661,15 +4672,6 @@ class Handler(BaseHTTPRequestHandler):
                                 if t.get('provider') == 'codex' and t.get('native_id')}
             elif url.path == '/models':
                 data = {'models': model_catalog()}
-            elif url.path == '/usage':
-                usage = {'claude': ACCOUNT.usage} if 'claude' in ENABLED else {}
-                if CODEX_ACCOUNT is not None:
-                    usage['codex'] = CODEX_ACCOUNT.usage
-                if GEMINI_ACCOUNT is not None:
-                    usage['gemini'] = GEMINI_ACCOUNT.usage
-                data = {'usageByProvider': usage, 'accounts': ACCOUNT_DETAILS.snapshot(),
-                        'loginProviders': sorted(CLI_LOGIN.binaries),
-                        'agentUpdates': AGENT_UPDATES.snapshot()}
             if queue_edit.handle(self, url.path, edit_waiting_job):
                 return
             match = re.fullmatch(r'/jobs/([0-9a-f]{32})', url.path)
