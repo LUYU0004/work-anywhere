@@ -127,6 +127,12 @@ def main():
             results.append(result)
             save()
             print(f"{len(results)}/{len(commands)} {result['outcome']}: {result['path']}", flush=True)
+            if result['outcome'] != 'pass' and os.environ.get('GITHUB_ACTIONS') == 'true':
+                # Surface the failing check and the end of its log as a check-run annotation,
+                # so a red run is diagnosable without downloading artifacts.
+                tail = (output/result['log']).read_text(errors='replace')[-4000:]
+                escaped = tail.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                print(f"::error title=Release check {result['outcome']}: {result['path']}::{escaped}", flush=True)
     print(str(output/'results.json'), flush=True)
     return int(any(result['outcome'] != 'pass' for result in results))
 
