@@ -78,6 +78,8 @@ try:
         handler.section_store = SectionStore(root / 'sections')
         handler.preference_store = PreferenceStore(root / 'settings')
         handler.project_pin_store = PinStore(root / 'projects', field='pinned_projects', newest_first=True)
+        handler.super_agent_store = fixture.app.SuperAgentStore(root / 'super-agent.sqlite3')
+        handler.plan_store = fixture.app.PlanStore(root / 'plans.sqlite3')
         if MATRIX:
             fixture.ApiTests.bridge.synthetic_machine = 'alpha'
             extra_bridge = fixture.app.ApiHTTPServer(('127.0.0.1', 0), fixture.FakeBridge)

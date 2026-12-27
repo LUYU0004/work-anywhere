@@ -2,6 +2,6 @@
 #planButton, #inboxButton, #teamShareQuick, #feishuButton, #sproutButton,
 #forwardSettings, .settings-extension, #machineNames, #relaySettings,
 #pushSettings, #rewriteDraft, #draftActionsRewrite, #deleteThread,
-.message-forward, .forward-button, .forward-trigger {
+.message-forward, .forward-button, .forward-trigger, .account-banner {
   display: none !important;
 }

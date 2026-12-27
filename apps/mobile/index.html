@@ -11465,6 +11465,8 @@ const uiText = initLanguage({
   }
   let accountBannerSeq=0;
   async function loadAccountBanner(){
+    const banner=document.querySelector('.account-banner');
+    if(!banner||getComputedStyle(banner).display==='none')return;
     const seq=++accountBannerSeq;
     try{
       const [orgResult,sessionResult]=await Promise.allSettled([api('/api/org'),api('/api/auth/session')]);

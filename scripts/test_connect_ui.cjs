@@ -270,7 +270,11 @@ const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
     await page.waitForFunction(()=>avatarSync?.revision>0&&!avatarSync.busy&&!avatarSync.pending);
     assert.equal(await page.locator('#avatarStatus').textContent(),'');
     assert.equal((await (await page.request.get(origin+'/api/preferences/avatar')).json()).choice,'orbit');
-    assert(!await page.isVisible('[aria-controls="prefs-devices"]'),'hide unavailable hosted controls');
+    assert(!await page.isVisible('.account-banner'),'hide unavailable hosted account banner');
+    await page.click('#tab-devices');
+    for(const sel of ['#machineNames','#pushSettings','#relaySettings','#hostedEncryption']){
+      assert(!await page.isVisible(sel),'hide unavailable hosted controls');
+    }
     await shot('profile');
     await page.click('#settingsClose');
     await page.waitForFunction(()=>!location.hash);

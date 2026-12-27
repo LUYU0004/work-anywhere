@@ -29,9 +29,9 @@ const tid='11111111-1111-4111-8111-111111111111',jid='a'.repeat(32);
     return route.fulfill({json:{}});
    });
    const openReview=async()=>{
-    if(!await page.getByRole('button',{name:'设置',exact:true}).isVisible())await page.getByRole('button',{name:/返回会话列表/}).click();
-    await page.getByRole('button',{name:'设置',exact:true}).click();
-    await page.click('#moreSettings summary');
+    if(!await page.getByRole('button',{name:'用户中心',exact:true}).isVisible())await page.getByRole('button',{name:/返回会话列表/}).click();
+    await page.getByRole('button',{name:'用户中心',exact:true}).click();
+    if(!await page.locator('#moreSettings').evaluate(el=>el.open))await page.click('#moreSettings summary');
     await page.getByRole('button',{name:'核对保留队列',exact:true}).click();
    };
    await page.goto('http://workanywhere.test');await page.click('.session-list-toggle');await page.locator('button.thread').filter({hasText:'Recovery test'}).first().click();

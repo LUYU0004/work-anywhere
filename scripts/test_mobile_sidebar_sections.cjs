@@ -13,8 +13,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    const context=await browser.newContext({viewport:{width,height:900},extraHTTPHeaders:{'X-WorkAnywhere-User':'alice'},...(width===390?{hasTouch:true,isMobile:true}:{})});
    await context.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','codex')});
    const page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
-   await page.goto(origin);await page.locator('details.project').first().waitFor();
-   for(const row of await page.locator('details.project > summary').all()){const name=await row.locator('.project-name').boundingBox();assert(name.width>=80,'project name must retain readable width')}
+   await page.goto(origin);await page.waitForFunction(()=>{const els=document.querySelectorAll('details.project > summary .project-name');return els.length>0&&document.getElementById('projects')?.getAttribute('aria-busy')!=='true'&&Array.from(els).every(e=>e.getBoundingClientRect().width>0)});
+   const widths=await page.locator('details.project > summary .project-name').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().width));
+   assert(widths.length>0&&widths.every(w=>w>=80),'project name must retain readable width: '+JSON.stringify({width,widths}));
 
    const dialog=page.locator('#sidebarSectionDialog');
    async function choose(browserPage,button,item){
@@ -29,7 +30,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    await page.getByRole('button',{name:'收起分区：'+label,exact:true}).click();await page.getByRole('button',{name:'展开分区：'+label,exact:true}).waitFor();assert.equal(await section.locator('details.project').count(),0);
    await page.reload();await page.getByRole('button',{name:'展开分区：'+label,exact:true}).waitFor();await page.getByRole('button',{name:'展开分区：'+label,exact:true}).click();await section.locator('details.project').first().waitFor();
    assert.equal(await section.locator('details.project[open]').count(),1,'project open state survives independent section folding/reload');
-   await page.locator('#settingsButton').click();await page.locator('#projectPinsSettings').click();
+   await page.locator('#settingsButton').click();if(!await page.locator('#moreSettings').evaluate(el=>el.open))await page.locator('#moreSettings summary').click();await page.locator('#projectPinsSettings').click();
    await page.getByRole('button',{name:'置顶项目：One',exact:true}).click();await page.getByRole('button',{name:'取消项目置顶：One',exact:true}).waitFor();
    assert.equal(await section.locator('details.project').count(),1);assert.equal(await page.locator('#projects details.project').filter({hasText:'One'}).count(),1);
    state=(await command('state')).state;assert.equal(state.projects[Object.keys(state.projects).find(k=>JSON.parse(k)[1]==='folder:p1')],id);

@@ -269,7 +269,8 @@ def main(args):
 
             def proxy(self, user):
                 path = urlsplit(self.path).path
-                if path not in ('/', '/assets/markdown-it.min.js', '/manifest.webmanifest', '/sw.js', '/api/preferences') and not path.startswith('/api/codex/'):
+                if (path not in ('/', '/assets/markdown-it.min.js', '/manifest.webmanifest', '/sw.js', '/api/preferences')
+                        and not path.startswith(('/api/codex/', '/assets/bundle-'))):
                     return self.json(404, {'error': 'Not available in acceptance lab'})
                 length = int(self.headers.get('Content-Length', '0'))
                 if length < 0 or length > 32 * 1024 * 1024:
