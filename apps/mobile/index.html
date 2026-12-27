@@ -7524,7 +7524,8 @@ const uiText = initLanguage({
   try{
     const saved=JSON.parse(localStorage.getItem('workanywhere-machines')||'[]');
     if(Array.isArray(saved))machines=saved.filter(m=>m&&typeof m.id==='string');
-    currentMachine=paneHost?.target()?.machine||navStorage.getItem('workanywhere-machine')||'';
+    // The device belongs to this tab, like the open conversation: shared storage only seeds a new tab.
+    currentMachine=paneHost?.target()?.machine||paneSession.getItem('workanywhere-machine')||navStorage.getItem('workanywhere-machine')||'';
     const mode=navStorage.getItem('workanywhere-device-mode');
     // A guest's old desktop flag cannot establish that the owner's devices are multi-select.
     if(mode==='single'||(mode==='multi'&&!machines.some(isSharedDevice)))singleDeviceMode=mode==='single';
@@ -7540,6 +7541,7 @@ const uiText = initLanguage({
     if(!machines.some(m=>m.id===currentMachine))currentMachine=machines[0].id;
     if(!selectedMachines.size)selectedMachines=new Set(machines.map(m=>m.id));
   }
+  try{currentMachine?paneSession.setItem('workanywhere-machine',currentMachine):paneSession.removeItem('workanywhere-machine')}catch{}
   function multiMachine(){return machines.length>1}
   // The machines whose sessions are listed: the CLI workspace shows one machine at a time, the one on screen; the desktop
   // workspace every machine picked in the machine bar.
@@ -7637,7 +7639,7 @@ const uiText = initLanguage({
   function machineLabel(id=currentMachine){const machine=id?machines.find(m=>m.id===id):machines[0];return machine?.label==='default'&&machine.id==='default'?(projectDeviceLabel||uiText('默认设备')):machine?.label||id}
   function connectionLabel(device){return multiMachine()||machines[0]?.default_label?machineLabel():device}
   function offlineMachineText(){const label=connectionLabel('');return label?label+uiText(' 未连接'):uiText('电脑未连接')}
-  function saveMachineChoice(){try{currentMachine?navStorage.setItem('workanywhere-machine',currentMachine):navStorage.removeItem('workanywhere-machine')}catch{}}
+  function saveMachineChoice(){try{currentMachine?paneSession.setItem('workanywhere-machine',currentMachine):paneSession.removeItem('workanywhere-machine')}catch{}try{currentMachine?navStorage.setItem('workanywhere-machine',currentMachine):navStorage.removeItem('workanywhere-machine')}catch{}}
   function readActivity(key){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
   function loadActivity(id=currentMachine){return {seen:readActivity(machineKey('working996-seen',id)),unread:readActivity(machineKey('working996-unread',id)),runtime:new Map(Object.entries(readActivity(machineKey('working996-runtime',id))))}}
   function storeActivity(state,id=currentMachine){try{localStorage.setItem(machineKey('working996-seen',id),JSON.stringify(state.seen));localStorage.setItem(machineKey('working996-unread',id),JSON.stringify(state.unread));localStorage.setItem(machineKey('working996-runtime',id),JSON.stringify(Object.fromEntries(state.runtime)))}catch{}}
