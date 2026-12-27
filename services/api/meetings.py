@@ -110,7 +110,7 @@ class MeetingStore:
                 room["transcript"].append({"id": item, "speaker": user, "text": text[:4000], "at": time.time()})
                 self.save(db, room)
 
-    def snapshot(self, rid, user, after):
+    def snapshot(self, rid, user, after, transcript_after=None):
         with self.db(write=False) as db:
             room = self.load(db, rid, user)
             now = time.time()
@@ -120,6 +120,9 @@ class MeetingStore:
                 if seen is not None:
                     member["seen"] = seen
             stream = self.streams.get((rid, user))
+            transcript = room["transcript"]
+            if transcript_after is not None:
+                transcript = transcript[max(0, transcript_after):]
             return {"id": rid, "host": room["host"], "self": user,
                     "org": room.get("org") or orgs.DEFAULT_ORG_NAME,
                     "max_members": room.get("max_members") or orgs.DEFAULT_MAX_MEETING_MEMBERS,
@@ -128,7 +131,8 @@ class MeetingStore:
                                 for s in room["signals"]
                                 if s["seq"] > after and s["from"] != user
                                 and (not s.get("to") or s["to"] == user)],
-                    "cursor": room["signal_seq"], "transcript": room["transcript"],
+                    "cursor": room["signal_seq"], "transcript": transcript,
+                    "transcript_cursor": len(room["transcript"]),
                     "plan": room["plan"], "revision": room["revision"],
                     "arm": room["arm"], "dispatch": room["dispatch"],
                     "asr_error": stream.error if stream else ""}
@@ -192,14 +196,33 @@ class MeetingStore:
             return room, True
 
 
+_MEETING_CONFIG_CACHE = {"path": None, "sig": None, "data": {}}
+_MEETING_CONFIG_LOCK = threading.Lock()
+
+
 class MeetingMixin:
     meeting_store = MeetingStore(os.environ.get("VOICEIDE_MEETINGS_DB", "/var/lib/voiceide/meetings.sqlite3"))
 
     def meeting_config(self):
+        path = Path(os.environ.get("VOICEIDE_MEETINGS_CONFIG", "/etc/voiceide-meetings.json"))
         try:
-            return json.loads(Path(os.environ.get("VOICEIDE_MEETINGS_CONFIG", "/etc/voiceide-meetings.json")).read_text())
-        except (OSError, ValueError):
+            st = path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
             return {}
+        key = str(path)
+        with _MEETING_CONFIG_LOCK:
+            if _MEETING_CONFIG_CACHE["path"] == key and _MEETING_CONFIG_CACHE["sig"] == sig:
+                return dict(_MEETING_CONFIG_CACHE["data"])
+        try:
+            data = json.loads(path.read_text())
+            if not isinstance(data, dict):
+                data = {}
+        except (OSError, ValueError):
+            data = {}
+        with _MEETING_CONFIG_LOCK:
+            _MEETING_CONFIG_CACHE.update(path=key, sig=sig, data=data)
+        return dict(data)
 
     def meeting_max_members(self):
         value = self.meeting_config().get("max_members")
@@ -247,8 +270,11 @@ class MeetingMixin:
                 self.send_json(200, {"org": org, "meetings": meetings})
             else:
                 rid = path.split("/")[-1]
-                after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
-                self.send_json(200, self.meeting_store.snapshot(rid, user, after))
+                query = parse_qs(urlsplit(self.path).query)
+                after = int(query.get("after", ["0"])[0])
+                raw_transcript_after = query.get("transcript_after", [None])[0]
+                transcript_after = int(raw_transcript_after) if raw_transcript_after is not None else None
+                self.send_json(200, self.meeting_store.snapshot(rid, user, after, transcript_after))
         except (ValueError, TypeError):
             self.send_json(400, {"error": "会议不存在或请求无效"})
         return True

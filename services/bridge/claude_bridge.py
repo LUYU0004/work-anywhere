@@ -995,9 +995,13 @@ def active_thread_monitor():
             print('Active thread tail failed:', type(exc).__name__, flush=True)
 
 
+NATIVE_MONITOR_INTERVAL = 8
+
+
 def native_monitor():
     known_paths = None
     recheck_after = 0
+    cycles = 0
     while True:
         try:
             if MULTI:
@@ -1020,7 +1024,8 @@ def native_monitor():
             LIVE.current['queue_preread']()
         except Exception as exc:
             print('Session pre-read scheduling failed:', type(exc).__name__, flush=True)
-        time.sleep(4)
+        cycles += 1
+        time.sleep(NATIVE_MONITOR_INTERVAL)
 
 
 # Sessions whose files changed are parsed ahead of the page's request, so opening

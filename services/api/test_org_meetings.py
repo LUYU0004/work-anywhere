@@ -133,6 +133,21 @@ class OrgMeetingTests(unittest.TestCase):
         self.assertIn("bob", snap["members"])
         self.assertEqual(listed[0]["active_count"], 2)
 
+    def test_snapshot_can_return_only_new_transcript_entries(self):
+        created = self.store.create("alice", "machine-1", "p1", org="Mataria")
+        self.store.join(created["id"], "alice", "", True, org="Mataria")
+        self.store.transcript(created["id"], "alice", "a", "第一句")
+        first = self.store.snapshot(created["id"], "alice", 0, transcript_after=0)
+        self.assertEqual([t["text"] for t in first["transcript"]], ["第一句"])
+        self.assertEqual(first["transcript_cursor"], 1)
+        self.store.transcript(created["id"], "alice", "b", "第二句")
+        second = self.store.snapshot(created["id"], "alice", 0, transcript_after=first["transcript_cursor"])
+        self.assertEqual([t["text"] for t in second["transcript"]], ["第二句"])
+        self.assertEqual(second["transcript_cursor"], 2)
+        full = self.store.snapshot(created["id"], "alice", 0)
+        self.assertEqual([t["text"] for t in full["transcript"]], ["第一句", "第二句"])
+        self.assertEqual(full["transcript_cursor"], 2)
+
     def test_legacy_meeting_without_org_is_mataria(self):
         created = self.store.create("alice", "machine-1", "p1", org="Mataria")
         with self.store.db() as db:

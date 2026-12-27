@@ -148,6 +148,7 @@ const $=id=>document.getElementById(id);
 try{document.documentElement.dataset.theme=localStorage.getItem('workanywhere-theme')||'gemini-light';}catch{}
 const params=new URLSearchParams(location.hash.slice(1));
 let roomId=params.get('room'),invitation=params.get('invite')||'',config={},state=null;
+let transcriptCache=[],transcriptCursor=0,renderedTranscriptCount=0;
 let stream=null,audioContext=null,audioNode=null,cursor=0,polling=false;
 let audioQueue=[],uploading=false,audioSeq=0,asrFailed=false,executing=false,joined=false;
 const peers=new Map();
@@ -283,7 +284,7 @@ bind('join',async()=>{
   try{
     sessionEpoch++;
     await action('join',{invite:invitation,consent:true});joined=true;
-    const snapshot=await api('/api/meetings/'+roomId);state=snapshot;cursor=snapshot.cursor;
+    const snapshot=applySnapshot(await api('/api/meetings/'+roomId));state=snapshot;cursor=snapshot.cursor;
     await beginAudio();$('join').hidden=true;$('mute').hidden=false;$('mute').textContent=uiText('关闭麦克风');$('leave').hidden=false;
     $('consent').disabled=true;
     connectPeers(state);
@@ -319,8 +320,15 @@ function render(s){
     const tag=document.createElement('span');tag.className='badge';tag.textContent=name+(name===s.host?uiText(' · 主持人'):'')+(member.active&&Date.now()/1000-member.seen<30?uiText(' · 已加入'):uiText(' · 未连接'));$('members').append(tag);
   }
   const transcript=$('transcript'),nearBottom=transcript.scrollHeight-transcript.scrollTop-transcript.clientHeight<60;
-  transcript.replaceChildren();for(const t of s.transcript){const item=document.createElement('div');item.className='utterance';const speaker=document.createElement('small');speaker.textContent=t.speaker;const p=document.createElement('p');p.textContent=t.text;item.append(speaker,p);transcript.append(item);}
-  if(!s.transcript.length)transcript.textContent=config.asr?uiText('等待发言转写…'):uiText('豆包转写尚未配置。');if(nearBottom)transcript.scrollTop=transcript.scrollHeight;
+  const items=Array.isArray(s.transcript)?s.transcript:[];
+  if(renderedTranscriptCount>items.length){transcript.replaceChildren();renderedTranscriptCount=0;}
+  if(!items.length){transcript.textContent=config.asr?uiText('等待发言转写…'):uiText('豆包转写尚未配置。');}
+  else{
+    if(!renderedTranscriptCount)transcript.replaceChildren();
+    for(let i=renderedTranscriptCount;i<items.length;i++){const t=items[i];const item=document.createElement('div');item.className='utterance';const speaker=document.createElement('small');speaker.textContent=t.speaker;const p=document.createElement('p');p.textContent=t.text;item.append(speaker,p);transcript.append(item);}
+    renderedTranscriptCount=items.length;
+  }
+  if(nearBottom)transcript.scrollTop=transcript.scrollHeight;
   $('plan').textContent=s.plan||uiText('尚未生成方案');$('generate').hidden=!host||s.ended||!!s.dispatch;$('generate').disabled=!config.agent||!s.transcript.length;
   $('end').hidden=!host||s.ended;$('confirmActions').hidden=!s.plan;
   $('arm').hidden=!host||!config.asr||!!s.dispatch||s.ended;$('execute').hidden=!host||!!s.dispatch||s.ended;
@@ -328,10 +336,21 @@ function render(s){
   $('dispatch').textContent=s.dispatch?({sent:uiText('已发送到选定项目，可返回工作台查看任务。'),sending:uiText('正在发送；请勿重复操作。'),uncertain:uiText('发送结果尚不确定。请先到工作台查看是否已创建任务，系统不会自动重复发送。')})[s.dispatch.state]:'';
   if(s.asr_error)status(s.asr_error);if(s.ended){$('join').disabled=true;status(uiText('会议已结束。'));}
 }
+function applySnapshot(s){
+  if(Array.isArray(s.transcript)){
+    if(typeof s.transcript_cursor==='number'){
+      if(!transcriptCache.length)transcriptCache=s.transcript.slice();
+      else if(s.transcript.length)transcriptCache=transcriptCache.concat(s.transcript);
+      transcriptCursor=s.transcript_cursor;
+    }else{transcriptCache=s.transcript.slice();transcriptCursor=transcriptCache.length;}
+    s.transcript=transcriptCache;
+  }
+  return s;
+}
 async function poll(){
   if(!roomId||polling||document.hidden)return;polling=true;
   try{
-    const s=await api('/api/meetings/'+roomId+'?after='+cursor);state=s;render(s);
+    const s=applySnapshot(await api('/api/meetings/'+roomId+'?after='+cursor+'&transcript_after='+transcriptCursor));state=s;render(s);
     for(const item of s.signals){
       try{await signal(item.payload,item.from);}catch(e){if(joined)status(e.message);}
     }

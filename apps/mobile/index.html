@@ -13432,59 +13432,68 @@ const uiText = initLanguage({
     echoSent(job.threadId,job.text,id,job.priorUserIds,selectedThread?.id===job.threadId,job.attachments||result.attachments);
   }
   async function pollTrackedJobs(){
-    for(const [id,info] of Object.entries(trackedJobs)){
-      const viewEpoch=machineEpoch,current=()=>info.machine===currentMachine&&viewEpoch===machineEpoch;
-      let data;
-      try{data=await api('/api/codex/jobs/'+id+'?after=0',{machine:info.machine??(multiMachine()?machines[0].id:'')})}
-      catch(error){
-        if(error.status!==404){retrySync({jobs:true});continue;}
-        data={status:'failed',error:uiText('任务跟踪记录已失效，请查看会话确认执行结果后再决定是否重发')};
-      }
-      if(data.thread_id&&info.threadId!==data.thread_id){info.threadId=data.thread_id;saveTrackedJobs();if(current()&&info.isNew&&pendingNewJobId===id&&!selectedThread){pendingNewThreadId=data.thread_id;startEvents()}}
-      // Follow a newly created thread only while its creation screen is still open.
-      if(current()&&info.isNew&&info.threadId&&pendingNewJobId===id&&!selectedThread){
-        await loadProjects(true);const found=findThread(info.threadId);
-        if(current()&&found&&pendingNewJobId===id&&!selectedThread)await openThread(found.project,found.thread);
-        else if(current()&&pendingNewJobId===id&&!selectedThread&&data.status!=='failed'){queueSync({projects:true,jobs:true});continue;}
-      }
-      // A worker can start before its native transcript is written. Hand the text from the queue to history immediately.
-      if(current())reflectDispatch(id,info,data);
-      if(info.status==='waiting'&&data.status!=='waiting'&&current()&&selectedThread?.id===info.threadId){
-        if(pendingQueueSnapshot?.threadId===info.threadId&&pendingQueueSnapshot.epoch===machineEpoch)
-          pendingQueueSnapshot.items=pendingQueueSnapshot.items.filter(job=>job.id!==id);
-        queueSync({history:true});
-      }
-      if(data.status==='waiting'&&!info.text&&current()&&usesComposerQueue(info.threadId))info.text=data.draft_text||data.input_text;
-      info.status=data.status;saveTrackedJobs();
-      if(!['delivered','completed','failed','cancelled'].includes(data.status))continue;
-      delete trackedJobs[id];saveTrackedJobs();
-      if(data.status==='cancelled'){
+    const entries=Object.entries(trackedJobs);
+    if(!entries.length)return;
+    const results=await Promise.all(entries.map(async ([id,info])=>{
+      const viewEpoch=machineEpoch;
+      try{return {id,info,viewEpoch,data:await api('/api/codex/jobs/'+id+'?after=0',{machine:info.machine??(multiMachine()?machines[0].id:'')})}}
+      catch(error){return {id,info,viewEpoch,error}}
+    }));
+    let saved=false;const flush=()=>{if(saved){saved=false;saveTrackedJobs()}};
+    try{
+      for(const {id,info,viewEpoch,data:fetched,error} of results){
+        const current=()=>info.machine===currentMachine&&viewEpoch===machineEpoch;
+        let data=fetched;
+        if(error){
+          if(error.status!==404){retrySync({jobs:true});continue;}
+          data={status:'failed',error:uiText('任务跟踪记录已失效，请查看会话确认执行结果后再决定是否重发')};
+        }
+        if(data.thread_id&&info.threadId!==data.thread_id){info.threadId=data.thread_id;saved=true;if(current()&&info.isNew&&pendingNewJobId===id&&!selectedThread){pendingNewThreadId=data.thread_id;startEvents()}}
+        // Follow a newly created thread only while its creation screen is still open.
+        if(current()&&info.isNew&&info.threadId&&pendingNewJobId===id&&!selectedThread){
+          flush();await loadProjects(true);const found=findThread(info.threadId);
+          if(current()&&found&&pendingNewJobId===id&&!selectedThread)await openThread(found.project,found.thread);
+          else if(current()&&pendingNewJobId===id&&!selectedThread&&data.status!=='failed'){queueSync({projects:true,jobs:true});continue;}
+        }
+        // A worker can start before its native transcript is written. Hand the text from the queue to history immediately.
+        if(current())reflectDispatch(id,info,data);
+        if(info.status==='waiting'&&data.status!=='waiting'&&current()&&selectedThread?.id===info.threadId){
+          if(pendingQueueSnapshot?.threadId===info.threadId&&pendingQueueSnapshot.epoch===machineEpoch)
+            pendingQueueSnapshot.items=pendingQueueSnapshot.items.filter(job=>job.id!==id);
+          queueSync({history:true});
+        }
+        if(data.status==='waiting'&&!info.text&&current()&&usesComposerQueue(info.threadId))info.text=data.draft_text||data.input_text;
+        info.status=data.status;saved=true;
+        if(!['delivered','completed','failed','cancelled'].includes(data.status))continue;
+        delete trackedJobs[id];saved=true;
+        if(data.status==='cancelled'){
+          if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
+          if(!current())continue;
+          // Stopped before it ran: its text went back to the box, so the queued bubble goes.
+          const gone=node=>node.dataset.messageId==='local:'+id||node.dataset.messageId?.startsWith(id+':');
+          for(const node of [...$('messages').children])if(gone(node))node.remove();
+          const cached=info.threadId&&cachedThreadEntry(info.threadId);if(cached)cached.messages=cached.messages.filter(item=>!gone({dataset:{messageId:item.id}}));
+          if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
+          continue;
+        }
+        if(info.formId){postingForms.delete(info.formId);if(data.status!=='failed'){answeredQuestions[info.formId]=true;try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{}}}
+        const visible=current()&&(selectedThread?.id===info.threadId||(info.isNew&&pendingNewJobId===id&&!selectedThread));
+        // A run that started and then failed (say on a usage limit an hour in) did part of the work: the box is left
+        // alone, and the session's history ends with the reason.
+        if(data.status==='failed'&&visible&&['codex','gemini'].includes(data.login_required)){
+          loginNeeded.add(loginKey(currentMachine||machines[0]?.id,data.login_required));
+          loginNotice(usageData,data.login_required);
+        }
+        if(data.status==='failed'&&visible&&!data.started_at){
+          bubble('system',uiText('指令发送失败：')+(data.error||uiText('请重试')),$('live'));
+          // Finished, stopped or failed jobs never repopulate the composer.
+          if(!cliMode())$('jobStatus').textContent=uiText('发送失败，请查看提示');
+          if(info.isNew&&!selectedThread){setThreadHeading(uiText('新任务未能确认'));$('threadProject').textContent=uiText('可以返回会话列表查看或重新新建任务')}
+        }else if(visible&&!cliMode())$('jobStatus').textContent=data.status==='completed'?uiText('已完成，可以继续发送'):uiText('已送达电脑，回复自动同步');
         if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
-        if(!current())continue;
-        // Stopped before it ran: its text went back to the box, so the queued bubble goes.
-        const gone=node=>node.dataset.messageId==='local:'+id||node.dataset.messageId?.startsWith(id+':');
-        for(const node of [...$('messages').children])if(gone(node))node.remove();
-        const cached=info.threadId&&cachedThreadEntry(info.threadId);if(cached)cached.messages=cached.messages.filter(item=>!gone({dataset:{messageId:item.id}}));
-        if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
-        continue;
+        if(info.formId&&current())syncFormNotice(info.threadId,cachedThreadEntry(info.threadId));if(current()&&selectedThread?.id===info.threadId)renderQuestions();queueSync({projects:true,history:true});
       }
-      if(info.formId){postingForms.delete(info.formId);if(data.status!=='failed'){answeredQuestions[info.formId]=true;try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{}}}
-      const visible=current()&&(selectedThread?.id===info.threadId||(info.isNew&&pendingNewJobId===id&&!selectedThread));
-      // A run that started and then failed (say on a usage limit an hour in) did part of the work: the box is left
-      // alone, and the session's history ends with the reason.
-      if(data.status==='failed'&&visible&&['codex','gemini'].includes(data.login_required)){
-        loginNeeded.add(loginKey(currentMachine||machines[0]?.id,data.login_required));
-        loginNotice(usageData,data.login_required);
-      }
-      if(data.status==='failed'&&visible&&!data.started_at){
-        bubble('system',uiText('指令发送失败：')+(data.error||uiText('请重试')),$('live'));
-        // Finished, stopped or failed jobs never repopulate the composer.
-        if(!cliMode())$('jobStatus').textContent=uiText('发送失败，请查看提示');
-        if(info.isNew&&!selectedThread){setThreadHeading(uiText('新任务未能确认'));$('threadProject').textContent=uiText('可以返回会话列表查看或重新新建任务')}
-      }else if(visible&&!cliMode())$('jobStatus').textContent=data.status==='completed'?uiText('已完成，可以继续发送'):uiText('已送达电脑，回复自动同步');
-      if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
-      if(info.formId&&current())syncFormNotice(info.threadId,cachedThreadEntry(info.threadId));if(current()&&selectedThread?.id===info.threadId)renderQuestions();queueSync({projects:true,history:true});
-    }
+    }finally{flush()}
   }
   function renderQuestions(){
     syncFormNotice(selectedThread?.id,cachedThreadEntry(selectedThread?.id));
