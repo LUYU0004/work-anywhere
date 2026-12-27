@@ -105,6 +105,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
         executing: pane.classList.contains('executing'),
         paneAnim: paneAfter.animationName,
         paneShadow: paneAfter.boxShadow,
+        paneContent: paneAfter.content,
         panePointer: paneAfter.pointerEvents,
         compPosition: getComputedStyle(composer).position,
         compOpacity: getComputedStyle(composer).opacity,
@@ -117,12 +118,12 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       };
     });
 
-    // Running state: the reply composer pulses, the output pane perimeter stays still.
+    // Running state: the reply composer pulses, the output panes have no running overlay.
     const active = await readPulse();
     assert.equal(active.executing, true);
     assert.equal(active.paneAnim, 'none');
-    assert.notEqual(active.paneShadow, 'none');
-    assert.equal(active.panePointer, 'none');
+    assert.equal(active.paneShadow, 'none');
+    assert.equal(active.paneContent, 'none');
     assert.equal(active.compOpacity, '1');
     assert.equal(active.compAnim, 'running-perimeter-pulse');
     assert.notEqual(active.compShadow, 'none');
@@ -139,14 +140,15 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       assert.equal(themed.compAnim, 'running-perimeter-pulse', `theme ${theme} composer pulses`);
       assert.notEqual(themed.compShadow, 'none', `theme ${theme} composer has shadow`);
       assert.equal(themed.paneAnim, 'none', `theme ${theme} pane stays still`);
+      assert.equal(themed.paneShadow, 'none', `theme ${theme} pane has no border`);
     }
 
-    // Reduced motion: composer animation stops, static composer glow stays visible.
+    // Reduced motion: composer animation stops, static composer glow stays visible, panes stay clean.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await frames();
     const reduced = await readPulse();
     assert.equal(reduced.paneAnim, 'none');
-    assert.notEqual(reduced.paneShadow, 'none');
+    assert.equal(reduced.paneShadow, 'none');
     assert.equal(reduced.compAnim, 'none');
     assert.notEqual(reduced.compShadow, 'none');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
