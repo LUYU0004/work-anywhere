@@ -2728,9 +2728,11 @@ def execute(job):
                         pass
             if provider == 'claude':
                 def claude_input(text, message_id=None):
-                    record=next((entry for entry in job.get('steers', []) if entry['id']==message_id), None) if message_id else job
+                    initial_id = str(uuid.UUID(job['id']))
+                    record = job if message_id in (None, initial_id) else next(
+                        (entry for entry in job.get('steers', []) if entry['id'] == message_id), None)
                     content=asset_store().claude_content(text, thread_id, record.get('attachments', [])) if record and record.get('attachments') else text
-                    message_id=message_id or (str(uuid.UUID(job['id'])) if job.get('attachments') else None)
+                    message_id=message_id or (initial_id if job.get('attachments') else None)
                     return json.dumps({'type': 'user', 'message': {'role': 'user', 'content': content},
                                        **({'uuid': message_id} if message_id else {})}, ensure_ascii=False) + '\n'
                 def write_control(message):
