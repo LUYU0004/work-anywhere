@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 import uuid
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest.mock import patch
@@ -85,6 +86,43 @@ class SuperAgentTests(unittest.TestCase):
             self.assertEqual(len(routes), 1)
             self.assertEqual(routes[0]["action"], "routed")
             self.assertEqual(routes[0]["project_name"], "knowyou")
+
+    def test_stop_collab_requires_watch_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ws_file = tmp_path / "ws.json"
+            ws_file.write_text(json.dumps({"wanli": {"machines": []}, "yuhao": {"machines": []}}), encoding="utf-8")
+            store = super_agent.SuperAgentStore(tmp_path / "sa.sqlite3")
+            cid = str(uuid.uuid4())
+            store.create_watch(user="wanli", msg_id=str(uuid.uuid4()), from_user="yuhao", reply_to="yuhao",
+                               machine_id="m1", collab_id=cid)
+            self.assertTrue(store.owns_collab("wanli", cid))
+            self.assertFalse(store.owns_collab("yuhao", cid))
+            with patch.object(api_app, "WORKSPACES", ws_file), \
+                 patch.object(inbox_mod, "WORKSPACES_FILE", ws_file), \
+                 patch.object(inbox_mod, "INBOX_DIR", tmp_path / "inbox"), \
+                 patch.object(api_app.Handler, "super_agent_store", store):
+                server = api_app.ApiHTTPServer(("127.0.0.1", 0), api_app.Handler)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    def post(user):
+                        data = json.dumps({"msg_id": str(uuid.uuid4())}).encode("utf-8")
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{server.server_port}/api/super-agent/collab/{cid}/stop",
+                            data=data, headers={"X-WorkAnywhere-User": user, "Content-Type": "application/json"})
+                        try:
+                            with urllib.request.urlopen(req, timeout=10) as r:
+                                return r.status
+                        except urllib.error.HTTPError as error:
+                            return error.code
+                    self.assertEqual(post("yuhao"), 404)
+                    self.assertFalse(store.is_collab_stopped(cid))
+                    self.assertEqual(len(store.list_active_watches()), 1)
+                    self.assertEqual(post("wanli"), 200)
+                    self.assertTrue(store.is_collab_stopped(cid))
+                finally:
+                    server.shutdown()
+                    server.server_close()
 
     def test_e2e_inbox_auto_route_and_team_isolation(self):
         t_work = "11111111-1111-4111-8111-111111111111"

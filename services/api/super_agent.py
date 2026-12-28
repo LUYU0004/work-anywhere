@@ -449,6 +449,16 @@ class SuperAgentStore:
         WATCH_WAKE.set()
         return rec
 
+    def owns_collab(self, user: str, collab_id: str) -> bool:
+        if not user or not collab_id:
+            return False
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM agent_watches WHERE user=? AND collab_id=? LIMIT 1",
+                (user, collab_id),
+            ).fetchone()
+            return row is not None
+
     def stop_collab(self, collab_id: str, stopped_by: str, reason: str = "") -> None:
         if not collab_id:
             return
@@ -2256,6 +2266,9 @@ class SuperAgentMixin:
             if body is None:
                 return True
             me = self.workspace()[0]
+            if not self.super_agent_store.owns_collab(me, cid):
+                self.send_json(404, {"error": "协作不存在或无权停止"})
+                return True
             self.super_agent_store.stop_collab(cid, me, reason="用户手动停止协作迭代")
             msg_id = body.get("msg_id") if isinstance(body.get("msg_id"), str) else ""
             if msg_id and UUID_RE.fullmatch(msg_id):
