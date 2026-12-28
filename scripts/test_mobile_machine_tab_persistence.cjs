@@ -81,7 +81,39 @@ const lists={
   assert.equal(await pressed(tabC),'217','A new tab uses the shared last choice');
   await tabC.close();
 
+  // An existing tab opened before workanywhere-machine was pinned in sessionStorage still keeps its
+  // open conversation on 217 even after another tab overwrote localStorage.workanywhere-machine to 218.
+  const legacyTab=await newTab();await legacyTab.goto('http://workanywhere.test/');await legacyTab.waitForSelector('.project summary');
+  await legacyTab.locator('.project > summary').first().click();
+  await legacyTab.locator('.thread').filter({hasText:'Fix sync on 217'}).click();
+  await legacyTab.waitForSelector('#shell.chat-open');
+  await legacyTab.evaluate(()=>{
+   sessionStorage.removeItem('workanywhere-machine');
+   sessionStorage.removeItem('working996-primary-target');
+   localStorage.setItem('workanywhere-machine','218');
+  });
+  await legacyTab.reload();await legacyTab.waitForSelector('.project summary');await legacyTab.waitForSelector('#shell.chat-open');
+  assert.equal(await pressed(legacyTab),'217','Legacy tab recovers its device from remembered working996-thread');
+  assert.equal(await legacyTab.evaluate(()=>selectedThread?.title),'Fix sync on 217','Legacy tab keeps its open conversation across reload');
+
+  // Closing split screen in another tab (shared localStorage workanywhere-split-open=0) must not drop
+  // this tab's own split panes and open conversations when this tab reloads.
+  await legacyTab.evaluate(()=>{localStorage.setItem('workanywhere-machine','217')});
+  await legacyTab.locator('#splitToggle').click();
+  await legacyTab.locator('#splitMenu button[data-pane-action="add-columns"]').click();
+  await legacyTab.evaluate(t2=>{
+   const target={id:t2,machine:'218',provider:'claude',user:'jontyhuang'};
+   const rec=paneRecords.get('split');
+   if(rec){rec.target=target;savePaneLayout();}
+   localStorage.setItem('workanywhere-split-open','0');
+  },id(2));
+  await legacyTab.reload();await legacyTab.waitForSelector('.project summary');await legacyTab.waitForSelector('#shell.chat-open');
+  await legacyTab.waitForSelector('#splitWindow');
+  assert.equal(await legacyTab.evaluate(()=>selectedThread?.title),'Fix sync on 217','Primary conversation survives reload');
+  assert.equal(await legacyTab.evaluate(()=>splitOpen&&paneLeaves().includes('split')),true,'Per-tab split layout survives another tab closing split screen');
+  await legacyTab.close();
+
   assert.deepEqual(errors,[]);
-  console.log('PASS: each tab keeps its device and open conversation across reload; shared choice only seeds new tabs');
+  console.log('PASS: each tab keeps its device, primary conversation, and split layout across reload; shared choice only seeds new tabs');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

@@ -7522,11 +7522,51 @@ const uiText = initLanguage({
     singleDeviceMode=single;
     try{navStorage.setItem('workanywhere-device-mode',singleDeviceMode?'single':'multi')}catch{}
   }
+  function readPrimaryTarget(){
+    if(paneHost)return null;
+    try{
+      const saved=JSON.parse(paneSession.getItem('working996-primary-target')||'null');
+      if(saved&&typeof saved.id==='string'&&saved.id&&typeof saved.machine==='string')return saved;
+    }catch{}
+    return null;
+  }
+  function savePrimaryTarget(project,thread){
+    if(paneHost||!thread?.id)return;
+    const m=sourceMachineId(project,thread);
+    paneSession.setItem(machineKey('working996-thread'),thread.id);
+    paneSession.setItem('working996-primary-target',JSON.stringify({id:thread.id,machine:m}));
+    if(currentMachine)paneSession.setItem('workanywhere-machine',currentMachine);
+  }
+  function clearPrimaryTarget(match){
+    if(paneHost)return;
+    if(!match){paneSession.removeItem('working996-primary-target');return}
+    const saved=readPrimaryTarget();
+    if(saved&&saved.id===match.id&&(!match.machine||saved.machine===match.machine))paneSession.removeItem('working996-primary-target');
+  }
+  function rememberedPrimaryThreadId(){
+    if(paneHost)return null;
+    const direct=paneSession.getItem(machineKey('working996-thread'));
+    if(direct)return direct;
+    const saved=readPrimaryTarget();
+    if(saved&&(!saved.machine||saved.machine===normalizeSourceMachine(currentMachine)))return saved.id;
+    return null;
+  }
+  function inferTabMachineFromSession(list){
+    if(paneHost)return '';
+    const target=readPrimaryTarget();
+    if(target?.machine&&list.some(m=>m.id===target.machine))return target.machine;
+    if(list[0]?.id&&paneSession.getItem('working996-thread'))return list[0].id;
+    for(let i=1;i<list.length;i++){
+      if(paneSession.getItem('working996-thread:'+list[i].id))return list[i].id;
+    }
+    return '';
+  }
   try{
     const saved=JSON.parse(localStorage.getItem('workanywhere-machines')||'[]');
     if(Array.isArray(saved))machines=saved.filter(m=>m&&typeof m.id==='string');
     // The device belongs to this tab, like the open conversation: shared storage only seeds a new tab.
-    currentMachine=paneHost?.target()?.machine||paneSession.getItem('workanywhere-machine')||navStorage.getItem('workanywhere-machine')||'';
+    const tabMachine=paneSession.getItem('workanywhere-machine')||inferTabMachineFromSession(machines);
+    currentMachine=paneHost?.target()?.machine||tabMachine||navStorage.getItem('workanywhere-machine')||'';
     const mode=navStorage.getItem('workanywhere-device-mode');
     // A guest's old desktop flag cannot establish that the owner's devices are multi-select.
     if(mode==='single'||(mode==='multi'&&!machines.some(isSharedDevice)))singleDeviceMode=mode==='single';
@@ -9507,6 +9547,8 @@ const uiText = initLanguage({
     if(removed.size){
       const activeKey=machineKey('working996-thread',machine);
       if(removed.has(paneSession.getItem(activeKey)))paneSession.removeItem(activeKey);
+      const savedPrimary=readPrimaryTarget();
+      if(savedPrimary&&removed.has(savedPrimary.id)&&(!savedPrimary.machine||savedPrimary.machine===normalizeSourceMachine(machine)))clearPrimaryTarget(savedPrimary);
       if(data){
         if(Array.isArray(data.pinned_threads))data.pinned_threads=data.pinned_threads.filter(id=>!removed.has(id));
         localStorage.setItem(key,JSON.stringify(data));
@@ -9549,7 +9591,7 @@ const uiText = initLanguage({
         const partial=savedThread.partial!==false;
         threadCache.set(savedThread.id,{cacheMachine:currentMachine,cacheUser:accountPreferencesUser,messages:savedThread.messages,partial,rev:savedThread.rev||0,nextCursor:partial?null:savedThread.nextCursor||null});
       }
-      const remembered=!paneHost&&paneSession.getItem(machineKey('working996-thread'));
+      const remembered=rememberedPrimaryThreadId();
       if(remembered&&savedThread?.cacheUser===accountPreferencesUser&&savedThread.cacheMachine===currentMachine&&savedThread.id===remembered&&supportedThread(savedThread.thread)&&savedThread.thread?.id===remembered&&savedThread.project?.id&&!findThread(remembered)){
         const t={...savedThread.thread,_machine:currentMachine,_machineLabel:machineLabel(currentMachine)||projectDeviceLabel};
         const p=projects.find(item=>item.id===savedThread.project.id&&(item._machine??currentMachine)===currentMachine);
@@ -9657,7 +9699,7 @@ const uiText = initLanguage({
   function enterMachine(id){
     // Open a machine: its data, no open session, and live events for it.
     invalidateFilePreview();
-    useMachine(id);paneSession.removeItem(machineKey('working996-thread'));
+    useMachine(id);paneSession.removeItem(machineKey('working996-thread'));clearPrimaryTarget();
     resetChatPane();if(oneMachineAtATime())hydrateFromCache();else{rebuildMergedProjects();renderSidebar()}
   }
   async function toggleMachine(id){
@@ -10003,7 +10045,7 @@ const uiText = initLanguage({
         renderMachineSwitch();
       }
       const prevProjectRoot=selectedProject?.root,prevProvider=selectedThread?.provider,prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0,prevApprovals=selectedThread?.approvals_pending||0;
-      const remembered=!paneHost&&paneSession.getItem(machineKey('working996-thread')),found=findThread(selectedThread?.id||remembered);
+      const remembered=rememberedPrimaryThreadId(),found=findThread(selectedThread?.id||remembered);
       if(found){
         selectedProject=found.project;selectedThread=found.thread;configureProvider({provider:selectedThread.provider});
         if(background||hydratedFromSwr){renderThreadTitle();renderThreadSubtitle()}
@@ -10113,7 +10155,7 @@ const uiText = initLanguage({
     // The desktop workspace lists several machines' sessions: opening one moves to its machine. The CLI lists one machine's.
     const targetMachine=thread?._machine??project?._machine??currentMachine;
     if(!cliBridge()&&targetMachine!==undefined&&targetMachine!==currentMachine)activateThreadMachine(targetMachine);
-    pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;paneSession.setItem(machineKey('working996-thread'),thread.id);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);
+    pendingNewJobId=null;pendingNewThreadId=null;selectedProject=project;selectedThread=thread;paneSession.setItem(machineKey('working996-thread'),thread.id);savePrimaryTarget(project,thread);$('shell').classList.add('chat-open');highlightActiveThread(thread.id);
     const opening=showThread();
     if(forward)beginForwardSelection();
     await opening;
@@ -10882,6 +10924,7 @@ const uiText = initLanguage({
     try{
       const last=machineKey('workanywhere-swr-thread',machine),active=machineKey('working996-thread',machine);
       if(paneSession.getItem(active)===id)paneSession.removeItem(active);
+      clearPrimaryTarget({id,machine:target.source});
       const snapshot=JSON.parse(localStorage.getItem(last)||'null');
       if(snapshot?.id===id&&snapshot.cacheUser===user)localStorage.removeItem(last);
       const cacheKey=machineKey('workanywhere-swr-projects',machine),data=JSON.parse(localStorage.getItem(cacheKey)||'null');
@@ -12420,7 +12463,7 @@ const uiText = initLanguage({
   $('refresh').onclick=()=>void refreshCurrentThread($('refresh'));
   $('back').onclick=()=>{pendingNewJobId=null;pendingNewThreadId=null;$('shell').classList.remove('chat-open');leaveThread();updateJumpButton()};
   // Going back to the list closes the conversation, so a later refresh or page reload stays on the list.
-  function leaveThread(){invalidateFilePreview();clearForwardSelection();closeAttachmentMenu();cancelRewrite();if(selectedThread)closedThreadDrafts.set(accountPreferencesUser+'|'+currentMachine+'|'+selectedThread.id,$('reply').value);selectedThread=null;tabProjectName='';updateBrowserTitle();releaseInactiveAttachmentBuffers(null);$('imageAttachments').replaceChildren();renderGoalCard(null);composeError('');paneSession.removeItem(machineKey('working996-thread'));const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
+  function leaveThread(){invalidateFilePreview();clearForwardSelection();closeAttachmentMenu();cancelRewrite();if(selectedThread)closedThreadDrafts.set(accountPreferencesUser+'|'+currentMachine+'|'+selectedThread.id,$('reply').value);selectedThread=null;tabProjectName='';updateBrowserTitle();releaseInactiveAttachmentBuffers(null);$('imageAttachments').replaceChildren();renderGoalCard(null);composeError('');paneSession.removeItem(machineKey('working996-thread'));clearPrimaryTarget();const nav=$('projects');if(typeof nav.querySelectorAll==='function')for(const button of nav.querySelectorAll('.thread.active'))button.classList.remove('active');renderActivity()}
   $('newButton').onclick=()=>{delete $('newModel').dataset.manual;if(cliMode()){newTool=workspaceTools.includes(activeProvider)?activeProvider:(workspaceTools[0]||null);newRoot=selectedThread?selectedProject?.root||null:null;$('newModel').value='';newError(projects.length||!$('manageProjects').classList.contains('hidden')?'':uiText('电脑尚未连接'));fillNewDialog();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal();return}if(!visibleProjects().length){alert(uiText('电脑尚未连接'));return}refreshNewProjects();const list=visibleProjects().filter(p=>!p.plain_chat);if(list.length)$('newProject').value=list.some(p=>projectOptionKey(p)===projectOptionKey(selectedProject))?projectOptionKey(selectedProject):projectOptionKey(list[0]);configureProvider({provider:workspaceProvider==='multi'?activeProvider:workspaceProvider});fillNewModels();void loadModels().then(()=>{if($('newDialog').open)fillNewModels()});$('newDialog').showModal()};
   $('newClear').onclick=()=>{if($('newReview').disabled)return;const field=newField();field.value='';newError('');field.focus()};
   let projectMode='create', directoryPath='', directoryVersion=0, projectTargetMachine='';
@@ -13139,7 +13182,7 @@ const uiText = initLanguage({
     paneSession.setItem('working996-job',jobId);paneSession.setItem('working996-job-new',String(jobIsNew));
     paneSession.setItem('working996-job-thread',jobThreadId||'');paneSession.setItem('working996-job-project',jobProjectId||'');
     if(jobIsNew){
-      selectedThread=null;paneSession.removeItem(machineKey('working996-thread'));
+      selectedThread=null;paneSession.removeItem(machineKey('working996-thread'));clearPrimaryTarget();
       setThreadHeading(uiText('新任务执行中'),request.projectId?request.projectName:'');$('threadProject').textContent=request.projectName;
       $('empty').classList.add('hidden');$('composerWrap').classList.add('hidden');$('messages').replaceChildren();$('shell').classList.add('chat-open');
     }else $('send').disabled=true;
@@ -16763,7 +16806,7 @@ const uiText = initLanguage({
     if(!desktopSplit()||!paneWorkspace)return;
     if(splitOpen){renderSplitEmptyPicks();layoutPanes();return}
     try{
-      if(localStorage.getItem('workanywhere-split-open')!=='1'||!projects.length)return;
+      if(!projects.length)return;
       const saved=JSON.parse(sessionStorage.getItem('workanywhere-pane-layout')||'null');
       if(saved?.user&&!accountPreferencesUser)return;
       const tree=validatedPaneLayout(saved);
@@ -16777,6 +16820,8 @@ const uiText = initLanguage({
         }
         restoringPanes=false;syncPaneAliases();return;
       }
+      if(tree&&tree.id==='primary'&&!tree.a)return;
+      if(localStorage.getItem('workanywhere-split-open')!=='1')return;
       const old=JSON.parse(sessionStorage.getItem('workanywhere-split-thread')||'null');
       if(old?.user&&!accountPreferencesUser)return;
       if(old?.id&&old.user===accountPreferencesUser){splitThread=old;splitMachine=old.machine}
