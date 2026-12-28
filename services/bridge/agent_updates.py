@@ -4,6 +4,7 @@ Never auto-upgrades a CLI without explicit user confirmation (`confirmed=True`).
 Never returns raw CLI stdout/stderr, environment variables, or local paths.
 """
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -19,6 +20,8 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -38,7 +41,10 @@ CODEX_TARGETS = {
     'aarch64-pc-windows-msvc': 'win32-arm64',
 }
 MAX_CODEX_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_CODEX_EXPANDED_BYTES = 1024 * 1024 * 1024
 MAX_REMOTE_BYTES = 262144
+_INTEGRITY_ALGORITHMS = {'sha512': hashlib.sha512, 'sha384': hashlib.sha384, 'sha256': hashlib.sha256}
+_INTEGRITY_STRENGTH = {'sha256': 1, 'sha384': 2, 'sha512': 3}
 VERSION_RE = re.compile(r'\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b')
 ACTIVE_UPGRADE_STATES = ('waiting_idle', 'upgrading')
 
@@ -211,6 +217,51 @@ def codex_standalone_package(target, version):
             'tarball_url': f'{CODEX_PACKAGE_BASE}/-/codex-{package_version}.tgz'}
 
 
+def _npm_integrity(value):
+    """Parse npm SRI integrity metadata and return the strongest (algorithm, digest)."""
+    if not isinstance(value, str):
+        return None
+    best = None
+    for token in value.split():
+        token = token.split('?', 1)[0]
+        algorithm, separator, encoded = token.partition('-')
+        algorithm = algorithm.lower()
+        hasher = _INTEGRITY_ALGORITHMS.get(algorithm)
+        if not separator or hasher is None or not encoded:
+            continue
+        try:
+            digest = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        if len(digest) != hasher().digest_size:
+            continue
+        if best is None or _INTEGRITY_STRENGTH[algorithm] > _INTEGRITY_STRENGTH[best[0]]:
+            best = (algorithm, digest)
+    return best
+
+
+class _HttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlsplit(newurl)
+        if parsed.scheme != 'https' or not parsed.hostname:
+            raise ValueError('Refusing insecure redirect')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _https_open(request, timeout):
+    opener = urllib.request.build_opener(_HttpsRedirectHandler)
+    return opener.open(request, timeout=timeout)
+
+
+def _validate_registry_url(url, metadata_url):
+    parsed = urllib.parse.urlsplit(url)
+    expected = urllib.parse.urlsplit(metadata_url)
+    if (parsed.scheme != 'https' or parsed.hostname != expected.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.port not in (None, 443)):
+        raise ValueError('Unsafe package tarball URL')
+
+
 def install_codex_archive(archive, layout, version):
     """Extract a platform tarball's vendor directory into the standalone layout and repoint ~/.local/bin/codex."""
     version = parse_version(version)
@@ -222,20 +273,34 @@ def install_codex_archive(archive, layout, version):
     try:
         dest = staging / 'target'
         dest.mkdir(mode=0o700)
+        dest_resolved = dest.resolve()
+        expanded = 0
         with tarfile.open(archive, 'r:gz') as tar:
             for member in tar.getmembers():
                 if not member.name.startswith(prefix):
                     continue
                 relative = member.name[len(prefix):]
-                if not relative or relative.startswith('/') or '..' in PurePosixPath(relative).parts:
+                if (not relative or '\x00' in relative or '\\' in relative
+                        or relative.startswith('/') or re.match(r'^[A-Za-z]:', relative)):
                     raise ValueError('unsafe archive path')
-                output = dest / relative
+                parts = PurePosixPath(relative).parts
+                if '..' in parts or not parts:
+                    raise ValueError('unsafe archive path')
+                output = dest.joinpath(*parts)
                 if member.isdir():
                     output.mkdir(parents=True, exist_ok=True, mode=0o700)
                     continue
                 if not member.isfile():
                     raise ValueError('unsupported archive entry')
+                if member.size < 0:
+                    raise ValueError('unsafe archive entry')
+                expanded += member.size
+                if expanded > MAX_CODEX_EXPANDED_BYTES:
+                    raise ValueError('Archive expands too large')
                 output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                resolved = output.resolve()
+                if resolved != dest_resolved and dest_resolved not in resolved.parents:
+                    raise ValueError('unsafe archive path')
                 source = tar.extractfile(member)
                 with open(output, 'wb') as stream:
                     shutil.copyfileobj(source, stream)
@@ -280,7 +345,7 @@ def standalone_codex_upgrade(provider, binary, version, stop_event=None, timeout
         return max(minimum, deadline - time.monotonic())
 
     request = urllib.request.Request(package['metadata_url'], headers={'User-Agent': 'workanywhere', 'Accept': 'application/json'})
-    with urllib.request.urlopen(request, timeout=min(15, remaining())) as response:
+    with _https_open(request, timeout=min(15, remaining())) as response:
         raw = response.read(MAX_REMOTE_BYTES + 1)
     if len(raw) > MAX_REMOTE_BYTES:
         raise ValueError('Version metadata too large')
@@ -289,14 +354,25 @@ def standalone_codex_upgrade(provider, binary, version, stop_event=None, timeout
     if not isinstance(dist, dict):
         raise ValueError('Missing package metadata')
     tarball = dist.get('tarball') if isinstance(dist.get('tarball'), str) else package['tarball_url']
+    _validate_registry_url(tarball, package['metadata_url'])
     integrity = dist.get('integrity') if isinstance(dist.get('integrity'), str) else ''
+    parsed_integrity = _npm_integrity(integrity) if integrity else None
+    if integrity and parsed_integrity is None:
+        raise ValueError('Unsupported package integrity')
+    if parsed_integrity is not None:
+        algorithm, expected = parsed_integrity
+    else:
+        shasum = dist.get('shasum')
+        if not isinstance(shasum, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', shasum):
+            raise ValueError('Missing package integrity')
+        algorithm, expected = 'sha1', bytes.fromhex(shasum)
     staging = Path(tempfile.mkdtemp(prefix='.codex-download-', dir=str(layout['root'])))
     try:
         archive = staging / 'codex.tgz'
-        hasher = hashlib.sha512() if integrity.startswith('sha512-') else hashlib.sha1()
+        hasher = hashlib.new(algorithm)
         download = urllib.request.Request(tarball, headers={'User-Agent': 'workanywhere'})
         total = 0
-        with urllib.request.urlopen(download, timeout=min(30, remaining())) as response, open(archive, 'wb') as out:
+        with _https_open(download, timeout=min(30, remaining())) as response, open(archive, 'wb') as out:
             while True:
                 if stop_event is not None and stop_event.is_set():
                     raise TimeoutError('Upgrade cancelled')
@@ -310,11 +386,7 @@ def standalone_codex_upgrade(provider, binary, version, stop_event=None, timeout
                     raise ValueError('Archive too large')
                 hasher.update(chunk)
                 out.write(chunk)
-        if integrity.startswith('sha512-'):
-            expected = base64.b64decode(integrity.split('-', 1)[1])
-            if not hmac.compare_digest(hasher.digest(), expected):
-                raise ValueError('Archive digest mismatch')
-        elif isinstance(dist.get('shasum'), str) and hasher.hexdigest() != dist['shasum'].lower():
+        if not hmac.compare_digest(hasher.digest(), expected):
             raise ValueError('Archive digest mismatch')
         install_codex_archive(archive, layout, package['version'])
         return True

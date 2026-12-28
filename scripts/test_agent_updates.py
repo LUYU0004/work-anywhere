@@ -1,4 +1,6 @@
 """Tests for coding-agent version checks, confirmed background upgrades, API routing, and packaging."""
+import base64
+import hashlib
 import importlib.util
 import io
 import json
@@ -296,6 +298,112 @@ class AgentUpdateManagerTests(unittest.TestCase):
         self.assertTrue(os.access(installed, os.X_OK))
         with self.assertRaises(ValueError):
             agent_updates.install_codex_archive(archive, layout, 'not-a-version')
+
+    def make_codex_layout(self, tmp, version='0.177.4', target='x86_64-unknown-linux-musl'):
+        root = Path(tmp) / '.local' / 'share' / 'workanywhere-codex'
+        current = root / version / target
+        (current / 'bin').mkdir(parents=True)
+        (current / 'bin' / 'codex').write_bytes(b'old')
+        (current / 'codex-package.json').write_text('{}', encoding='utf-8')
+        link = Path(tmp) / 'bin' / 'codex'
+        link.parent.mkdir(exist_ok=True)
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(current / 'bin' / 'codex')
+        return agent_updates.codex_standalone_layout(link), link
+
+    def test_codex_archive_rejects_unsafe_paths_and_expansion(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        layout, link = self.make_codex_layout(tmp.name)
+        script = b'#!/bin/sh\necho codex-cli 0.180.0\n'
+
+        def archive_with(name):
+            archive = Path(tmp.name) / ('codex-' + str(abs(hash(name))) + '.tgz')
+            with tarfile.open(archive, 'w:gz') as tar:
+                info = tarfile.TarInfo(name)
+                info.size = len(script)
+                info.mode = 0o755
+                tar.addfile(info, io.BytesIO(script))
+            return archive
+
+        traversal = archive_with('package/vendor/x86_64-unknown-linux-musl/../../escape')
+        with self.assertRaises(ValueError):
+            agent_updates.install_codex_archive(traversal, layout, '0.180.0')
+        backslash = archive_with('package/vendor/x86_64-unknown-linux-musl/..\\..\\escape')
+        with self.assertRaises(ValueError):
+            agent_updates.install_codex_archive(backslash, layout, '0.180.0')
+        self.assertEqual(link.resolve(), Path(tmp.name) / '.local' / 'share' / 'workanywhere-codex'
+                         / '0.177.4' / 'x86_64-unknown-linux-musl' / 'bin' / 'codex')
+
+        normal = archive_with('package/vendor/x86_64-unknown-linux-musl/bin/codex')
+        with patch.object(agent_updates, 'MAX_CODEX_EXPANDED_BYTES', len(script) - 1):
+            with self.assertRaises(ValueError):
+                agent_updates.install_codex_archive(normal, layout, '0.180.0')
+
+    def test_codex_upgrade_requires_integrity_and_https_tarball(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        layout, link = self.make_codex_layout(tmp.name)
+        script = b'#!/bin/sh\necho codex-cli 0.180.0\n'
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w:gz') as tar:
+            info = tarfile.TarInfo('package/vendor/x86_64-unknown-linux-musl/bin/codex')
+            info.size = len(script)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(script))
+            metadata = b'{"version":"0.180.0","target":"x86_64-unknown-linux-musl"}'
+            info = tarfile.TarInfo('package/vendor/x86_64-unknown-linux-musl/codex-package.json')
+            info.size = len(metadata)
+            tar.addfile(info, io.BytesIO(metadata))
+        archive_bytes = buffer.getvalue()
+        tarball_url = 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz'
+
+        class FakeResponse:
+            def __init__(self, data):
+                self.stream = io.BytesIO(data)
+
+            def read(self, size=-1):
+                return self.stream.read(size)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        def upgrade(dist):
+            metadata = json.dumps({'dist': dist}).encode('utf-8')
+
+            def fake_open(request, timeout=None):
+                if request.full_url == tarball_url:
+                    return FakeResponse(archive_bytes)
+                return FakeResponse(metadata)
+
+            with patch.object(agent_updates, '_https_open', fake_open):
+                return agent_updates.standalone_codex_upgrade('codex', link, '0.180.0', timeout=5)
+
+        with self.assertRaisesRegex(ValueError, 'Missing package integrity'):
+            upgrade({'tarball': tarball_url})
+        with self.assertRaisesRegex(ValueError, 'Unsafe package tarball URL'):
+            upgrade({'tarball': 'http://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz',
+                     'shasum': hashlib.sha1(archive_bytes).hexdigest()})
+        with self.assertRaisesRegex(ValueError, 'Unsafe package tarball URL'):
+            upgrade({'tarball': 'https://evil.example/codex.tgz',
+                     'shasum': hashlib.sha1(archive_bytes).hexdigest()})
+        with self.assertRaisesRegex(ValueError, 'Archive digest mismatch'):
+            upgrade({'tarball': tarball_url,
+                     'integrity': 'sha256-' + base64.b64encode(hashlib.sha256(b'wrong').digest()).decode()})
+        with self.assertRaisesRegex(ValueError, 'Unsupported package integrity'):
+            upgrade({'tarball': tarball_url, 'integrity': 'md5-abc'})
+
+        self.assertTrue(upgrade({
+            'tarball': tarball_url,
+            'integrity': 'sha1-' + base64.b64encode(hashlib.sha1(b'wrong').digest()).decode() + ' '
+                         + 'sha256-' + base64.b64encode(hashlib.sha256(archive_bytes).digest()).decode(),
+        }))
+        self.assertEqual(link.resolve().read_bytes(), script)
+        self.assertIn('0.180.0', str(link.resolve()))
 
     def test_standalone_codex_fallback_and_failure_note(self):
         installed = {'codex': '0.177.4'}
