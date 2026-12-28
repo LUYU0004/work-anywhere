@@ -260,15 +260,18 @@ class OrgInviteAndConnectBridgeTests(unittest.TestCase):
                 # Code is single-use
                 with self.assertRaises(ValueError):
                     orgs.join_with_invite("connect:u2", inv["code"], display_name="x@co.test")
-                # Brute-force lockout: 5 wrong guesses auto-revoke active code
+                # Brute-force lockout: 5 wrong guesses lock the guessing account, not the invite
                 inv2 = orgs.create_invite("alice")
                 wrong = "000000" if inv2["code"] != "000000" else "999999"
                 for _ in range(orgs.INVITE_MAX_ATTEMPTS):
                     with self.assertRaises(ValueError):
                         orgs.join_with_invite("connect:u2", wrong)
-                self.assertEqual(orgs.active_invite_count("Mataria"), 0)
-                with self.assertRaises(ValueError):
+                self.assertEqual(orgs.active_invite_count("Mataria"), 1)
+                with self.assertRaisesRegex(ValueError, "尝试次数过多"):
                     orgs.join_with_invite("connect:u2", inv2["code"])
+                joined = orgs.join_with_invite("connect:u2b", inv2["code"], display_name="other@co.test")
+                self.assertEqual(joined["org"], "Mataria")
+                self.assertEqual(orgs.active_invite_count("Mataria"), 0)
                 # Explicit revoke
                 inv3 = orgs.create_invite("alice")
                 self.assertEqual(orgs.revoke_invites("alice"), 1)

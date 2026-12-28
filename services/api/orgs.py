@@ -20,6 +20,7 @@ DEFAULT_ORG_NAME = "Mataria"
 DEFAULT_MAX_MEETING_MEMBERS = 8
 INVITE_TTL_SECONDS = 15 * 60
 INVITE_MAX_ATTEMPTS = 5
+INVITE_FAILURE_WINDOW = 15 * 60
 INVITE_MAX_ACTIVE = 10
 INVITE_CODE_RE = re.compile(r"^[0-9]{6}$")
 WORKSPACES = Path(os.environ.get("VOICEIDE_WORKSPACES", "/etc/voiceide-workspaces.json"))
@@ -65,6 +66,10 @@ def _connect_state(*, create: bool = False) -> sqlite3.Connection | None:
             "created_by TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL, "
             "uses INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, "
             "revoked INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS org_invite_failures ("
+            "user_id TEXT PRIMARY KEY, failures INTEGER NOT NULL, first_at REAL NOT NULL)"
         )
         db.commit()
     return db
@@ -329,42 +334,69 @@ def join_with_invite(user_id: str, code: str, *, display_name: str | None = None
     label = (display_name.strip()[:80] if isinstance(display_name, str) and display_name.strip() else user_id)
     now = time.time()
     code_hash = _digest_code(cleaned)
-    failed = False
+    error = ""
     org_id = ""
     target_org = ""
+    already = None
     with _STATE_LOCK:
         db = _connect_state(create=True)
         try:
             with db:
-                row = db.execute(
-                    "SELECT org_id, org_name, created_by FROM org_invites "
-                    "WHERE code_hash = ? AND expires_at > ? AND revoked = 0 AND uses = 0 AND attempts < ?",
-                    (code_hash, now, INVITE_MAX_ATTEMPTS),
+                # Re-check inside the write transaction: two concurrent joins could
+                # otherwise pass the unlocked check above and create two memberships.
+                member = db.execute(
+                    "SELECT org_name FROM org_members WHERE user_id = ? LIMIT 1", (user_id,)
                 ).fetchone()
-                if not row:
-                    db.execute(
-                        "UPDATE org_invites SET attempts = attempts + 1, "
-                        "revoked = CASE WHEN attempts + 1 >= ? THEN 1 ELSE revoked END "
-                        "WHERE expires_at > ? AND revoked = 0 AND uses = 0",
-                        (INVITE_MAX_ATTEMPTS, now),
-                    )
-                    failed = True
+                if member:
+                    already = member[0]
                 else:
-                    org_id, target_org, created_by = row
-                    db.execute(
-                        "UPDATE org_invites SET uses = uses + 1, revoked = 1 WHERE code_hash = ?",
-                        (code_hash,),
-                    )
-                    db.execute(
-                        "INSERT OR REPLACE INTO org_members "
-                        "(org_id, org_name, user_id, display_name, joined_at, invited_by) "
-                        "VALUES (?, ?, ?, ?, ?, ?)",
-                        (org_id, target_org, user_id, label, now, created_by),
-                    )
+                    failure = db.execute(
+                        "SELECT failures, first_at FROM org_invite_failures WHERE user_id = ?",
+                        (user_id,),
+                    ).fetchone()
+                    if (failure and now - failure[1] < INVITE_FAILURE_WINDOW
+                            and failure[0] >= INVITE_MAX_ATTEMPTS):
+                        error = "尝试次数过多，请稍后再试"
+                    else:
+                        row = db.execute(
+                            "SELECT org_id, org_name, created_by FROM org_invites "
+                            "WHERE code_hash = ? AND expires_at > ? AND revoked = 0 AND uses = 0 AND attempts < ?",
+                            (code_hash, now, INVITE_MAX_ATTEMPTS),
+                        ).fetchone()
+                        if not row:
+                            # Rate-limit the guessing account only; never revoke other
+                            # organizations' active invites for someone else's guesses.
+                            if failure and now - failure[1] < INVITE_FAILURE_WINDOW:
+                                db.execute(
+                                    "UPDATE org_invite_failures SET failures = failures + 1 WHERE user_id = ?",
+                                    (user_id,),
+                                )
+                            else:
+                                db.execute(
+                                    "INSERT INTO org_invite_failures (user_id, failures, first_at) VALUES (?, 1, ?) "
+                                    "ON CONFLICT(user_id) DO UPDATE SET failures = 1, first_at = excluded.first_at",
+                                    (user_id, now),
+                                )
+                            error = "邀请码无效或已过期，请向组织成员重新获取"
+                        else:
+                            db.execute("DELETE FROM org_invite_failures WHERE user_id = ?", (user_id,))
+                            org_id, target_org, created_by = row
+                            db.execute(
+                                "UPDATE org_invites SET uses = uses + 1, revoked = 1 WHERE code_hash = ?",
+                                (code_hash,),
+                            )
+                            db.execute(
+                                "INSERT OR REPLACE INTO org_members "
+                                "(org_id, org_name, user_id, display_name, joined_at, invited_by) "
+                                "VALUES (?, ?, ?, ?, ?, ?)",
+                                (org_id, target_org, user_id, label, now, created_by),
+                            )
         finally:
             db.close()
-    if failed:
-        raise ValueError("邀请码无效或已过期，请向组织成员重新获取")
+    if already:
+        return {"org": already, "already_member": True}
+    if error:
+        raise ValueError(error)
     return {"org": target_org, "org_id": org_id, "already_member": False}
 
 
