@@ -150,7 +150,7 @@ const md = fs.readFileSync('apps/mobile/vendor/markdown-it.min.js', 'utf8');
       assert((await toggle.getAttribute('title')).startsWith(expanded?'收起列表':'展开列表'));
       const button=await toggle.boundingBox(), heading=await leftPane.locator('#primaryPane .chat-heading').boundingBox();
       assert(button&&button.width>=40&&button.height>=40);
-      assert(button.x+button.width<=heading.x,'list toggle must not cover the left title');
+      assert(button.x+button.width<=heading.x||button.y+button.height<=heading.y,'list toggle must not cover the left title');
       if(expanded){
         assert.equal(await page.locator('#sidebar .brand-actions #sidebarToggle').count(),1);
         const list=await sidebar.boundingBox(),settings=await page.locator('#settingsButton').boundingBox();
@@ -159,6 +159,13 @@ const md = fs.readFileSync('apps/mobile/vendor/markdown-it.min.js', 'utf8');
         assert(heading.x-list.x-list.width<40,'no reserved button space in chat');
       }else{
         assert(button.x>=0&&button.x<=16,'opener stays at the left edge');
+        const tabs=page.locator('.pane-tabs');
+        if(await tabs.isVisible()){
+          const bar=await tabs.boundingBox(),first=await page.locator('.pane-tab').first().boundingBox();
+          assert(button.y>=bar.y&&button.y+button.height<=bar.y+bar.height,'opener sits inside the tab bar');
+          assert(first.x>=button.x+button.width,'tabs start after the opener');
+          if(leftPane===page)assert(heading.x<40,'chat heading does not reserve space for the opener');
+        }
       }
     }
 

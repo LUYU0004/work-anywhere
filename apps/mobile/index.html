@@ -1999,6 +1999,7 @@ html.chat-window #splitClose{width:32px;height:32px;min-height:32px}
 .tile-empty{margin:auto;overflow:auto;padding:16px;max-width:min(410px,100%)}
 .shell.resizing .pane-window{pointer-events:none}
 .pane-tabs{position:absolute;inset:0 0 auto;height:48px;display:flex;align-items:center;gap:8px;padding:4px 8px;background:var(--surface);border-bottom:1px solid var(--line)}
+.sidebar-collapsed .pane-tabs{padding-left:56px}
 .pane-tab-row{height:40px;min-width:0;flex:1;display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:thin}
 .primary-pane-close{display:none}
 /* Every pane keeps a named split control, even when its viewport is narrow. */
@@ -16330,7 +16331,7 @@ const uiText = initLanguage({
       const previous=p.rect;
       p.rect=rect;p.el.hidden=false;p.el.classList.remove('hidden');
       Object.assign(p.el.style,{left:rect.x+'px',top:rect.y+'px',width:rect.w+'px',height:rect.h+'px'});
-      const adjacent=rect.x===0&&rect.y===top&&$('shell').classList.contains('sidebar-collapsed'),compact=rect.h<600;
+      const adjacent=!top&&rect.x===0&&$('shell').classList.contains('sidebar-collapsed'),compact=rect.h<600;
       p.el.dataset.active=String(splitOpen&&activePane===id);p.el.classList.toggle('sidebar-adjacent',adjacent);
       p.el.classList.toggle('pane-compact',compact);
       const parent=paneParent(id),rows=parent?.axis==='rows';
@@ -16359,8 +16360,8 @@ const uiText = initLanguage({
     else visit(paneTree,{x:0,y:top,w,h:h-top});
     const branches=new Set();(function walk(n){if(n.a){branches.add(n.id);walk(n.a);walk(n.b)}})(paneTree);
     for(const [id,bar] of paneBars)if(!branches.has(id)){bar.remove();paneBars.delete(id)}
-    // The opener follows the upper-left pane when the tab bar appears.
-    $('sidebarToggle').style.top=top?(top+12)+'px':'';
+    // The opener joins the tab bar when it appears; otherwise it sits at the left edge.
+    $('sidebarToggle').style.top=top?'4px':'';
     if(paneTree.a){splitRatios[paneTree.axis]=paneTree.ratio*100;splitStacked=paneTree.axis==='rows';$('shell').classList.toggle('split-stacked',splitStacked)}
     else $('shell').classList.remove('split-stacked');
     refitComposerRow();
