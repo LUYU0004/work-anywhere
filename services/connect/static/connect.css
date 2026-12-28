@@ -156,6 +156,12 @@ code{width:100%;font-size:13px}
 #uiLanguage{min-height:40px;margin-left:auto;border:1px solid var(--line,#d1d6de);border-radius:12px;padding:0 6px;background:var(--card,white);color:inherit;font:500 14px/1.4 system-ui;cursor:pointer}
 .bar{height:auto;min-height:72px;flex-wrap:wrap;gap:4px 12px;padding-block:8px}
 .account{margin-left:auto}
+#orgPanel h2{margin:0 0 4px;font-size:17px}
+.org-note{margin:0 0 12px;font-size:13.5px;color:var(--muted)}
+.org-join-form{max-width:360px}
+#orgInviteCode{letter-spacing:4px;font-family:var(--mono)}
+#orgInviteCode::placeholder{letter-spacing:normal;font-size:14px}
+.org-actions{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:600px){
  .bar{min-height:64px}
  .account{max-width:100%}

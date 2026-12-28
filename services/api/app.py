@@ -26,6 +26,7 @@ from user_preferences import PreferenceMixin, PreferenceStore
 from push import Notifier, PushMixin, PushStore
 from web_auth import LOGOUT_HTML, WebAuthMixin
 from web_sessions import SessionStore
+import orgs
 from meetings import MeetingMixin
 from team_work import TeamWork
 from rewrite import RewriteMixin
@@ -459,9 +460,11 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
         try:
             entries = Handler._load_workspaces()
             entry = entries.get(user) if isinstance(entries, dict) else None
-            return entry if isinstance(entry, dict) else None
+            if isinstance(entry, dict):
+                return entry
         except (OSError, ValueError):
-            return None
+            pass
+        return orgs.dynamic_member_entry(user)
 
     def workspace(self, *, for_login=False):
         # Nginx overwrites this header after authentication. The API stays loopback-only.
@@ -1256,6 +1259,8 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
             return self._write_body(200,'text/html; charset=utf-8',body,'no-store',[('Content-Security-Policy',"frame-ancestors https://research.oridock.com https://996.oridock.com 'self'")])
         if self.auth_get(path):
             return
+        if self.org_internal_request(path, post=False):
+            return
         if not self.allow_request(path):
             return
         if hosted_encryption.get(self, url, ROOT):
@@ -1718,6 +1723,8 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                                   "image/png",
                                   cache_control="public, max-age=604800")
         if path == "/" and not self.machines():
+            if self.workspace()[1].get("connect_org_member"):
+                return self._write_body(303, "text/plain", b"", extra_headers=[("Location", "/connect/")])
             name = html.escape(self.workspace()[0])
             body = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
                     '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -1826,6 +1833,8 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
         if sprout_auth.handle(self, urlsplit(self.path).path):
             return
         if self.auth_post(urlsplit(self.path).path):
+            return
+        if self.org_internal_request(urlsplit(self.path).path, post=True):
             return
         if not self.allow_request(urlsplit(self.path).path):
             return

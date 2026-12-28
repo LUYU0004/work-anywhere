@@ -237,9 +237,89 @@ class MeetingMixin:
         meetings = self.meeting_store.list_org(org) if org else []
         for meeting in meetings:
             meeting["host_name"] = names.get(meeting["host"], meeting["host"])
+        lookup = getattr(self, "lookup_workspace", None)
+        entry = (lookup(user) if callable(lookup) else None) or {}
         return {"org": org, "self": user, "self_name": names.get(user, user),
                 "members": people, "meetings": meetings,
-                "developer": orgs.is_developer(user)}
+                "developer": orgs.is_developer(user),
+                "active_invites": orgs.active_invite_count(org) if org else 0,
+                "connect_member": bool(entry.get("connect_org_member"))}
+
+    def _org_bridge_authorized(self):
+        import hmac
+        if getattr(self, "client_address", ("",))[0] not in ("127.0.0.1", "::1"):
+            return False
+        secret_path = Path(os.environ.get("VOICEIDE_ORG_BRIDGE_SECRET", "/etc/workanywhere-org-bridge.key"))
+        try:
+            expected = secret_path.read_text(encoding="ascii").strip()
+        except OSError:
+            return False
+        supplied = self.headers.get("X-WorkAnywhere-Org-Secret", "")
+        return bool(expected) and hmac.compare_digest(expected, supplied)
+
+    def org_internal_request(self, path, *, post=False):
+        if not path.startswith("/api/internal/org/"):
+            return False
+        if not self._org_bridge_authorized():
+            self.send_json(404, {"error": "Not found"})
+            return True
+        from web_sessions import BROWSER_COOKIE, session_cookie
+        if not post and path == "/api/internal/org/status":
+            user = parse_qs(urlsplit(self.path).query).get("user", [""])[0]
+            if not re.fullmatch(r"connect:[A-Za-z0-9._@-]{1,96}", user):
+                self.send_json(400, {"error": "无效的用户标识"})
+                return True
+            self.send_json(200, {"org": orgs.org_for(user)})
+            return True
+        if not post or path not in ("/api/internal/org/join", "/api/internal/org/enter", "/api/internal/org/logout"):
+            self.send_json(404, {"error": "Not found"})
+            return True
+        try:
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                raise ValueError("需要 JSON 请求")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 4096:
+                raise ValueError("请求无效")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("请求无效")
+            if path == "/api/internal/org/logout":
+                tok = body.get("token", "")
+                if isinstance(tok, str) and tok:
+                    self.session_store.revoke(tok)
+                self.send_json(200, {"ok": True})
+                return True
+            user_id = body.get("user_id", "")
+            if not isinstance(user_id, str) or not re.fullmatch(r"connect:[A-Za-z0-9._@-]{1,96}", user_id):
+                raise ValueError("无效的用户标识")
+            if path == "/api/internal/org/join":
+                display_name = body.get("display_name", "")
+                res = orgs.join_with_invite(user_id, body.get("code", ""), display_name=display_name)
+                token = self.session_store.create(user_id, True)
+                self.send_json(200, {
+                    "org": res["org"],
+                    "already_member": res["already_member"],
+                    "session_cookie": session_cookie(token, True),
+                    "browser_cookie": BROWSER_COOKIE,
+                })
+                return True
+            org = orgs.org_for(user_id)
+            if not org:
+                self.send_json(403, {"error": "你还没有加入组织"})
+                return True
+            token = self.session_store.create(user_id, True)
+            self.send_json(200, {
+                "org": org,
+                "session_cookie": session_cookie(token, True),
+                "browser_cookie": BROWSER_COOKIE,
+            })
+            return True
+        except ValueError as err:
+            self.send_json(400, {"error": str(err)})
+            return True
+        except (OSError, sqlite3.Error):
+            self.send_json(503, {"error": "组织服务暂时不可用，请稍后重试"})
+            return True
 
     def meeting_get(self, path, root):
         if path in ("/meetings", "/assets/meetings.js", "/assets/meeting-audio.js",
@@ -280,7 +360,7 @@ class MeetingMixin:
         return True
 
     def meeting_post(self, path, dispatch):
-        if not path.startswith("/api/meetings"):
+        if not path.startswith("/api/meetings") and path not in ("/api/org/invites", "/api/org/invites/revoke", "/api/org/join"):
             return False
         try:
             if self.headers.get("Origin") != self.allowed_origin:
@@ -294,6 +374,21 @@ class MeetingMixin:
             if not isinstance(body, dict):
                 raise ValueError("请求无效")
             user = self.workspace()[0]
+            if path == "/api/org/invites":
+                result = orgs.create_invite(user)
+                result["active_invites"] = orgs.active_invite_count(result["org"])
+                self.send_json(200, result)
+                return True
+            if path == "/api/org/invites/revoke":
+                revoked = orgs.revoke_invites(user)
+                self.send_json(200, {"revoked": revoked, "active_invites": 0})
+                return True
+            if path == "/api/org/join":
+                entry = self.lookup_workspace(user) or {}
+                label = entry.get("login_name") if isinstance(entry.get("login_name"), str) else user
+                result = orgs.join_with_invite(user, body.get("code", ""), display_name=label)
+                self.send_json(200, result)
+                return True
             store = self.meeting_store
             config = self.meeting_config()
             if path == "/api/meetings":

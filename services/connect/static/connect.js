@@ -222,7 +222,18 @@ const uiText = initLanguage({
   "验证请求无效": ["Invalid verification request","認証リクエストが無効です"],
   "界面语言": ["Language","表示言語"],
   "无法保存语言设置，请允许浏览器使用本地存储。": ["Allow local storage to save your language preference.","言語を保存するにはブラウザのローカルストレージを許可してください。"],
-  "有未保存的输入，切换语言会重新加载页面。要放弃输入并继续吗？": ["Changing language reloads the page. Discard unsaved input and continue?","言語を変更するとページが再読み込みされます。入力内容を破棄して続けますか？"]
+  "有未保存的输入，切换语言会重新加载页面。要放弃输入并继续吗？": ["Changing language reloads the page. Discard unsaved input and continue?","言語を変更するとページが再読み込みされます。入力内容を破棄して続けますか？"],
+  "加入组织": ["Join organization","組織に参加"],
+  "输入组织成员提供的 6 位邀请码，即可加入组织并使用 Team 协作和组织会议。": ["Enter a 6-digit invite code from an organization member to join Team collaboration and meetings.","組織メンバーの6桁コードを入力して、チーム連携や会議に参加します。"],
+  "输入 6 位邀请码": ["Enter 6-digit code","6桁コードを入力"],
+  "进入我的组织": ["Open my organization","組織ページを開く"],
+  "Team 协作": ["Team collaboration","チーム連携"],
+  "组织会议": ["Organization meetings","組織会議"],
+  "已加入组织：": ["Organization: ","所属組織："],
+  "已加入组织，可直接进入组织协作与会议（不影响本机私人设备隔离）。": ["Joined. Open organization rooms and meetings anytime (your personal devices stay private).","参加済みです。組織ページや会議を開けます（個人デバイスは分離されます）。"],
+  "请输入 6 位数字邀请码": ["Enter a 6-digit invite code.","6桁の数字コードを入力してください。"],
+  "邀请码无效或已过期，请向组织成员重新获取": ["Invalid or expired invite code. Request a new one.","招待コードが無効または期限切れです。再発行を依頼してください。"],
+  "已加入组织！": ["Joined organization!","組織に参加しました！"]
 });
 uiText.beforeChange = () => !Array.from(document.querySelectorAll('input:not([type=checkbox]):not([type=radio]),textarea')).some(el => el.value !== el.defaultValue) || confirm(uiText('有未保存的输入，切换语言会重新加载页面。要放弃输入并继续吗？'));
 
@@ -525,10 +536,47 @@ async function refresh(){
   }
   $('home').hidden=$('account').hidden=false;
 }
+let orgLoaded=false;
+function renderOrg(state){
+  if(!state||!state.enabled){$('orgPanel').hidden=true;return}
+  $('orgPanel').hidden=false;
+  const joined=Boolean(state.org);
+  $('orgTitle').textContent=joined?(uiText('已加入组织：')+state.org):uiText('加入组织');
+  $('orgSummary').textContent=joined?
+    uiText('已加入组织，可直接进入组织协作与会议（不影响本机私人设备隔离）。'):
+    uiText('输入组织成员提供的 6 位邀请码，即可加入组织并使用 Team 协作和组织会议。');
+  $('orgJoinForm').hidden=joined;
+  $('orgActions').hidden=!joined;
+}
+async function refreshOrg(){
+  try{
+    const state=await api('org');
+    orgLoaded=true;
+    renderOrg(state);
+  }catch{}
+}
+if($('orgJoinForm')){
+  $('orgJoinForm').onsubmit=event=>{
+    event.preventDefault();
+    run($('orgJoinBtn'),async()=>{
+      const code=$('orgInviteCode').value.trim();
+      const res=await api('org/join',{code});
+      $('orgInviteCode').value='';
+      renderOrg({enabled:true,org:res.org});
+      notify(uiText('已加入组织！'),true);
+    });
+  };
+}
+for(const btn of document.querySelectorAll('[data-org-target]')){
+  btn.onclick=()=>run(btn,async()=>{
+    const res=await api('org/enter',{target:btn.dataset.orgTarget});
+    location.href=res.url;
+  });
+}
 async function poll(){
   if(!document.hidden&&!loading){
     loading=true;
-    try{await refresh()}catch(error){$('summary').textContent=uiText('暂时无法刷新，正在重试…')}
+    try{await refresh();if(!orgLoaded)void refreshOrg()}catch(error){$('summary').textContent=uiText('暂时无法刷新，正在重试…')}
     finally{loading=false}
   }
   setTimeout(poll,pending||connected||!lastList?1000:5000);

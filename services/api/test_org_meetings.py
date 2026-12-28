@@ -226,5 +226,141 @@ class OrgEndpointTests(unittest.TestCase):
                 self.assertEqual(len(meetings["meetings"]), 1)
 
 
+class OrgInviteAndConnectBridgeTests(unittest.TestCase):
+    def test_six_digit_invite_single_use_lockout_and_revoke(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspaces = root / "workspaces.json"
+            workspaces.write_text(json.dumps({"alice": {"login_name": "Alice"}, "carol": {}}), encoding="utf-8")
+            orgs_config = root / "orgs.json"
+            orgs_config.write_text(json.dumps({
+                "organizations": [{"id": "mataria", "name": "Mataria", "members": ["alice"]}],
+                "developers": ["alice"],
+            }), encoding="utf-8")
+            state_db = root / "orgs-state.sqlite3"
+            with patch.object(orgs, "WORKSPACES", workspaces), \
+                    patch.object(orgs, "ORGS_CONFIG", orgs_config), \
+                    patch.object(orgs, "ORG_STATE_DB", state_db):
+                # Outsider cannot create invite
+                with self.assertRaises(PermissionError):
+                    orgs.create_invite("carol")
+                # Member creates 6-digit invite (stored hashed only)
+                inv = orgs.create_invite("alice")
+                self.assertRegex(inv["code"], r"^[0-9]{6}$")
+                self.assertEqual(inv["org"], "Mataria")
+                self.assertNotIn(inv["code"].encode(), state_db.read_bytes())
+                self.assertEqual(orgs.active_invite_count("Mataria"), 1)
+                # Outsider joins with code; never becomes developer
+                joined = orgs.join_with_invite("connect:u1", inv["code"], display_name="bob@co.test")
+                self.assertEqual(joined["org"], "Mataria")
+                self.assertFalse(joined["already_member"])
+                self.assertEqual(orgs.org_for("connect:u1"), "Mataria")
+                self.assertFalse(orgs.is_developer("connect:u1"))
+                self.assertIn({"id": "connect:u1", "name": "bob@co.test"}, orgs.members("Mataria"))
+                # Code is single-use
+                with self.assertRaises(ValueError):
+                    orgs.join_with_invite("connect:u2", inv["code"], display_name="x@co.test")
+                # Brute-force lockout: 5 wrong guesses auto-revoke active code
+                inv2 = orgs.create_invite("alice")
+                wrong = "000000" if inv2["code"] != "000000" else "999999"
+                for _ in range(orgs.INVITE_MAX_ATTEMPTS):
+                    with self.assertRaises(ValueError):
+                        orgs.join_with_invite("connect:u2", wrong)
+                self.assertEqual(orgs.active_invite_count("Mataria"), 0)
+                with self.assertRaises(ValueError):
+                    orgs.join_with_invite("connect:u2", inv2["code"])
+                # Explicit revoke
+                inv3 = orgs.create_invite("alice")
+                self.assertEqual(orgs.revoke_invites("alice"), 1)
+                with self.assertRaises(ValueError):
+                    orgs.join_with_invite("connect:u3", inv3["code"])
+
+    def test_connect_org_bridge_end_to_end(self):
+        import http.client
+        import os
+        import threading
+        import app as api_app
+        from web_sessions import SessionStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspaces = root / "workspaces.json"
+            workspaces.write_text(json.dumps({"alice": {"login_name": "Alice"}}), encoding="utf-8")
+            orgs_config = root / "orgs.json"
+            orgs_config.write_text(json.dumps({
+                "organizations": [{"id": "mataria", "name": "Mataria", "members": ["alice"]}],
+                "developers": ["alice"],
+            }), encoding="utf-8")
+            secret_file = root / "org-bridge.key"
+            secret_file.write_text("test-shared-loopback-secret-123456", encoding="ascii")
+            state_db = root / "orgs-state.sqlite3"
+
+            prev = (api_app.WORKSPACES, api_app.Handler.session_store, api_app.Handler.meeting_store,
+                    api_app.Handler.team_store, api_app.Handler.machine_names)
+            api_app.WORKSPACES = workspaces
+            api_app.Handler.session_store = SessionStore(root / "sessions.sqlite3")
+            api_app.Handler.meeting_store = MeetingStore(root / "meetings.sqlite3")
+            api_app.Handler.team_store = api_app.TeamShareStore(root / "team.sqlite3")
+            api_app.Handler.machine_names = api_app.MachineNames(root)
+            srv = api_app.ApiHTTPServer(("127.0.0.1", 0), api_app.Handler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+            def call(method, path, payload=None, **headers):
+                conn = http.client.HTTPConnection(*srv.server_address, timeout=5)
+                body = json.dumps(payload) if payload is not None else None
+                if body is not None:
+                    headers.setdefault("Content-Type", "application/json")
+                conn.request(method, path, body, headers)
+                resp = conn.getresponse()
+                res = resp.status, dict(resp.getheaders()), resp.read()
+                conn.close()
+                return res
+
+            try:
+                with patch.object(orgs, "WORKSPACES", workspaces), \
+                        patch.object(orgs, "ORGS_CONFIG", orgs_config), \
+                        patch.object(orgs, "ORG_STATE_DB", state_db), \
+                        patch.dict(os.environ, VOICEIDE_ORG_BRIDGE_SECRET=str(secret_file)):
+                    # Internal bridge rejects missing/wrong secret
+                    self.assertEqual(call("GET", "/api/internal/org/status?user=connect:u99")[0], 404)
+                    # Alice generates 6-digit invite via public /api/org/invites
+                    st, _, raw = call("POST", "/api/org/invites", {},
+                                      Origin=api_app.ALLOWED_ORIGIN,
+                                      **{"X-WorkAnywhere-User": "alice"})
+                    self.assertEqual(st, 200)
+                    code = json.loads(raw)["code"]
+                    # Connect user joins via internal loopback bridge
+                    st, _, raw = call("POST", "/api/internal/org/join",
+                                      {"user_id": "connect:u99", "display_name": "colleague@co.test", "code": code},
+                                      **{"X-WorkAnywhere-Org-Secret": "test-shared-loopback-secret-123456"})
+                    self.assertEqual(st, 200)
+                    joined = json.loads(raw)
+                    self.assertEqual(joined["org"], "Mataria")
+                    cookie_pair = joined["session_cookie"].split(";")[0]
+                    # Cookie authenticates via /api/auth/verify as connect:u99
+                    st, hdrs, _ = call("GET", "/api/auth/verify", Cookie=cookie_pair)
+                    self.assertEqual(st, 204)
+                    self.assertEqual(hdrs["X-WorkAnywhere-User"], "connect:u99")
+                    # connect:u99 can read /api/org (non-developer, connect_member=True)
+                    st, _, raw = call("GET", "/api/org", **{"X-WorkAnywhere-User": "connect:u99"})
+                    self.assertEqual(st, 200)
+                    org_data = json.loads(raw)
+                    self.assertEqual(org_data["org"], "Mataria")
+                    self.assertFalse(org_data["developer"])
+                    self.assertTrue(org_data["connect_member"])
+                    # connect:u99 hitting / redirects seamlessly back to /connect/
+                    st, hdrs, _ = call("GET", "/", **{"X-WorkAnywhere-User": "connect:u99"})
+                    self.assertEqual(st, 303)
+                    self.assertEqual(hdrs["Location"], "/connect/")
+                    # connect:u99 cannot access owner-only routes
+                    st, _, _ = call("GET", "/api/projects", **{"X-WorkAnywhere-User": "connect:u99"})
+                    self.assertEqual(st, 403)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                (api_app.WORKSPACES, api_app.Handler.session_store, api_app.Handler.meeting_store,
+                 api_app.Handler.team_store, api_app.Handler.machine_names) = prev
+
+
 if __name__ == "__main__":
     unittest.main()

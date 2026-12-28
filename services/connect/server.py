@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, web
 
 from auth import Auth
 from store import Store
@@ -145,7 +145,102 @@ def create(origin, state, demo=False, base_path=''):
         return web.json_response(result, status=status)
 
     async def accounts(req):
-        return await auth.handle(req, req.match_info['op'], await form(req))
+        op = req.match_info['op']
+        response = await auth.handle(req, op, await form(req))
+        if op == 'logout' and org_bridge_enabled():
+            tok = req.cookies.get('__Host-workanywhere-session', '')
+            if tok:
+                try:
+                    await org_call('POST', '/api/internal/org/logout', {'token': tok})
+                except (OSError, ValueError, asyncio.TimeoutError):
+                    pass
+            response.headers.add('Set-Cookie',
+                                 '__Host-workanywhere-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT')
+        return response
+
+    org_api = os.getenv('WA_ORG_API', '').strip().rstrip('/')
+    org_secret_file = os.getenv('WA_ORG_SECRET_FILE', '').strip()
+    if org_api:
+        org_parsed = urlsplit(org_api)
+        if org_parsed.scheme != 'http' or org_parsed.hostname not in ('127.0.0.1', 'localhost'):
+            raise ValueError('WA_ORG_API 仅支持本机回环地址')
+
+    def org_bridge_enabled():
+        return bool(org_api and org_secret_file and Path(org_secret_file).is_file())
+
+    def _org_secret():
+        return Path(org_secret_file).read_text(encoding='ascii').strip()
+
+    async def org_call(method, path, payload=None):
+        headers = {'X-WorkAnywhere-Org-Secret': _org_secret()}
+        if payload is not None:
+            headers['Content-Type'] = 'application/json'
+        async with ClientSession(timeout=ClientTimeout(total=8)) as client:
+            async with client.request(method, org_api + path, json=payload, headers=headers) as resp:
+                data = await resp.json(content_type=None)
+                return resp.status, data
+
+    async def org_status(req):
+        user = auth.require(req)
+        if not org_bridge_enabled():
+            return web.json_response({'enabled': False, 'org': None})
+        uid = 'connect:' + user['id']
+        try:
+            code, data = await org_call('GET', '/api/internal/org/status?user=' + uid)
+            if code != 200:
+                return web.json_response({'enabled': True, 'org': None})
+            return web.json_response({'enabled': True, 'org': data.get('org')})
+        except (OSError, ValueError, asyncio.TimeoutError):
+            return web.json_response({'enabled': True, 'org': None, 'unavailable': True})
+
+    async def org_join(req):
+        user = auth.require(req)
+        if not org_bridge_enabled():
+            raise web.HTTPNotFound(text='当前服务未开启组织协作')
+        auth.limit(('org-join', user['id']), 10, 600)
+        auth.limit(('org-join-ip', req.remote), 20, 600)
+        data = await form(req)
+        invite_code = data.get('code', '').strip()
+        if not re.fullmatch(r'[0-9]{6}', invite_code):
+            raise web.HTTPBadRequest(text='请输入 6 位数字邀请码')
+        uid = 'connect:' + user['id']
+        try:
+            status_code, result = await org_call('POST', '/api/internal/org/join', {
+                'user_id': uid,
+                'display_name': user['email'],
+                'code': invite_code,
+            })
+        except (OSError, ValueError, asyncio.TimeoutError):
+            raise web.HTTPBadGateway(text='组织服务暂时不可用，请稍后重试')
+        if status_code != 200:
+            return web.json_response({'error': result.get('error') or '邀请码无效或已过期'}, status=status_code)
+        response = web.json_response({'org': result.get('org'), 'already_member': bool(result.get('already_member'))})
+        for key in ('browser_cookie', 'session_cookie'):
+            if result.get(key):
+                response.headers.add('Set-Cookie', result[key])
+        return response
+
+    async def org_enter(req):
+        user = auth.require(req)
+        if not org_bridge_enabled():
+            raise web.HTTPNotFound(text='当前服务未开启组织协作')
+        auth.limit(('org-enter', user['id']), 60, 60)
+        data = await form(req)
+        target = data.get('target', '/org')
+        if target not in ('/org', '/team', '/meetings'):
+            raise web.HTTPBadRequest(text='无效的跳转目标')
+        uid = 'connect:' + user['id']
+        try:
+            status_code, result = await org_call('POST', '/api/internal/org/enter', {'user_id': uid})
+        except (OSError, ValueError, asyncio.TimeoutError):
+            raise web.HTTPBadGateway(text='组织服务暂时不可用，请稍后重试')
+        if status_code != 200:
+            return web.json_response({'error': result.get('error') or '你还没有加入组织'}, status=status_code)
+        response = web.json_response({'org': result.get('org'), 'url': target})
+        for key in ('browser_cookie', 'session_cookie'):
+            if result.get(key):
+                response.headers.add('Set-Cookie', result[key])
+        return response
 
     async def listing(req):
         user = auth.require(req)
@@ -233,6 +328,9 @@ def create(origin, state, demo=False, base_path=''):
         web.get(base_path+'/oauth/{provider:github|google}/callback', auth.oauth),
         web.get(base_path+'/api/preferences/avatar', avatar),
         web.post(base_path+'/api/preferences/avatar', avatar),
+        web.get(base_path+'/api/org', org_status),
+        web.post(base_path+'/api/org/join', org_join),
+        web.post(base_path+'/api/org/enter', org_enter),
         web.get(base_path+'/api/devices', listing),
         web.post(base_path+'/api/devices/{op:invite|confirm|cancel|revoke|rename}', devices),
         web.post(base_path+'/link/claim', claim), web.get(base_path+'/link/approval', approval),

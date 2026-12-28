@@ -127,14 +127,29 @@ const uiText = initLanguage({
   "暂无进行中的组织会议": ["No ongoing organization meetings", "開催中の組織会議はありません"],
   "人进行中": ["active", "人が参加中"],
   "加载失败，请稍后重试。": ["Could not load. Try again later.", "読み込めませんでした。後でもう一度お試しください。"],
-  "登录已失效，请返回工作台登录后重新打开": ["Sign in to the workspace and reopen", "再ログインして開き直してください"]
+  "登录已失效，请返回工作台登录后重新打开": ["Sign in to the workspace and reopen", "再ログインして開き直してください"],
+  "通过 6 位邀请码加入组织": ["Join an organization with a 6-digit code", "6桁の招待コードで組織に参加"],
+  "向组织成员获取 6 位一次性邀请码，输入后即可加入组织并使用 Team 协作与组织会议。": ["Ask an organization member for a one-time 6-digit invite code to join Team and organization meetings.", "組織メンバーから使い捨ての6桁コードを受け取り、チーム連携や会議に参加します。"],
+  "6 位邀请码": ["6-digit code", "6桁のコード"],
+  "加入组织": ["Join organization", "組織に参加"],
+  "生成 6 位邀请码": ["Create 6-digit invite code", "6桁の招待コードを発行"],
+  "作废邀请码": ["Revoke codes", "コードを無効化"],
+  "复制": ["Copy", "コピー"],
+  "已复制邀请码": ["Invite code copied", "招待コードをコピーしました"],
+  "15 分钟内有效 · 一次性使用 · 输错 5 次自动失效": ["Valid for 15 minutes · single-use · expires after 5 wrong tries", "15分間有効・1回限り・5回失敗で自動失効"],
+  "已作废当前所有未使用的邀请码": ["Revoked all unused invite codes", "未使用の招待コードをすべて無効化しました"],
+  "已成功加入组织": ["Joined organization", "組織に参加しました"],
+  "返回我的设备": ["Back to my devices", "デバイス一覧に戻る"]
 });
 const $ = id => document.getElementById(id);
 try { document.documentElement.dataset.theme = localStorage.getItem('workanywhere-theme') || 'gemini-light'; } catch {}
-async function api(path) {
+async function api(path, body) {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const r = await fetch(path, { signal: controller.signal });
+    const r = await fetch(path, {
+      signal: controller.signal,
+      ...(body !== undefined ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+    });
     if (r.status === 401 || r.redirected) throw new Error(uiText('登录已失效，请返回工作台登录后重新打开'));
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || uiText('加载失败，请稍后重试。'));
@@ -147,6 +162,13 @@ function render(data) {
   document.title = (data.org || uiText('我的组织')) + ' · Work Anywhere';
   $('status').textContent = joined ? '' : uiText('你还没有加入组织');
   $('status').hidden = joined;
+  if ($('backHome') && data.connect_member) {
+    $('backHome').href = '/connect/';
+    $('backHome').textContent = uiText('返回我的设备');
+  }
+  if ($('joinOrgCard')) $('joinOrgCard').hidden = joined;
+  if ($('createInvite')) $('createInvite').hidden = !joined;
+  if ($('revokeInvites')) $('revokeInvites').hidden = !(joined && (data.active_invites > 0 || ($('inviteBox') && !$('inviteBox').hidden)));
   $('members').replaceChildren();
   for (const member of data.members || []) {
     const tag = document.createElement('span');
@@ -235,6 +257,69 @@ async function load(background = false) {
 }
 $('refresh').onclick = () => void load();
 $('teamRefresh').onclick = () => void load();
+if ($('createInvite')) {
+  $('createInvite').onclick = async () => {
+    $('createInvite').disabled = true;
+    try {
+      const res = await api('/api/org/invites', {});
+      $('inviteCode').textContent = res.code;
+      $('inviteMeta').textContent = uiText('15 分钟内有效 · 一次性使用 · 输错 5 次自动失效');
+      $('inviteBox').hidden = false;
+      $('revokeInvites').hidden = false;
+    } catch (e) {
+      $('status').hidden = false;
+      $('status').textContent = e.message;
+    } finally {
+      $('createInvite').disabled = false;
+    }
+  };
+}
+if ($('copyInvite')) {
+  $('copyInvite').onclick = async () => {
+    const code = $('inviteCode').textContent.trim();
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      $('inviteMeta').textContent = uiText('已复制邀请码') + ' · ' + uiText('15 分钟内有效 · 一次性使用 · 输错 5 次自动失效');
+    } catch {}
+  };
+}
+if ($('revokeInvites')) {
+  $('revokeInvites').onclick = async () => {
+    $('revokeInvites').disabled = true;
+    try {
+      await api('/api/org/invites/revoke', {});
+      $('inviteBox').hidden = true;
+      $('inviteCode').textContent = '';
+      $('revokeInvites').hidden = true;
+      $('status').hidden = false;
+      $('status').textContent = uiText('已作废当前所有未使用的邀请码');
+    } catch (e) {
+      $('status').hidden = false;
+      $('status').textContent = e.message;
+    } finally {
+      $('revokeInvites').disabled = false;
+    }
+  };
+}
+if ($('joinOrgForm')) {
+  $('joinOrgForm').onsubmit = async event => {
+    event.preventDefault();
+    const code = $('joinOrgCode').value.trim();
+    $('joinOrgBtn').disabled = true;
+    $('joinOrgStatus').textContent = '';
+    try {
+      await api('/api/org/join', { code });
+      $('joinOrgCode').value = '';
+      $('joinOrgStatus').textContent = uiText('已成功加入组织');
+      await load();
+    } catch (e) {
+      $('joinOrgStatus').textContent = e.message;
+    } finally {
+      $('joinOrgBtn').disabled = false;
+    }
+  };
+}
 void load();
 setInterval(() => void load(true), 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(true); });
