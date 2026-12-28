@@ -41,6 +41,17 @@ class OwnerIdentityTests(unittest.TestCase):
         self.assertEqual(handler.send_json.call_args.args[0], 403)
         handler.session_store.create.assert_not_called()
 
+    def test_nginx_allows_logged_out_sprout_login_exchange(self):
+        site = (Path(__file__).resolve().parents[2] / 'deploy/996.nginx').read_text(encoding='utf-8')
+        lines = {line.strip().split()[2]: line for line in site.splitlines()
+                 if line.strip().startswith('location = /api/auth/') and len(line.strip().split()) > 2}
+        for path in ('/api/auth/sprout-session', '/api/auth/sprout-password'):
+            self.assertIn(path, lines)
+            self.assertNotIn('auth_request', lines[path])
+            self.assertIn('X-WorkAnywhere-User ""', lines[path])
+            self.assertIn('X-WorkAnywhere-Login ""', lines[path])
+        self.assertNotIn('/api/auth/sprout-ticket', lines)
+
 
 if __name__ == '__main__':
     unittest.main()
