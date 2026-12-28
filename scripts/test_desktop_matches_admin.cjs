@@ -269,8 +269,9 @@ const ADMIN_LIVE='ada3b8b';
   // request of 2026-12-08; his page has it too since he took it over). The header is compared by its texts without that
   // button and the 近期会话 list by its id only. His 近期会话 section in the list (4e23f77) is his own now, so it is compared
   // as it is, rows and project names included (until 2026-12-08 it was left out: Jonty had dropped it from ours).
+  // 新建任务 was polished for both workspaces at Jonty's request (2026-12-28): its dialog is compared by id only.
   const known=state=>({...state,header:state.header.filter(e=>!e.startsWith('runningSummary ')).map(e=>e.replace(/ -?\d+,-?\d+,\d+,\d+ /,' ')),
-   dialog:state.dialog.map(d=>d.startsWith('activityDialog ')?'activityDialog':d)});
+   dialog:state.dialog.map(d=>d.startsWith('activityDialog ')?'activityDialog':d.startsWith('newDialog ')?'newDialog':d)});
   for(const [shape,listing] of [['desktop_bridge.py',plain],['multi + desktop_ui',multi]])for(const width of [390,1280]){
    const theirs=await capture(admin,listing(),width),mine=await capture(ours,listing(),width);
    for(const name of Object.keys(theirs)){theirs[name]=known(theirs[name]);mine[name]=known(mine[name])}

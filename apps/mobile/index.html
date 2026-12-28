@@ -1015,6 +1015,38 @@ html[data-theme="classic"]{--running-ink:#1f6847;--running-bg:#e0f0e6;--running-
 :where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #confirmDialog .dialog-actions .secondary:hover,#confirmDialog .dialog-actions .secondary:active,:where(html:not(.cli-mode),html.desktop-multi,body.can-hover) #newDialog .dialog-actions .secondary:hover,#newDialog .dialog-actions .secondary:active{background:transparent;box-shadow:none;transform:none;color:var(--accent)}
 #confirmDialog .dialog-actions .secondary:focus:not(:focus-visible),#newDialog .dialog-actions .secondary:focus:not(:focus-visible){outline:none}
 
+
+/* 新建会话 / 新建任务: one polished dialog shared by the CLI and desktop workspaces. */
+#newDialog{width:min(92vw,480px);padding:24px 24px 20px;border-radius:28px;max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box}
+#newDialog .new-head{display:flex;align-items:center;gap:12px;margin:0 0 18px}
+#newDialog .new-head-icon{flex:none;width:40px;height:40px;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--on-accent-soft)}
+#newDialog .new-head-icon svg{width:20px;height:20px}
+#newDialog .new-head-text{min-width:0}
+#newDialog .new-head h2{margin:0;font-size:19px;line-height:1.3}
+#newDialog .new-subtitle{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:var(--muted)}
+#newDialog .field{margin:14px 0 6px;font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--ink-2)}
+#newDialog .project-field-head{align-items:center}
+#newDialog .project-field-head .field{margin-bottom:6px}
+#newDialog #manageProjects button{padding:6px 0;font-size:12.5px}
+#newDialog .new-select{position:relative;color:var(--muted)}
+#newDialog .new-select:after{content:"";position:absolute;right:16px;top:50%;width:7px;height:7px;margin-top:-6px;border-right:1.8px solid currentColor;border-bottom:1.8px solid currentColor;transform:rotate(45deg);pointer-events:none}
+#newDialog select{appearance:none;-webkit-appearance:none;width:100%;padding:12px 40px 12px 14px;border-radius:14px;border:1px solid var(--line-strong);background:var(--field-bg);font-size:16px;line-height:1.45;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+#newDialog textarea,#newDialog #newTitle{width:100%;padding:12px 14px;border-radius:14px;border:1px solid var(--line-strong);background:var(--field-bg);font-size:16px;line-height:1.45;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+#newDialog textarea{min-height:104px;resize:vertical}
+#newDialog select:hover,#newDialog textarea:hover,#newDialog #newTitle:hover{border-color:var(--muted)}
+#newDialog #newTool{margin:0;padding:3px;border-radius:14px;background:var(--seg-track)}
+#newDialog #newTool button{border-radius:11px;min-height:40px;font-size:13px}
+#newDialog .codex-speed:not(.hidden){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin:14px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);font-size:14px;font-weight:500;color:var(--ink)}
+#newDialog .codex-speed>span{flex:1 1 auto}
+#newDialog .codex-speed input[type="checkbox"]{width:20px;height:20px;margin:0}
+#newDialog .speed-hint{flex-basis:100%;font-size:11.5px;font-weight:400;line-height:1.5;color:var(--muted)}
+#newDialog .dialog-actions{margin-top:20px;padding-top:14px;border-top:1px solid var(--line);gap:8px}
+#newDialog .dialog-actions #newClear{margin-right:auto}
+#newDialog .dialog-actions button{min-height:40px;padding:10px 14px;font-size:13px}
+#newDialog .dialog-actions .secondary{padding:10px 12px}
+#newDialog .dialog-actions .primary{padding:10px 22px;font-size:14px}
+@media(max-width:700px){#newDialog{padding:20px 20px 16px;max-height:90dvh;border-radius:24px}}
+
 /* Form text follows the 15px conversation body. */
 .question-form,.question-form legend,.question-form .question-option,.question-form textarea,.question-form button{font-family:inherit;font-size:15px;line-height:1.45}
 
@@ -2840,7 +2872,7 @@ SOFTWARE.
   <div id="activityItems"></div>
 </dialog>
 <dialog id="sproutVerificationDialog" style="width:min(1200px,96vw);max-width:96vw;height:90dvh;max-height:94dvh;padding:0;border:1px solid var(--line,#ccd9cf);border-radius:16px"><div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px"><strong>Sprout 验证工作台</strong><button id="sproutClose" type="button" aria-label="关闭 Sprout 验证">关闭</button></div><iframe id="sproutVerificationFrame" title="Sprout 方案、验证进展与设备状态" style="display:block;width:100%;height:calc(100% - 58px);border:0"></iframe></dialog>
-<dialog id="newDialog"><h2>新建 Codex 任务</h2><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><div class="project-field-head"><label class="field" for="newProject">项目</label><div id="manageProjects" class="hidden"><button id="createProject" type="button">新建项目</button><button id="addProject" type="button">添加已有项目</button></div></div><select id="newProject"></select><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><select id="newModel"></select></div><label class="codex-speed hidden"><span>Fast 加速</span><input id="newSpeed" type="checkbox"><small class="speed-hint">加快输出，会增加额度消耗；从第一条消息生效。</small></label><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><label class="field hidden" for="newTitle">会话名称</label><input id="newTitle" class="hidden" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="可不填，默认用第一条消息"><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newClear" class="secondary" type="button">清空</button><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
+<dialog id="newDialog"><div class="new-head"><span class="new-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span><div class="new-head-text"><h2>新建 Codex 任务</h2><p id="newSubtitle" class="new-subtitle"></p></div></div><div id="newToolField" class="hidden"><span id="newToolLabel" class="field">工具</span><div id="newTool" class="provider-switch new-tool" role="group" aria-labelledby="newToolLabel"></div></div><div class="project-field-head"><label class="field" for="newProject">项目</label><div id="manageProjects" class="hidden"><button id="createProject" type="button">新建项目</button><button id="addProject" type="button">添加已有项目</button></div></div><div class="new-select"><select id="newProject"></select></div><div id="newModelField" class="hidden"><label class="field" for="newModel">模型</label><div class="new-select"><select id="newModel"></select></div></div><label class="codex-speed hidden"><span>Fast 加速</span><input id="newSpeed" type="checkbox"><small class="speed-hint">加快输出，会增加额度消耗；从第一条消息生效。</small></label><label class="field" for="newTask">任务内容</label><textarea id="newTask" placeholder="描述要 Codex 完成的任务"></textarea><label class="field hidden" for="newTitle">会话名称</label><input id="newTitle" class="hidden" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="可不填，默认用第一条消息"><div id="newError" class="compose-error hidden" role="alert"></div><div class="dialog-actions"><button id="newClear" class="secondary" type="button">清空</button><button id="newCancel" class="secondary" type="button">取消</button><button id="newReview" class="primary" type="button">核对任务</button></div></dialog>
 <dialog id="projectDialog" aria-labelledby="projectTitle">
   <form id="projectForm"><fieldset id="projectFields">
     <h2 id="projectTitle">新建项目</h2>
@@ -3516,6 +3548,8 @@ const uiText = initLanguage({
   "任务内容": ["Task description","タスク内容"],
   "描述要 Codex 完成的任务": ["Describe what you want Codex to do","Codex に依頼する内容を入力"],
   "会话名称": ["Session name","セッション名"],
+  "选择工具和项目，创建一个空白会话": ["Pick a tool and project to create an empty session","ツールとプロジェクトを選んで空のセッションを作成"],
+  "选择项目和模型，描述要执行的任务": ["Pick a project and model, then describe the task","プロジェクトとモデルを選び、タスク内容を入力"],
   "可不填，默认用第一条消息": ["Optional. Defaults to the first message.","任意。省略時は最初のメッセージを使用"],
   "核对任务": ["Review task","タスクを確認"],
   "项目名称": ["Project name","プロジェクト名"],
@@ -6157,7 +6191,7 @@ const uiText = initLanguage({
     updateBrowserTitle();
     if(cliMode()&&!$('shell').classList.contains('chat-open'))$('threadProject').textContent=uiText('从左侧打开一条会话');
     $('projects').setAttribute('aria-label',cliMode()?uiText('项目和会话'):agentName+uiText(' 项目和会话'));
-    $('newDialog').querySelector('h2').textContent=(cliBridge()?uiText('新建会话'):cliMode()?uiText('新建任务'):uiText('新建 ')+agentName+uiText(' 任务'))+(multiMachine()?' · '+machineLabel():'');$('newReview').textContent=cliBridge()?uiText('创建'):cliMode()?uiText('开始执行'):uiText('核对任务');$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode()&&!providerNames[workspaceProvider]);
+    $('newDialog').querySelector('h2').textContent=(cliBridge()?uiText('新建会话'):cliMode()?uiText('新建任务'):uiText('新建 ')+agentName+uiText(' 任务'))+(multiMachine()?' · '+machineLabel():'');$('newReview').textContent=cliBridge()?uiText('创建'):cliMode()?uiText('开始执行'):uiText('核对任务');$('newSubtitle').textContent=cliBridge()?uiText('选择工具和项目，创建一个空白会话'):uiText('选择项目和模型，描述要执行的任务');$('newToolField').classList.toggle('hidden',!cliMode());$('newModelField').classList.toggle('hidden',!cliMode()&&!providerNames[workspaceProvider]);
     $('confirmDialog').querySelector('h2').textContent=uiText('确认发送给 ')+agentName;
     $('newTask').placeholder=cliMode()?uiText('描述要完成的任务'):uiText.format('描述要 {agentName} 完成的任务',{agentName});
     for(const id of ['newTask','newTitle'])for(const node of [$(id),...$(id).labels])node.classList.toggle('hidden',(id==='newTitle')!==cliBridge());
