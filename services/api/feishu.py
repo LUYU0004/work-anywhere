@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -54,6 +55,21 @@ MAX_DOC_CHARS = 48000
 MAX_CLI_CMD_LEN = 1200
 MAX_MESSAGE_LEN = 12000
 BG_FLOW_TIMEOUT = 600
+
+
+def _user_dir_name(user: str) -> str:
+    """Map any workspace username to a safe, collision-free directory name."""
+    if not isinstance(user, str) or not user or len(user) > 256 or "\x00" in user:
+        raise ValueError("无效的用户名")
+    try:
+        user.encode("utf-8")
+    except UnicodeError:
+        raise ValueError("无效的用户名") from None
+    if user in (".", ".."):
+        raise ValueError("无效的用户名")
+    if USER_RE.fullmatch(user):
+        return user
+    return "~" + hashlib.sha256(user.encode("utf-8")).hexdigest()[:32]
 
 
 def _now() -> float:
@@ -205,9 +221,7 @@ class FeishuService:
         self._version_cache: tuple[float, bool, str] | None = None
 
     def _user_root(self, user: str) -> Path:
-        if not isinstance(user, str) or not USER_RE.fullmatch(user):
-            raise ValueError("无效的用户名")
-        root = self.base_dir / user
+        root = self.base_dir / _user_dir_name(user)
         for sub in ("home", "xdg-config", "xdg-data", "xdg-cache", "config"):
             p = root / sub
             p.mkdir(parents=True, exist_ok=True)
@@ -973,6 +987,13 @@ class FeishuMixin:
     def feishu_get(self, path: str, query: dict[str, list[str]]) -> bool:
         if not path.startswith("/api/feishu"):
             return False
+        try:
+            return self._feishu_get(path, query)
+        except (OSError, ValueError, TypeError):
+            self.send_json(503, {"error": "飞书服务暂时不可用"})
+            return True
+
+    def _feishu_get(self, path: str, query: dict[str, list[str]]) -> bool:
         me = self.workspace()[0]
         svc = self.feishu_service
         if path == "/api/feishu/status":
@@ -1023,6 +1044,13 @@ class FeishuMixin:
     def feishu_post(self, path: str) -> bool:
         if not path.startswith("/api/feishu"):
             return False
+        try:
+            return self._feishu_post(path)
+        except (OSError, ValueError, TypeError):
+            self.send_json(503, {"error": "飞书服务暂时不可用"})
+            return True
+
+    def _feishu_post(self, path: str) -> bool:
         body = self._feishu_post_json()
         if body is None:
             return True
