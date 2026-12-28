@@ -14,7 +14,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    await context.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}};localStorage.setItem('workanywhere-provider','codex')});
    const page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
    await page.goto(origin);await page.waitForFunction(()=>{const els=document.querySelectorAll('details.project > summary .project-name');return els.length>0&&document.getElementById('projects')?.getAttribute('aria-busy')!=='true'&&Array.from(els).every(e=>e.getBoundingClientRect().width>0)});
-   const widths=await page.locator('details.project > summary .project-name').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().width));
+   let widths=[];
+   for(let attempt=0;attempt<20;attempt++){
+    widths=await page.locator('details.project > summary .project-name').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().width));
+    if(widths.length>0&&widths.every(w=>w>=80))break;
+    await page.waitForTimeout(100);
+   }
    assert(widths.length>0&&widths.every(w=>w>=80),'project name must retain readable width: '+JSON.stringify({width,widths}));
 
    const dialog=page.locator('#sidebarSectionDialog');

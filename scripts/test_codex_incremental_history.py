@@ -113,6 +113,17 @@ class CodexIncrementalTests(unittest.TestCase):
         replacement.replace(self.path)
         self.assertEqual(self.check()[0]['text'], 'new inode')
 
+    def test_same_size_rewrite_with_repeated_stat_signature_is_noticed(self):
+        self.append(encoded(row('event_msg', 'user_message', message='first')))
+        self.check()
+        frozen = self.path.stat()
+        real_stat = Path.stat
+        def stat(path, *args, **kwargs):
+            return frozen if path == self.path else real_stat(path, *args, **kwargs)
+        with patch.object(Path, 'stat', stat):
+            self.path.write_bytes(encoded(row('event_msg', 'user_message', message='other')))
+            self.assertEqual(self.check()[0]['text'], 'other')
+
     def test_concurrent_readers_parse_an_append_once(self):
         self.append(encoded(row('event_msg', 'user_message', message='first')))
         self.check()

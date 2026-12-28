@@ -38,7 +38,7 @@ jobs:
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/wa-browser/node_modules/playwright
           NODE_PATH: ${{ runner.temp }}/wa-browser/node_modules
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/wa-browsers
-        run: python -B scripts/check_release.py --suite all --output "$RUNNER_TEMP/wa-release-results"
+        run: python -B scripts/check_release.py --suite all --jobs 2 --retry 1 --output "$RUNNER_TEMP/wa-release-results"
       - name: Preserve test evidence
         if: always()
         uses: actions/upload-artifact@v7

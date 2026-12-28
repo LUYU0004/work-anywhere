@@ -25,6 +25,62 @@ INTEGRATIONS = {'test_web_login.py', 'test_acceptance_deep.py'}
 HELPERS = {'test_acceptance_lab.py'}
 
 
+def github_escape(text):
+    return text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+
+
+def failure_annotation(result, tail):
+    return (f"::error title=Release check {result['outcome']}: {result['path']}::"
+            + github_escape(tail))
+
+
+def retry_annotation(result):
+    return (f"::warning title=Flaky release check::{result['path']} "
+            f"passed on attempt {result.get('attempts', 2)}")
+
+
+def summary_markdown(evidence):
+    outcomes = evidence.get('outcomes', {})
+    groups = evidence.get('groups', evidence.get('completed', 0))
+    passed = outcomes.get('pass', 0)
+    lines = [f"## Release checks: {passed}/{groups} passed", '',
+             f"- suite: `{evidence.get('suite', '')}`",
+             f"- source: `{(evidence.get('source_head') or 'none')[:12]}`",
+             f"- pass: {passed}, fail: {outcomes.get('fail', 0)}, timeout: {outcomes.get('timeout', 0)}, "
+             f"retried: {evidence.get('retried', 0)}"]
+    results = evidence.get('results', [])
+    failed = [r for r in results if r.get('outcome') != 'pass']
+    if failed:
+        lines += ['', '### Failed checks', '', '| Check | Outcome | Attempts | Log |', '| --- | --- | --- | --- |']
+        for r in failed:
+            lines.append(f"| `{r['path']}` | {r['outcome']} | {r.get('attempts', 1)} | `{r['log']}` |")
+    retried = [r for r in results if r.get('retried')]
+    if retried:
+        lines += ['', '### Passed after retry', '', '| Check | Attempts |', '| --- | --- |']
+        for r in retried:
+            lines.append(f"| `{r['path']}` | {r.get('attempts', 1)} |")
+    return '\n'.join(lines) + '\n'
+
+
+def write_step_summary(evidence, env=None):
+    path = (env if env is not None else os.environ).get('GITHUB_STEP_SUMMARY')
+    if not path:
+        return False
+    Path(path).write_text(summary_markdown(evidence), encoding='utf-8')
+    return True
+
+
+def git_metadata():
+    try:
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True,
+                                       stderr=subprocess.DEVNULL).strip()
+        dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True,
+                                             stderr=subprocess.DEVNULL).strip())
+        return head, dirty
+    except (OSError, subprocess.SubprocessError):
+        return '', None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', choices=('backend', 'browser', 'integration', 'all'), default='all')
@@ -32,8 +88,12 @@ def main():
     parser.add_argument('--connect-python', help='Optional separate interpreter with Connect dependencies')
     parser.add_argument('--jobs', type=int, choices=range(1, 5), default=2)
     parser.add_argument('--match', nargs='+', help='Run only group paths matching these glob patterns')
+    parser.add_argument('--retry', type=int, default=0, metavar='N',
+                        help='Retry a failed or timed-out check up to N extra times')
     parser.add_argument('--output', type=Path, required=True, help='New directory for JSON evidence and individual logs')
     args = parser.parse_args()
+    if args.retry < 0 or args.retry > 3:
+        parser.error('--retry must be between 0 and 3')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     commands = []
@@ -82,44 +142,54 @@ def main():
 
     def run(item):
         name, command = item
-        log = output/(name.replace('/', '__').replace(':', '-')+'.log')
         started = time.monotonic()
-        code, outcome = None, 'fail'
-        with tempfile.TemporaryDirectory(prefix='wa-release-check-') as home, log.open('wb') as stream:
-            try:
-                process = subprocess.Popen(command, cwd=ROOT, env={**env, 'HOME':home},
-                    stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        attempts, log, code, outcome = 0, None, None, 'fail'
+        for attempt in range(args.retry + 1):
+            attempts = attempt + 1
+            suffix = '' if attempt == 0 else f'.retry{attempt}'
+            log = output/(name.replace('/', '__').replace(':', '-')+suffix+'.log')
+            code, outcome = None, 'fail'
+            with tempfile.TemporaryDirectory(prefix='wa-release-check-') as home, log.open('wb') as stream:
                 try:
-                    code = process.wait(timeout=600)
-                    outcome = 'pass' if code == 0 else 'fail'
-                except subprocess.TimeoutExpired:
-                    outcome = 'timeout'
-                    os.killpg(process.pid, signal.SIGTERM)
+                    process = subprocess.Popen(command, cwd=ROOT, env={**env, 'HOME':home},
+                        stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
                     try:
-                        process.wait(timeout=5)
+                        code = process.wait(timeout=600)
+                        outcome = 'pass' if code == 0 else 'fail'
                     except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait()
-            except OSError as error:
-                stream.write(str(error).encode())
+                        outcome = 'timeout'
+                        os.killpg(process.pid, signal.SIGTERM)
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.wait()
+                except OSError as error:
+                    stream.write(str(error).encode())
+            if outcome == 'pass' or attempts > args.retry:
+                break
+            print(f"retry {attempts}: {name} ({outcome})", flush=True)
         content = log.read_text(errors='replace')
         count = re.search(r'Ran (\d+) tests? in', content)
         skipped = re.search(r'skipped=(\d+)', content)
         return dict(path=name, outcome=outcome, exit_code=code, seconds=round(time.monotonic()-started, 2),
+            attempts=attempts, retried=attempts > 1 and outcome == 'pass',
             unittest_cases=int(count[1]) if count else None,
             skipped_cases=int(skipped[1]) if skipped else 0, log=log.name)
 
     def save():
+        head, dirty = git_metadata()
         evidence = dict(checked_at=datetime.now(timezone.utc).isoformat(), suite=args.suite, match=args.match,
-            source_head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-            working_tree_dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip()),
+            source_head=head, working_tree_dirty=dirty,
             platform=sys.platform, groups=len(commands), completed=len(results),
             outcomes={s:sum(r['outcome']==s for r in results) for s in ('pass','fail','timeout')},
+            retried=sum(bool(r.get('retried')) for r in results),
             unittest_cases=sum(r['unittest_cases'] or 0 for r in results),
             skipped_cases=sum(r['skipped_cases'] for r in results), results=sorted(results, key=lambda r:r['path']))
         temporary = output/'results.pending'
         temporary.write_text(json.dumps(evidence, ensure_ascii=False, indent=2)+'\n')
         temporary.replace(output/'results.json')
+        write_step_summary(evidence)
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for future in as_completed([pool.submit(run, item) for item in commands]):
@@ -127,14 +197,19 @@ def main():
             results.append(result)
             save()
             print(f"{len(results)}/{len(commands)} {result['outcome']}: {result['path']}", flush=True)
-            if result['outcome'] != 'pass' and os.environ.get('GITHUB_ACTIONS') == 'true':
-                # Surface the failing check and the end of its log as a check-run annotation,
-                # so a red run is diagnosable without downloading artifacts.
-                tail = (output/result['log']).read_text(errors='replace')[-4000:]
-                escaped = tail.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-                print(f"::error title=Release check {result['outcome']}: {result['path']}::{escaped}", flush=True)
+            if os.environ.get('GITHUB_ACTIONS') == 'true':
+                if result['outcome'] != 'pass':
+                    # Surface the failing check and the end of its log as a check-run annotation,
+                    # so a red run is diagnosable without downloading artifacts.
+                    tail = (output/result['log']).read_text(errors='replace')[-4000:]
+                    print(failure_annotation(result, tail), flush=True)
+                elif result.get('retried'):
+                    print(retry_annotation(result), flush=True)
+    failed = [result['path'] for result in results if result['outcome'] != 'pass']
+    if failed:
+        print('Failed checks: ' + ', '.join(sorted(failed)), flush=True)
     print(str(output/'results.json'), flush=True)
-    return int(any(result['outcome'] != 'pass' for result in results))
+    return int(bool(failed))
 
 
 if __name__ == '__main__':

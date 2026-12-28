@@ -3,23 +3,27 @@
 在普通 Linux 用户的干净工作区运行，避免 root 导致个人安装与 Connect 用例跳过。依赖包括 Python 3.10+、Node.js、Chromium/Playwright，以及用于 Nginx 集成的 Docker 与 openssl。Python 必须提供 sqlite3、ssl、zlib；在测试虚拟环境运行 `python3 -m pip install -r scripts/requirements-release.txt` 安装与本次检查对应的 Python 依赖。已有环境可通过 `--python` 和 `--connect-python` 分别指定后端与 Connect 解释器。
 
 ```sh
-# 本地一键 verify：自动探测 Playwright 与 Connect 虚拟环境
+# 本地一键 verify：自动探测 Playwright、Chromium、Connect 虚拟环境并预检依赖
 scripts/verify.sh
 
 # 或直接调用
 python3 scripts/check_release.py --suite all --output /tmp/wa-release-check-new
 ```
 
+`scripts/verify.sh` 按 suite 预检依赖（`browser`/`all` 需要 Node、Playwright 与 Chromium；`integration`/`all` 需要 Docker 与 openssl；非 `browser` 需要带 Connect 依赖的 Python），缺失时直接报错并给出安装命令。可用环境变量调整：`VERIFY_SUITE`、`VERIFY_JOBS`、`VERIFY_RETRY`（默认 1，与 CI 一致；设为 0 可关闭重试）、`VERIFY_OUTPUT`、`VERIFY_CONNECT_PYTHON`。
+
 输出目录必须尚不存在，避免混入上次结果。Playwright 不在标准查找路径时设置 `PLAYWRIGHT_MODULE` 与 `NODE_PATH`；已安装的 Chromium 可通过 `CHROME_PATH` 指定。脚本为每组创建临时 HOME，移除生产配置与原生模型调用的环境开关，只运行本地测试。不要向测试环境提供真实模型或邮件凭据。
 
 定向复验可加 `--match 'scripts/test_connect.py'` 或其他带引号的路径通配符。结果会记录筛选条件；筛选后的通过不能替代 `--suite all` 的完整检查。
+
+`check_release.py` 支持 `--retry N`：失败或超时的检查会换新的临时 HOME 重跑，最多 N 次；结果记录 `attempts` 与 `retried`，重试后通过的检查在摘要中列为 `Passed after retry`。CI 使用 `--retry 1` 吸收慢机器上的偶发超时。GitHub Actions 中，最终失败的检查会输出 `::error` annotation（含日志末尾 4000 字符），重试后通过的检查输出 `::warning`；每次更新同时写入 `$GITHUB_STEP_SUMMARY` 摘要（通过/失败统计、失败项、重试项），因此不必下载 artifact 就能看到失败原因。
 
 可用范围：
 
 | suite | 内容 |
 |---|---|
 | `backend` | scripts、API、runner 中可直接运行的 Python 测试，Connect 可选 UI 不运行 |
-| `browser` | 固定 22 组关键浏览器回归：发送、队列、草稿、会话同步、分屏、预览、设备切换与设置等 |
+| `browser` | 固定 27 组关键浏览器回归：发送、队列、草稿、会话同步、分屏、预览、设备切换与设置等 |
 | `integration` | 真实 Nginx 登录/公开更新入口，隔离验收实验室，以及 4 组 Connect 浏览器流程 |
 | `all` | 上述组合；Connect 的后端和 UI 在同一次隔离测试中运行 |
 

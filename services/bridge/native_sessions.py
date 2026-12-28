@@ -1103,7 +1103,10 @@ def _claude_history(key, path):
     with state.lock:
         stat = path.stat()
         stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        if state.stamp != stamp:
+        # Same-size rewrites can repeat the stat signature on coarse-timestamp
+        # filesystems; an open handle also verifies the retained prefix.
+        rewritten = state.handle is not None and state.resume(path) is None
+        if state.stamp != stamp or rewritten:
             try:
                 end = _claude_update(state, path, stat)
             except BaseException:
@@ -1636,7 +1639,10 @@ def _codex_history(key, path, session_id):
     with state.lock:
         stat = path.stat()
         stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        if state.stamp != stamp:
+        # A same-size rewrite can keep the whole stat signature on filesystems with
+        # coarse timestamps, so an open handle also verifies the retained prefix.
+        rewritten = state.handle is not None and not state.resume(path)
+        if state.stamp != stamp or rewritten:
             try:
                 _codex_update(state, path, stat)
             except BaseException:

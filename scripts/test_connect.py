@@ -468,7 +468,14 @@ print(json.dumps(dict(type='result',result='done',is_error=False)),flush=True)
             db.execute('UPDATE tickets SET id=? WHERE id=?', ('-'+ticket[1:], ticket))
         ticket = '-'+ticket[1:]
         def cli(op):
-            return subprocess.run([program,op],env=env,cwd=project,timeout=10,check=True,capture_output=True)
+            result = subprocess.run([program,op],env=env,cwd=project,timeout=10,capture_output=True)
+            if result.returncode:
+                log = data/'service.log'
+                tail = log.read_text(errors='replace')[-800:] if log.exists() else ''
+                raise AssertionError(f'workanywhere-connect {op} failed ({result.returncode}): '
+                    + result.stdout.decode(errors='replace')[-400:] + ' '
+                    + result.stderr.decode(errors='replace')[-600:] + ' ' + tail)
+            return result
         def clean():
             if program.exists():
                 cli('uninstall')
@@ -501,7 +508,32 @@ print(json.dumps(dict(type='result',result='done',is_error=False)),flush=True)
             try:
                 wait_for(online, 35)
             except AssertionError:
-                self.fail(str(cli('status').stdout.decode())+' '+(data/'service.log').read_text()[-400:])
+                details = [str(cli('status').stdout.decode()),
+                           (data/'service.log').read_text(errors='replace')[-1200:]]
+                try:
+                    record = json.loads((data/'device.json').read_text())
+                    headers = {'Authorization': 'Bearer ' + (record.get('relay_key') or record['key']),
+                               'X-Agents': 'claude', 'X-WA-Platform': 'Linux', 'X-WA-Version': '0000.0.0.0'}
+                    if 'e2ee' in record:
+                        headers['X-WA-E2EE'] = '1'
+                    from websockets.sync.client import connect as ws_connect
+                    with ws_connect(record['server'].replace('http', 'ws', 1)+'/link/socket',
+                                    additional_headers=headers, proxy=None, open_timeout=5,
+                                    max_size=1024*1024):
+                        details.append('direct websocket handshake: ok')
+                except Exception as error:
+                    details.append('direct websocket handshake: '+type(error).__name__+' '+str(error)[:200])
+                try:
+                    processes = subprocess.run(['ps','-eo','pid,ppid,stat,etime,args'],
+                                               capture_output=True, text=True, timeout=5).stdout
+                    details.extend(line for line in processes.splitlines() if str(home) in line)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                try:
+                    details.append('updates: '+(data/'updates/status.json').read_text()[-400:])
+                except OSError:
+                    pass
+                self.fail('\n'.join(details))
         wait_online()
         if encrypted:
             from connect_e2ee_checks import check_transport

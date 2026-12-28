@@ -1879,6 +1879,17 @@ print(json.dumps({'peak': peak}))
                 self.assertMatchesFullRead()
             self.path.write_bytes(data)
 
+    def test_same_size_rewrite_with_repeated_stat_signature_is_noticed(self):
+        self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question')))
+        self.assertMatchesFullRead()
+        frozen = self.path.stat()
+        real_stat = Path.stat
+        def stat(path, *args, **kwargs):
+            return frozen if path == self.path else real_stat(path, *args, **kwargs)
+        with patch.object(Path, 'stat', stat):
+            self.path.write_bytes(jsonl(claude_row('u2', None, 'user', 'Question')))
+            self.assertEqual([m['id'] for m in self.assertMatchesFullRead()], ['u2'])
+
     def test_rewrite_that_keeps_the_bytes_before_the_offset_is_still_noticed(self):
         second = claude_row('a1', 'u1', text='Answer ' * 20)
         self.path.write_bytes(jsonl(claude_row('u1', None, 'user', 'Question'), second))

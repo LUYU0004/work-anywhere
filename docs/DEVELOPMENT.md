@@ -104,10 +104,10 @@ python3 scripts/check_release.py --suite integration --jobs 4 --output /tmp/wa-i
 python3 scripts/check_release.py --suite all         --jobs 4 --output /tmp/wa-all-$(date +%s)
 ```
 
-提交前至少跑相关测试；准备推送或合并前运行 `scripts/verify.sh`（可用 `VERIFY_SUITE=backend` 等方式缩小范围，但推送前应以完整 `all` 为准）。GitHub Actions 的 `Release checks` 是最终闸门，不要因为一次失败就删除 workflow。
+提交前至少跑相关测试；准备推送或合并前运行 `scripts/verify.sh`（可用 `VERIFY_SUITE=backend` 等方式缩小范围，但推送前应以完整 `all` 为准）。`verify.sh` 会预检当前 suite 所需依赖（Playwright/Chromium、Connect 虚拟环境、Docker/openssl），缺失时给出安装命令；支持 `VERIFY_JOBS`、`VERIFY_RETRY`、`VERIFY_OUTPUT`、`VERIFY_CONNECT_PYTHON`。`check_release.py --retry N` 会对失败检查重跑最多 N 次并记录 `attempts`/`retried`（CI 使用 `--retry 1`）。GitHub Actions 的 `Release checks` 是最终闸门，不要因为一次失败就删除 workflow；CI 失败时会通过 check-run annotation 和 step summary 直接列出失败检查与日志尾部。
 
 - `backend`：`scripts/`、`services/api/`、`services/runner/` 下可独立运行的 Python 测试。
-- `browser`：`scripts/check_release.py` 中 `BROWSERS` 列表的 26 个关键浏览器回归（发送、队列、草稿、同步、分屏、预览、设置等）。完整 JS 测试多于这 26 个，其余脚本按需单独跑。
+- `browser`：`scripts/check_release.py` 中 `BROWSERS` 列表的 27 个关键浏览器回归（发送、队列、草稿、同步、分屏、预览、设置等）。完整 JS 测试多于这 27 个，其余脚本按需单独跑。
 - `integration`：真实 Nginx 容器登录、验收实验室、Connect 浏览器流程（需要 Docker 与 openssl）。
 - `--match 'scripts/test_claude_bridge.py'` 可定向复验；筛选后的通过不能代替全量检查。
 - 输出目录必须是新目录；结果在 `results.json` 与各日志中。CI 在 `.github/workflows/release-checks.yml`，PR 与 main 推送时运行同一入口。
