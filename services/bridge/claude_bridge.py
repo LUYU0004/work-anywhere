@@ -4800,8 +4800,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(403, {'error': 'Forbidden'})
-        if self.encryption_request():
-            return
+        try:
+            with UPDATES.writer():
+                if self.encryption_request():
+                    return
+        except release_control.UpdateError as error:
+            return self.send_json(503, {'error': str(error)})
         if urlsplit(self.path).path == '/updates':
             return UPDATES.handle(self, post=True)
         if self.path.startswith('/relay/'):
