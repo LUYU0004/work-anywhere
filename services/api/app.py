@@ -2013,11 +2013,11 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
             if m_err:
                 return self.send_json(*m_err)
             tid = delete_match[1]
+            if not m_chk.get('shared_share') and tid in self.team_store.host_hidden_thread_ids(self.workspace()[0], m_chk['id']):
+                return self.send_json(403, {'error': '无权删除此会话'})
             denied = self._check_shared_thread(m_chk, tid)
             if denied:
                 return self.send_json(*denied)
-            if not m_chk.get('shared_share') and tid in self.team_store.host_hidden_thread_ids(self.workspace()[0], m_chk['id']):
-                return self.send_json(403, {'error': '无权删除此会话'})
             try:
                 length = int(self.headers.get('Content-Length', '0'))
                 if not 1 <= length <= 4096 or json.loads(self.rfile.read(length)) != {}:
