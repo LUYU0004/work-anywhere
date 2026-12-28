@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -1910,6 +1911,8 @@ for line in sys.stdin:
                     worker = self._run_in_thread(job)
                     try:
                         self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+                        out.put({'type':'user','isReplay':True,'uuid':str(uuid.UUID(job['id'])),
+                                 'message':{'role':'user','content':'start background work'}})
                         out.put({'type':'system','subtype':'background_tasks_changed','tasks':[{'task_id':'bg1'},{'task_id':'bg2'}]})
                         out.put({'type':'result','result':'launched','is_error':False})
                         out.put({'type':'system','subtype':'task_notification','task_id':'bg1','status':'completed'})
@@ -1920,6 +1923,8 @@ for line in sys.stdin:
                         result = self.submit(tid, text='change the background task', mode='insert')
                         self.assertEqual((result['status'], result['job_id']), ('steered', job['id']))
                         self.assertEqual(process.written[-1]['message']['content'], 'change the background task')
+                        out.put({'type':'user','isReplay':True,'uuid':result['message_id'],
+                                 'message':{'role':'user','content':'change the background task'}})
                         out.put({'type':'result','result':'received change','is_error':False})
                         out.put({'type':'system','subtype':'background_tasks_changed','tasks':[]})
                         if not silent:
@@ -1936,6 +1941,133 @@ for line in sys.stdin:
                         worker.join(3)
                 self.assertEqual(job['status'], 'completed')
 
+    def test_claude_result_with_a_pending_insert_keeps_input_open_for_the_next_turn(self):
+        # A message written just as a turn ends is run by Claude as the next turn. Closing stdin on the result
+        # would leave that turn with no way in, and every later 直接插入 would fail.
+        b = self.bridge
+        tid = self.submit(text='watch things')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        prompt_uuid = str(uuid.UUID(job['id']))
+        with patch.object(b.subprocess, 'Popen', return_value=process):
+            worker = self._run_in_thread(job)
+            try:
+                self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+                out.put({'type': 'user', 'isReplay': True, 'uuid': prompt_uuid,
+                         'message': {'role': 'user', 'content': 'watch things'}})
+                out.put({'type': 'system', 'subtype': 'init'})
+                out.put({'type': 'system', 'subtype': 'status', 'status': 'requesting'})
+                steered = self.submit(tid, text='also check Codex', mode='insert')
+                self.assertEqual(steered['status'], 'steered')
+                out.put({'type': 'result', 'result': 'first answer', 'is_error': False})
+                barrier = threading.Event()
+                out.put(barrier)
+                self.assertTrue(barrier.wait(2))
+                self.assertFalse(process.closed, 'a message written before the result is still due as the next turn')
+                # Claude repeats the message when its next turn takes it, runs it, then ends.
+                out.put({'type': 'user', 'isReplay': True, 'uuid': steered['message_id'],
+                         'message': {'role': 'user', 'content': 'also check Codex'}})
+                out.put({'type': 'system', 'subtype': 'init'})
+                out.put({'type': 'system', 'subtype': 'status', 'status': 'requesting'})
+                out.put({'type': 'result', 'result': 'second answer', 'is_error': False})
+                self._wait_for(lambda: process.closed, 'input stayed open after the queued turn ended')
+            finally:
+                out.put(None)
+                worker.join(3)
+        self.assertEqual(job['status'], 'completed')
+
+    def test_claude_result_before_the_prompt_is_taken_keeps_input_open(self):
+        # A queued notification can run as a turn of its own before the prompt; its result must not close stdin.
+        b = self.bridge
+        tid = self.submit(text='the prompt')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        prompt_uuid = str(uuid.UUID(job['id']))
+        with patch.object(b.subprocess, 'Popen', return_value=process):
+            worker = self._run_in_thread(job)
+            try:
+                self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+                self.assertEqual(process.written, [{'type': 'user', 'message': {'role': 'user', 'content': 'the prompt'},
+                                                    'uuid': prompt_uuid}])
+                out.put({'type': 'result', 'result': 'notification handled', 'is_error': False})
+                barrier = threading.Event()
+                out.put(barrier)
+                self.assertTrue(barrier.wait(2))
+                self.assertFalse(process.closed, 'the prompt has not been taken yet')
+                out.put({'type': 'user', 'isReplay': True, 'uuid': prompt_uuid,
+                         'message': {'role': 'user', 'content': 'the prompt'}})
+                out.put({'type': 'system', 'subtype': 'status', 'status': 'requesting'})
+                out.put({'type': 'result', 'result': 'done', 'is_error': False})
+                self._wait_for(lambda: process.closed, 'input stayed open after the prompt turn ended')
+            finally:
+                out.put(None)
+                worker.join(3)
+        self.assertEqual(job['status'], 'completed')
+
+    def test_claude_error_result_with_background_tasks_keeps_input_open(self):
+        # A transient failed turn must not strand the process: background tasks still wake it for more turns.
+        b = self.bridge
+        tid = self.submit(text='start background work')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b, 'CLAUDE_BACKGROUND_IDLE_WAIT', 1.0):
+            worker = self._run_in_thread(job)
+            try:
+                self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+                out.put({'type': 'user', 'isReplay': True, 'uuid': str(uuid.UUID(job['id'])),
+                         'message': {'role': 'user', 'content': 'start background work'}})
+                out.put({'type': 'system', 'subtype': 'background_tasks_changed', 'tasks': [{'task_id': 'bg1'}]})
+                out.put({'type': 'result', 'result': 'error', 'is_error': True})
+                barrier = threading.Event()
+                out.put(barrier)
+                self.assertTrue(barrier.wait(2))
+                self.assertFalse(process.closed, 'background tasks are still alive')
+                steered = self.submit(tid, text='what happened?', mode='insert')
+                self.assertEqual(steered['status'], 'steered')
+                # The notification starts a new turn, takes the inserted message, and ends normally.
+                out.put({'type': 'user', 'isReplay': True, 'uuid': steered['message_id'],
+                         'message': {'role': 'user', 'content': 'what happened?'}})
+                out.put({'type': 'system', 'subtype': 'task_notification', 'task_id': 'bg1', 'status': 'completed'})
+                out.put({'type': 'system', 'subtype': 'status', 'status': 'requesting'})
+                out.put({'type': 'result', 'result': 'background done', 'is_error': False})
+                self._wait_for(lambda: process.closed, 'input stayed open after the last turn')
+            finally:
+                out.put(None)
+                worker.join(3)
+        self.assertEqual(job['status'], 'completed')
+
+    def test_claude_idle_close_waits_for_quiet_and_any_event_restarts_it(self):
+        b = self.bridge
+        tid = self.submit(text='watch')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        with patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b, 'CLAUDE_BACKGROUND_IDLE_WAIT', 0.4):
+            worker = self._run_in_thread(job)
+            try:
+                self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+                out.put({'type': 'user', 'isReplay': True, 'uuid': str(uuid.UUID(job['id'])),
+                         'message': {'role': 'user', 'content': 'watch'}})
+                out.put({'type': 'system', 'subtype': 'background_tasks_changed', 'tasks': [{'task_id': 'bg1'}]})
+                out.put({'type': 'result', 'result': 'ok', 'is_error': False})
+                out.put({'type': 'system', 'subtype': 'task_notification', 'task_id': 'bg1', 'status': 'completed'})
+                barrier = threading.Event()
+                out.put(barrier)
+                self.assertTrue(barrier.wait(2))
+                self.assertFalse(process.closed)
+                time.sleep(0.25)
+                out.put({'type': 'system', 'subtype': 'init'})  # an event, but not a turn: Claude is awake
+                time.sleep(0.25)
+                self.assertFalse(process.closed, 'an event restarted the quiet period')
+                self._wait_for(lambda: process.closed, 'input stayed open after the quiet period')
+            finally:
+                out.put(None)
+                worker.join(3)
+        self.assertEqual(job['status'], 'completed')
+
     def test_a_message_sent_while_claude_works_goes_into_its_turn(self):
         b = self.bridge
         tid = self.submit(text='Run sleep 4 three times')['thread_id']
@@ -1951,7 +2083,10 @@ for line in sys.stdin:
             command = run.call_args.args[0]
             self.assertEqual(command[command.index('--input-format') + 1], 'stream-json')
             self.assertIn('--replay-user-messages', command)
-            self.assertEqual(process.written, [{'type': 'user', 'message': {'role': 'user', 'content': 'Run sleep 4 three times'}}])
+            self.assertEqual(process.written, [{'type': 'user', 'message': {'role': 'user', 'content': 'Run sleep 4 three times'},
+                                                'uuid': str(uuid.UUID(job['id']))}])
+            out.put({'type': 'user', 'isReplay': True, 'uuid': str(uuid.UUID(job['id'])),
+                     'message': {'role': 'user', 'content': 'Run sleep 4 three times'}})
             out.put({'type': 'system', 'subtype': 'init'})
             out.put({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'sleep 4'}}]}})
             steered = self.submit(tid, text='Also say BANANA', mode='steer')
@@ -3844,7 +3979,8 @@ for line in sys.stdin:
             return {'type': 'control_request', 'request_id': f'req-{n}', 'request': {'subtype': 'can_use_tool', 'tool_name': tool, 'input': tool_input}}
         def replies(msg):
             if msg.get('type') == 'user':
-                return [{'type': 'system', 'subtype': 'init'}, ask(1, 'Bash', {'command': 'touch y.txt', 'description': 'make y'})]
+                return [{'type': 'user', 'isReplay': True, 'uuid': msg.get('uuid'), 'message': {'content': msg['message']['content']}},
+                        {'type': 'system', 'subtype': 'init'}, ask(1, 'Bash', {'command': 'touch y.txt', 'description': 'make y'})]
             if msg.get('type') == 'control_response':
                 rid = msg['response']['request_id']
                 if rid == 'req-1':  # allowed for the session: the next Bash call does not ask the page
@@ -3930,9 +4066,11 @@ for line in sys.stdin:
         with b.LOCK:
             new = b.submit(None, {'text': 'go', 'confirmed': True, 'permission': 'ask'})
         tid = new['thread_id']
+        prompt_uuid = str(uuid.UUID(new['job_id']))
         def replies(msg):
-            if msg.get('type') == 'user' and not msg.get('uuid'):
-                return [{'type': 'system', 'subtype': 'init'}]
+            if msg.get('type') == 'user' and msg.get('uuid') == prompt_uuid:
+                return [{'type': 'user', 'isReplay': True, 'uuid': prompt_uuid, 'message': {'content': msg['message']['content']}},
+                        {'type': 'system', 'subtype': 'init'}]
             if msg.get('type') == 'user':
                 return [{'type': 'user', 'isReplay': True, 'uuid': msg['uuid'], 'message': {'content': msg['message']['content']}},
                         {'type': 'result', 'is_error': False, 'result': 'first'},
@@ -3997,7 +4135,8 @@ for line in sys.stdin:
         tid = new['thread_id']
         def replies(msg):
             if msg.get('type') == 'user':
-                return [self._ask('r1', 'Bash', {'command': 'sleep 100'}), {'type': 'control_cancel_request', 'request_id': 'r1'},
+                return [{'type': 'user', 'isReplay': True, 'uuid': msg.get('uuid'), 'message': {'content': msg['message']['content']}},
+                        self._ask('r1', 'Bash', {'command': 'sleep 100'}), {'type': 'control_cancel_request', 'request_id': 'r1'},
                         self._ask('r2', 'Write', {'file_path': '/tmp/x', 'content': 'x'})]
             if msg.get('type') == 'control_response':
                 return [{'type': 'result', 'is_error': False, 'result': 'done'}]
@@ -4025,7 +4164,8 @@ for line in sys.stdin:
         def replies(msg):
             if msg.get('type') == 'user':
                 # Calls made side by side (or by subagents) ask at once.
-                return [self._ask('r1', 'Bash', {'command': 'ls'}), self._ask('r2', 'Write', {'file_path': '/tmp/x', 'content': 'x'}),
+                return [{'type': 'user', 'isReplay': True, 'uuid': msg.get('uuid'), 'message': {'content': msg['message']['content']}},
+                        self._ask('r1', 'Bash', {'command': 'ls'}), self._ask('r2', 'Write', {'file_path': '/tmp/x', 'content': 'x'}),
                         self._ask('r3', 'Bash', {'command': 'pwd'})]
             if msg.get('type') == 'control_response' and msg['response']['request_id'] == 'r2':
                 return [{'type': 'result', 'is_error': False, 'result': 'done'}]

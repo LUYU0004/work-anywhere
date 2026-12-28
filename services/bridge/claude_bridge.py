@@ -1334,7 +1334,7 @@ def create_thread(payload, project):
 
 INSERT_UNAVAILABLE = '当前轮次无法接收插入，消息未排队。请稍后重试或选择排队。'
 INSERT_START_WAIT = 3
-CLAUDE_BACKGROUND_IDLE_WAIT = 10
+CLAUDE_BACKGROUND_IDLE_WAIT = 30
 
 
 def wait_for_claude_input(thread_id):
@@ -2756,6 +2756,9 @@ def execute(job):
                         except (OSError, ValueError):
                             return False
                         return True
+                # The prompt's uuid comes back when Claude repeats it (--replay-user-messages), telling us
+                # the turn actually took it. Until then it may still become a turn of its own.
+                initial_message_id = None if native_command else str(uuid.UUID(job['id']))
                 if native_command:
                     def command_timeout():
                         try:
@@ -2772,7 +2775,7 @@ def execute(job):
                     write_control({'type': 'control_request', 'request_id': 'native-command',
                                    'request': {'subtype': 'initialize'}})
                 else:
-                    process.stdin.write(claude_input(job['input_text']))
+                    process.stdin.write(claude_input(job['input_text'], initial_message_id))
                     process.stdin.flush()
                     with LOCK:
                         handle['steer'] = steer
@@ -2783,6 +2786,20 @@ def execute(job):
             claude_has_text = False
             claude_background = set()
             between_claude_turns = False
+            initial_acked = False
+            def claude_pending_input():
+                # A message written to stdin that Claude has not repeated yet: the prompt itself (until its
+                # replay) or an inserted message. Claude may still run either as another turn, even after a
+                # result, so stdin must stay open for it.
+                if initial_message_id and not initial_acked:
+                    return True
+                with LOCK:
+                    return bool(unsettled_steers(job))
+            def finish_claude_if_idle():
+                nonlocal background_idle_timer
+                background_idle_timer = None
+                if input_open[0] and between_claude_turns and not claude_background and not claude_pending_input():
+                    end_input()
             claude_blocks = {}
             claude_tool_msgs = {}
             for line in process.stdout:
@@ -2846,24 +2863,24 @@ def execute(job):
                 # A result can be provisional: Claude stays alive to process background tool notifications.
                 if event.get('type') == 'system' and not event.get('parent_tool_use_id'):
                     subtype = event.get('subtype')
-                    had_background = bool(claude_background)
                     if subtype == 'background_tasks_changed' and isinstance(event.get('tasks'), list):
                         claude_background = {t['task_id'] for t in event['tasks'] if isinstance(t, dict) and t.get('task_id')}
                     elif subtype == 'task_started' and event.get('is_backgrounded') and event.get('task_id'):
                         claude_background.add(event['task_id'])
                     elif subtype == 'task_notification':
                         claude_background.discard(event.get('task_id'))
-                    if between_claude_turns and had_background and not claude_background:
-                        # A silent background task can end without another model turn. Give its notification time to start one.
-                        background_idle_timer = threading.Timer(CLAUDE_BACKGROUND_IDLE_WAIT, end_input)
-                        background_idle_timer.daemon = True
-                        background_idle_timer.start()
-                if claude_background or event.get('type') in ('user', 'assistant', 'stream_event', 'result') or event.get('status') == 'requesting':
-                    if background_idle_timer:
-                        background_idle_timer.cancel()
-                        background_idle_timer = None
+                # Every event restarts the quiet period: Claude is alive and active. Only after a full quiet
+                # spell with nothing left to run may stdin be closed so the CLI exits.
+                if background_idle_timer:
+                    background_idle_timer.cancel()
+                    background_idle_timer = None
                 if event.get('type') in ('assistant', 'stream_event') or event.get('status') == 'requesting':
                     between_claude_turns = False
+                if input_open[0] and between_claude_turns and not claude_background and not claude_pending_input():
+                    # A silent background task can end without another model turn. Give its notification time to start one.
+                    background_idle_timer = threading.Timer(CLAUDE_BACKGROUND_IDLE_WAIT, finish_claude_if_idle)
+                    background_idle_timer.daemon = True
+                    background_idle_timer.start()
                 if event.get('parent_tool_use_id'):
                     continue  # a subagent's own messages and tool calls, not this conversation's
                 if event.get('type') == 'control_response' and native_command and not command_validated:
@@ -2948,6 +2965,9 @@ def execute(job):
                 elif event.get('type') == 'user':
                     if event.get('isReplay') and event.get('uuid'):
                         mark_steer_delivered(job, event['uuid'])  # the turn took a message sent while it ran
+                        if initial_message_id and event['uuid'] == initial_message_id:
+                            initial_acked = True
+                        between_claude_turns = False
                     content = (event.get('message') or {}).get('content')
                     if isinstance(content, list):
                         for part in content:
@@ -2982,9 +3002,11 @@ def execute(job):
                     claude_stream_id = None
                     claude_has_text = False
                 elif event.get('type') == 'result':
-                    # Keep the same process writable until its background work has settled.
+                    # Keep the same process writable until its background work has settled and every message
+                    # already written to it has been taken. A result can arrive while the CLI still has input
+                    # queued as its next turn; closing stdin then leaves that turn running with no way in.
                     result = event
-                    between_claude_turns = bool(claude_background) and not event.get('is_error')
+                    between_claude_turns = bool(claude_background) or claude_pending_input()
                     if not between_claude_turns:
                         end_input()
             end_input()
