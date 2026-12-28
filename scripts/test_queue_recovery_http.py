@@ -88,4 +88,14 @@ class CloudRecoveryHTTPTests(unittest.TestCase):
             self.assertEqual(self.fx.call(self.fx.base+'/recovery/'+self.j+'?machine=host/device',{'confirmed':True,'version':'x'})[0],404)
         self.assertIn(self.j,self.b.STATE['excluded_jobs'])
 
+    def test_hidden_guest_thread_cannot_be_read_directly(self):
+        path = self.fx.base + '?machine=host/device'
+        code, raw, _ = self.fx.call(path)
+        self.assertEqual(code, 200, raw)
+        with patch.object(self.fx.api_module.Handler.team_store, 'host_hidden_thread_ids', return_value={self.t}):
+            code, raw, _ = self.fx.call(path)
+            self.assertEqual(code, 404, raw)
+            code, raw, _ = self.fx.call(self.fx.base + '/goal?machine=host/device')
+            self.assertEqual(code, 404, raw)
+
 if __name__=='__main__':unittest.main()

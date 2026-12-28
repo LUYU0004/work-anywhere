@@ -597,14 +597,16 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
 
     def _check_shared_thread(self, machine, thread_id):
         share = machine.get("shared_share") if isinstance(machine, dict) else None
-        if not share:
-            return None
         login = self.workspace()[0]
-        provider = self.team_store.thread_provider(login, share["id"], thread_id)
-        if not provider:
-            return (403, {"error": "无权访问此会话"})
-        if provider not in share["providers"]:
-            return (403, {"error": "该会话对应的工具已不在共享授权范围内"})
+        if share:
+            provider = self.team_store.thread_provider(login, share["id"], thread_id)
+            if not provider:
+                return (403, {"error": "无权访问此会话"})
+            if provider not in share["providers"]:
+                return (403, {"error": "该会话对应的工具已不在共享授权范围内"})
+            return None
+        if thread_id and isinstance(machine, dict) and thread_id in self.team_store.host_hidden_thread_ids(login, machine.get("id")):
+            return (404, {"error": "会话不存在"})
         return None
 
     def _check_shared_job(self, machine, job_id):
