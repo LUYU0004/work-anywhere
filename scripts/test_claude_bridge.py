@@ -2006,6 +2006,75 @@ for line in sys.stdin:
                 worker.join(3)
         self.assertEqual(job['status'], 'completed')
 
+    def test_a_queued_claude_message_runs_in_the_live_process_after_a_result(self):
+        # A monitoring turn keeps one Claude process alive with background tasks. A queued message must go into
+        # that process as its next turn instead of waiting for a job that never ends or spawning another CLI.
+        b = self.bridge
+        tid = self.submit(text='watch things')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        prompt_uuid = str(uuid.UUID(job['id']))
+        with patch.object(b.subprocess, 'Popen', return_value=process) as run:
+            worker = self._run_in_thread(job)
+            try:
+                self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+                out.put({'type': 'user', 'isReplay': True, 'uuid': prompt_uuid,
+                         'message': {'role': 'user', 'content': 'watch things'}})
+                out.put({'type': 'system', 'subtype': 'background_tasks_changed', 'tasks': [{'task_id': 'bg1'}]})
+                out.put({'type': 'result', 'result': 'watching', 'is_error': False})
+                queued = self.submit(tid, text='now report', mode='queue')
+                self.assertEqual(queued['status'], 'waiting')
+                out.put({'type': 'system', 'subtype': 'task_notification', 'task_id': 'bg1', 'status': 'completed'})
+                out.put({'type': 'result', 'result': 'background finished', 'is_error': False})
+                next_uuid = str(uuid.UUID(queued['job_id']))
+                self._wait_for(lambda: any(m.get('uuid') == next_uuid for m in process.written),
+                               'the queued message was not written to the live process')
+                self.assertEqual(run.call_count, 1, 'no second Claude process was started')
+                self.assertFalse(process.closed, 'stdin stays open for the queued turn')
+                with b.LOCK:
+                    self.assertEqual(b.STATE['jobs'][job['id']]['status'], 'completed')
+                    self.assertEqual(b.STATE['jobs'][queued['job_id']]['status'], 'running')
+                out.put({'type': 'user', 'isReplay': True, 'uuid': next_uuid,
+                         'message': {'role': 'user', 'content': 'now report'}})
+                out.put({'type': 'system', 'subtype': 'status', 'status': 'requesting'})
+                out.put({'type': 'result', 'result': 'all good', 'is_error': False})
+                self._wait_for(lambda: process.closed, 'input stayed open after the queued turn ended')
+            finally:
+                out.put(None)
+                worker.join(3)
+        with b.LOCK:
+            self.assertEqual(b.STATE['jobs'][queued['job_id']]['status'], 'completed')
+            texts = [m.get('text') for m in b.STATE['threads'][tid]['messages'] if m['role'] in ('user', 'assistant')]
+        self.assertEqual(texts, ['watch things', 'background finished', 'now report', 'all good'])
+        self.assertEqual(b.STATE['threads'][tid]['messages'][-1]['phase'], 'turn_completed')
+
+    def test_claude_queued_message_with_another_model_is_not_forced_into_the_live_process(self):
+        b = self.bridge
+        tid = self.submit(text='watch things')['thread_id']
+        with b.LOCK:
+            job = b.claim_job()
+        process, out = self._live_claude()
+        prompt_uuid = str(uuid.UUID(job['id']))
+        models = [{'id': 'default', 'provider': 'claude'}, {'id': 'claude-other', 'provider': 'claude'}]
+        with patch.object(b.subprocess, 'Popen', return_value=process) as run, patch.object(b, 'model_catalog', return_value=models):
+            worker = self._run_in_thread(job)
+            try:
+                self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+                out.put({'type': 'user', 'isReplay': True, 'uuid': prompt_uuid,
+                         'message': {'role': 'user', 'content': 'watch things'}})
+                with b.LOCK:
+                    queued = b.submit(tid, {'text': 'use another model', 'confirmed': True, 'mode': 'queue', 'model': 'claude-other'})
+                self.assertEqual(queued['status'], 'waiting')
+                out.put({'type': 'result', 'result': 'watching', 'is_error': False})
+                self._wait_for(lambda: process.closed, 'input stayed open for a different-model queued job')
+            finally:
+                out.put(None)
+                worker.join(3)
+        with b.LOCK:
+            self.assertEqual(b.STATE['jobs'][job['id']]['status'], 'completed')
+            self.assertEqual(b.STATE['jobs'][queued['job_id']]['status'], 'waiting')
+
     def test_claude_error_result_with_background_tasks_keeps_input_open(self):
         # A transient failed turn must not strand the process: background tasks still wake it for more turns.
         b = self.bridge

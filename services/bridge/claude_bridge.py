@@ -2800,6 +2800,86 @@ def execute(job):
                 background_idle_timer = None
                 if input_open[0] and between_claude_turns and not claude_background and not claude_pending_input():
                     end_input()
+            def take_waiting_claude_job():
+                # Complete this turn's job and run the thread's oldest waiting message in the same live CLI, like
+                # a queued turn in an interactive session. Without it a monitoring job that stays alive on
+                # background tasks never lets a queued message run. Only a message that runs under the same CLI
+                # flags (model, permission, no native command) is taken over; others start a new process as before.
+                nonlocal job, result, last_assistant_id, between_claude_turns
+                nonlocal initial_message_id, initial_acked, claude_stream_seq, claude_stream_id, claude_has_text
+                nonlocal native_command, command_validated
+                with LOCK:
+                    if job.get('cancel_requested') or UPDATES.paused():
+                        return False
+                    waiting = sorted((j for j in STATE['jobs'].values()
+                                      if j['thread_id'] == thread_id and j['status'] == 'waiting'
+                                      and not j.get('codex_local') and not j.get('codex_compact') and not j.get('gemini_command')
+                                      and not j.get('cancel_requested')
+                                      and (j.get('model') or 'default') == (job.get('model') or 'default')
+                                      and (j.get('permission') or item.get('permission', 'full')) == permission),
+                                     key=lambda j: j.get('created_at', 0))
+                    nxt = next((j for j in waiting if not claude_commands.parse(j['input_text'])), None)
+                    if nxt is None:
+                        return False
+                    final = result.get('result', '') if isinstance(result, dict) else ''
+                    last = next((m for m in reversed(item['messages']) if m['id'] == last_assistant_id), None) if last_assistant_id else None
+                    if last is None:
+                        last = next((m for m in reversed(item['messages']) if m['id'].startswith(job['id']) and m['role'] == 'assistant'), None)
+                    if last and (not final or last['text'].strip() == final.strip()):
+                        last['phase'] = 'final_answer'
+                        if len(last.get('text', '')) >= 30000 and len(final) > len(last.get('text', '')):
+                            job['reply_export_error'] = {'status': 409, 'error': '无法确认原生最终回复是否完整，未转发截断内容'}
+                        else:
+                            job['reply_message_id'] = last['id']
+                            job['reply_snapshot'] = {key: last[key] for key in ('id', 'role', 'phase', 'text', 'attachments') if key in last}
+                    elif final:
+                        item['last_message_at'] = time.time()
+                        append_message(item, {'id': job['id'] + ':final', 'role': 'assistant', 'phase': 'final_answer', 'text': final[:30000]})
+                        if len(final) > forward_export.MAX_TEXT:
+                            job['reply_export_error'] = {'status': 413, 'error': '最终回复超过转发正文预算，未转发截断内容'}
+                        else:
+                            job['reply_message_id'] = job['id'] + ':final'
+                            job['reply_snapshot'] = {'id': job['reply_message_id'], 'role': 'assistant', 'phase': 'final_answer', 'text': final}
+                    job['status'] = 'completed'
+                    item['resumable'] = True
+                    for approval in job.get('approvals', ()):
+                        if approval['status'] == 'pending':
+                            approval['status'] = 'expired'
+                    settle_steers(job)
+                    item['updated_at'] = item['bridge_finished_at'] = time.time()
+                    append_message(item, {'id': job['id'] + ':end', 'role': 'system', 'phase': 'turn_completed', 'text': '本轮已完成',
+                                          'completed_at': time.time()})
+                    RUNNING.pop(job['id'], None)
+                    handle['answers'] = {}
+                    handle['steer'] = steer
+                    nxt['status'] = 'running'
+                    nxt['started_at'] = item['updated_at'] = time.time()
+                    item['model'] = nxt['model']
+                    append_message(item, {'id': nxt['id'] + ':user', 'role': 'user', 'text': user_text(nxt),
+                                          'attachments': nxt.get('attachments', []), 'timestamp': nxt['created_at']})
+                    nxt['current_turn_id'] = nxt['id']
+                    RUNNING[nxt['id']] = handle
+                    job = nxt
+                    save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+                clear_thread_streams(thread_id)
+                result = None
+                last_assistant_id = None
+                claude_stream_seq = 0
+                claude_stream_id = None
+                claude_has_text = False
+                native_command = None
+                command_validated = True
+                between_claude_turns = False
+                claude_blocks.clear()
+                claude_tool_msgs.clear()
+                initial_message_id = str(uuid.UUID(job['id']))
+                initial_acked = False
+                with steer_lock:
+                    if not input_open[0]:
+                        raise RuntimeError('Claude 输入已关闭，消息未发送')
+                    process.stdin.write(claude_input(job['input_text'], initial_message_id))
+                    process.stdin.flush()
+                return True
             claude_blocks = {}
             claude_tool_msgs = {}
             for line in process.stdout:
@@ -3008,7 +3088,8 @@ def execute(job):
                     result = event
                     between_claude_turns = bool(claude_background) or claude_pending_input()
                     if not between_claude_turns:
-                        end_input()
+                        if event.get('is_error') or not take_waiting_claude_job():
+                            end_input()
             end_input()
             code = process.wait()
         if stderr_thread is not None and not kept_warm:
