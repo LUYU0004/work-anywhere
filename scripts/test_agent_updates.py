@@ -621,6 +621,12 @@ class ApiRoutingTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(data['supported'])
         self.assertEqual(self.seen[-1], ('GET', '/agent-updates?refresh=1', None))
+        # The page asks a machine for fresh quota when it is opened or refreshed; other reads stay cheap.
+        code, data = self.call('/api/codex/usage?machine=217&refresh=1')
+        self.assertEqual(code, 200)
+        self.assertEqual(self.seen[-1], ('GET', '/usage?refresh=1', None))
+        self.call('/api/codex/usage?machine=217')
+        self.assertEqual(self.seen[-1], ('GET', '/usage', None))
 
         # Missing/bad Origin rejected on POST.
         self.assertEqual(self.call('/api/codex/agent-updates?machine=217', method='POST',

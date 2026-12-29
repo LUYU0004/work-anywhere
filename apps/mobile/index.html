@@ -9509,13 +9509,13 @@ const uiText = initLanguage({
   // Keyed as machineKey does: the first machine's answer may come before the list names it.
   const usageByMachine=new Map(),usageSlot=id=>!id||id===machines[0]?.id?'':id;let usageRetry=0,usageRetries=0;
   function stopUsageRetry(){if(usageRetry)clearTimeout(usageRetry);usageRetry=0}
-  async function loadUsage(force=false){
+  async function loadUsage(force=false,refresh=false){
     if(usageBusy||(!force&&Date.now()-usageCheckedAt<60000))return;
     usageBusy=true;usageCheckedAt=Date.now();stopUsageRetry();
     // An answer that arrives at all belongs to this machine: a switch drops the old machine's read (error.stale).
     const machine=usageSlot(currentMachine);
     try{
-      usageData=await api('/api/codex/usage');usageFailure=null;usageByMachine.set(machine,{data:usageData,failure:null});renderUsage(usageData);
+      usageData=await api('/api/codex/usage'+(refresh?'?refresh=1':''));usageFailure=null;usageByMachine.set(machine,{data:usageData,failure:null});renderUsage(usageData);
       if(!paneHost&&typeof paneRecords!=='undefined')for(const rec of paneRecords.values())rec.client?.syncUsage?.(machine,usageData);
       // A computer that was just started is still reading a tool's quota (an error without the stale mark, no limits yet): the
       // CLI workspace asks again soon, a few times, instead of saying 读取中 until the next list change or menu.
@@ -9700,7 +9700,7 @@ const uiText = initLanguage({
     const entry=machinePayloads.get(id)?.data;
     if(entry){workspaceFingerprint='';configureWorkspace(entry)}
     if(cliBridge())showUsage();
-    void loadUsage(false);
+    void loadUsage(true,true);
     renderMachineSwitch();
   }
   function useMachine(id){
@@ -9944,7 +9944,7 @@ const uiText = initLanguage({
   async function loadProjects(background=false){
     if(authRedirecting||(background&&document.hidden))return;
     if(projectBusy){if(!background)queueSync({projects:true});return}
-    if(!paneHost){void loadUsage(!background);void syncSidebar()}
+    if(!paneHost){void loadUsage(!background,!background);void syncSidebar()}
     else if(!usageData&&!(paneBootstrap?.usage&&!paneBootReads.has('usage')&&paneHost.owns(paneBootstrap.user)))void loadUsage(false);
     projectBusy=true;
     const editRevision=projectEditRevision,namesVersion=machineNamesVersion,epoch=machineEpoch,owner=accountPreferencesUser;
@@ -11718,7 +11718,7 @@ const uiText = initLanguage({
       loginNeeded.delete(loginKey(ctx.machine,ctx.provider));
       stopLogin();usageByMachine.delete(usageSlot(ctx.machine));
       if(ctx.machine===(currentMachine||machines[0]?.id)){
-        $('loginNotice').classList.add('hidden');void loadUsage(true);queueSync({projects:true});
+        $('loginNotice').classList.add('hidden');void loadUsage(true,true);queueSync({projects:true});
       }
       $('accountMachine').focus({preventScroll:true});void loadAccountDetails(0,loginTool(ctx.provider)+uiText(' 已登录'));return;
     }
@@ -11792,7 +11792,7 @@ const uiText = initLanguage({
     if(!attempt)accountRows(null);
     $('accountsRefresh').disabled=true;$('accountsStatus').textContent=uiText('正在读取账号信息…');
     try{
-      const payload=await api('/api/codex/usage',{machine});
+      const payload=await api('/api/codex/usage'+(attempt?'':'?refresh=1'),{machine});
       if(sequence!==accountReadSequence||!$('accountsDialog').open)return;
       const data=payload.accounts;
       if(!data||typeof data.providers!=='object'||!data.providers){accountRows(null,'unsupported');$('accountsStatus').textContent=uiText('这台机器尚未提供账号信息，请更新它的 Work Anywhere 桥接。');return}
@@ -12036,7 +12036,7 @@ const uiText = initLanguage({
         $('agentUpdatesStatus').textContent=avail.length?`发现 ${avail.length} 个工具有新版本，确认后可后台升级`:(anySucceeded?uiText('后台升级已完成，新任务将使用新版本'):uiText('已检查所有已启用编程工具的版本'));
         if(agentUpdateWasBusy&&anySucceeded&&machine===(currentMachine||machines[0]?.id)){
           usageByMachine.delete(usageSlot(machine));
-          void loadUsage(true);queueSync({projects:true});
+          void loadUsage(true,true);queueSync({projects:true});
         }
         agentUpdateWasBusy=false;
       }
@@ -12473,14 +12473,14 @@ const uiText = initLanguage({
         await Promise.allSettled([
           loadHistory(false,false),
           loadProjects(true),
-          loadUsage(true),
+          loadUsage(true,true),
           jobId?pollJob():Promise.resolve(),
           pollTrackedJobs(),
           refreshThreadGoal(tid)
         ]);
         if(selectedThread?.id===tid)renderThreadSubtitle();
       }else{
-        await Promise.allSettled([loadProjects(false),loadUsage(true)]);
+        await Promise.allSettled([loadProjects(false),loadUsage(true,true)]);
       }
     }finally{
       const wait=Math.max(0,400-(Date.now()-started));

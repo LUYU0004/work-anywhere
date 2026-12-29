@@ -3226,6 +3226,10 @@ def execute(job):
         clear_thread_streams(thread_id)
         if provider == 'gemini' and GEMINI_ACCOUNT is not None:
             GEMINI_ACCOUNT.refresh_soon()  # the task used quota (or found agy signed out): show it now, not in 5 minutes
+        elif provider == 'claude' and 'claude' in ENABLED:
+            ACCOUNT.refresh_soon()  # the task used quota: read it on the next monitor round, not in an hour
+        elif provider == 'codex' and CODEX_ACCOUNT is not None:
+            CODEX_ACCOUNT.refresh_soon()
         with LOCK:
             request = job.get('interrupt_request') or {}
             if request.get('turn_id') == job.get('current_turn_id') and request.get('outcome') == 'interrupted':
@@ -4760,6 +4764,17 @@ class Handler(BaseHTTPRequestHandler):
         if CODEX_ACCOUNT is not None and url.path == '/models':
             native_sessions.refresh_codex_models()
         if url.path == '/usage':
+            force = parse_qs(url.query).get('refresh', [''])[0] == '1'
+            accounts = [acc for acc in (ACCOUNT if 'claude' in ENABLED else None, GEMINI_ACCOUNT, CODEX_ACCOUNT) if acc is not None]
+            if force and accounts:
+                # Opening a machine or a manual refresh wants today's numbers, not this bridge's own hourly reading.
+                with ThreadPoolExecutor(max_workers=len(accounts), thread_name_prefix='wa-usage-force') as pool:
+                    futures = [pool.submit(acc.refresh, force=True) for acc in accounts]
+                    for future in futures:
+                        try:
+                            future.result()
+                        except Exception as exc:
+                            print('Usage refresh failed:', type(exc).__name__, flush=True)
             with LOCK:
                 usage = {'claude': ACCOUNT.usage} if 'claude' in ENABLED else {}
                 if CODEX_ACCOUNT is not None:

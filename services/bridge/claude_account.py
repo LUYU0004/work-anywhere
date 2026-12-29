@@ -192,6 +192,7 @@ class GeminiAccount:
         self.usage_at = 0
         self.models, self.default_model, self.models_at = [], None, 0
         self.state_file = Path(state_file) if state_file else None
+        self.lock = threading.Lock()
         self._restore_usage()
 
     def _restore_usage(self):
@@ -243,18 +244,19 @@ class GeminiAccount:
         """Read the quota on the monitor's next round, e.g. once a Gemini task has used some."""
         self.usage_at = 0
 
-    def refresh(self):
-        signature = self._auth_signature()
-        if signature != self.auth_signature:
-            self.auth_signature = signature
-            self.usage_at = self.models_at = 0
-        now = time.time()
-        if now - self.usage_at >= GEMINI_USAGE_INTERVAL:
-            self.usage_at = now
-            self._read_usage()
-        if now - self.models_at >= USAGE_INTERVAL:
-            self.models_at = now
-            self._read_models(now)
+    def refresh(self, force=False):
+        with self.lock:
+            signature = self._auth_signature()
+            if signature != self.auth_signature:
+                self.auth_signature = signature
+                self.usage_at = self.models_at = 0
+            now = time.time()
+            if now - self.usage_at >= (FORCE_USAGE_INTERVAL if force else GEMINI_USAGE_INTERVAL):
+                self.usage_at = now
+                self._read_usage()
+            if now - self.models_at >= USAGE_INTERVAL:
+                self.models_at = now
+                self._read_models(now)
 
     def _read_models(self, now):
         try:
@@ -322,6 +324,7 @@ class CodexAccount:
         self.usage = {'rateLimitsByLimitId': {}, 'error': 'Codex 额度正在读取'}
         self.usage_at = 0
         self.state_file = Path(state_file) if state_file else None
+        self.lock = threading.Lock()
         self._restore_usage()
 
     def _restore_usage(self):
@@ -349,11 +352,20 @@ class CodexAccount:
         except OSError:
             pass
 
-    def refresh(self):
-        now = time.time()
-        if now - self.usage_at < USAGE_INTERVAL:
-            return
-        self.usage_at = now
+    def refresh_soon(self):
+        """Read the quota on the monitor's next round, e.g. once a Codex task has used some."""
+        if time.time() - self.usage_at >= SOON_USAGE_INTERVAL:
+            self.usage_at = 0
+
+    def refresh(self, force=False):
+        with self.lock:
+            now = time.time()
+            if now - self.usage_at < (FORCE_USAGE_INTERVAL if force else USAGE_INTERVAL):
+                return
+            self.usage_at = now
+            self._read_usage()
+
+    def _read_usage(self):
         process = None
         result = None
         try:
@@ -424,6 +436,10 @@ class CodexAccount:
 USAGE_INTERVAL = 3600
 # agy usage is a local read that takes seconds and its 5-hour window moves fast: every 5 minutes, failures included.
 GEMINI_USAGE_INTERVAL = 300
+# Switching machines or a manual refresh asks for the quota now; a read that just happened is not repeated.
+FORCE_USAGE_INTERVAL = 30
+# A finished Claude or Codex task asks for a fresh read on the monitor's next round, at most this often.
+SOON_USAGE_INTERVAL = 60
 RATE_LIMIT_PAUSE = 300
 RATE_LIMIT_MAX_PAUSE = 1800
 
@@ -447,6 +463,7 @@ class ClaudeAccount:
         # The usage record lets a restarted bridge show the last numbers at once and
         # keep the previous process's polling schedule, including a rate-limit pause.
         self.state_file = Path(state_file) if state_file else None
+        self.lock = threading.Lock()
         self._restore_usage()
 
     def _restore_usage(self):
@@ -476,9 +493,15 @@ class ClaudeAccount:
         except OSError:
             pass  # the record is a convenience; usage polling continues without it
 
-    def refresh(self):
+    def refresh_soon(self):
+        """Read the quota on the monitor's next round, e.g. once a Claude task has used some."""
+        if time.time() - self.usage_at >= SOON_USAGE_INTERVAL:
+            self.usage_at = 0
+
+    def refresh(self, force=False):
         now = time.time()
-        if now - self.models_at >= USAGE_INTERVAL:
+        # A forced read is about the quota only; the hourly model list stays with the monitor's own rounds.
+        if not force and now - self.models_at >= USAGE_INTERVAL:
             self.models_at = now
             try:
                 request = {'type': 'control_request', 'request_id': 'models', 'request': {'subtype': 'initialize'}}
@@ -495,26 +518,36 @@ class ClaudeAccount:
                             self.models = normalize_models(rows)
             except Exception:  # keep the last model list; retry soon, then refresh usage below
                 self.models_at = now - USAGE_INTERVAL + 300
-        if now - self.usage_at >= USAGE_INTERVAL and now >= self.usage_paused_until:
-            self.usage_at = now
-            try:
-                credentials = json.loads((Path.home() / '.claude/.credentials.json').read_text())
-                token = credentials['claudeAiOauth']['accessToken']
-                request = urllib.request.Request('https://api.anthropic.com/api/oauth/usage', headers={
-                    'Authorization': 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'workanywhere'})
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    self.usage = {**normalize_usage(json.load(response)), 'checkedAt': time.time(), 'stale': False}
-                self.rate_limit_pause = 0
-            except urllib.error.HTTPError as exc:
-                if exc.code == 429:
-                    # Claude Code polls the same endpoint; when it throttles, wait longer each time.
-                    self.rate_limit_pause = min(RATE_LIMIT_MAX_PAUSE, self.rate_limit_pause * 2 or RATE_LIMIT_PAUSE)
-                    self.usage_paused_until = now + max(self.rate_limit_pause, retry_after_seconds(exc.headers))
-                    self.usage_at = 0  # let usage_paused_until govern the 5m-30m retry instead of waiting a full USAGE_INTERVAL
+        with self.lock:
+            now = time.time()
+            if now - self.usage_at >= (FORCE_USAGE_INTERVAL if force else USAGE_INTERVAL) and now >= self.usage_paused_until:
+                self.usage_at = now
+                try:
+                    credentials = json.loads((Path.home() / '.claude/.credentials.json').read_text())
+                    token = credentials['claudeAiOauth']['accessToken']
+                except Exception:  # no official login file (e.g. Claude Code goes through a third-party API proxy)
+                    token = None
+                if not token:
                     self.usage = {**self.usage, 'stale': True,
-                                  'error': 'Claude 额度接口限流，%d 分钟后重试' % round((self.usage_paused_until - now) / 60)}
-                else:
+                                  'error': 'Claude 额度刷新失败：未找到 Claude 官方登录凭据（可能使用了第三方 API 代理）'}
+                    self._save_usage()
+                    return
+                try:
+                    request = urllib.request.Request('https://api.anthropic.com/api/oauth/usage', headers={
+                        'Authorization': 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'workanywhere'})
+                    with urllib.request.urlopen(request, timeout=8) as response:
+                        self.usage = {**normalize_usage(json.load(response)), 'checkedAt': time.time(), 'stale': False}
+                    self.rate_limit_pause = 0
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 429:
+                        # Claude Code polls the same endpoint; when it throttles, wait longer each time.
+                        self.rate_limit_pause = min(RATE_LIMIT_MAX_PAUSE, self.rate_limit_pause * 2 or RATE_LIMIT_PAUSE)
+                        self.usage_paused_until = now + max(self.rate_limit_pause, retry_after_seconds(exc.headers))
+                        self.usage_at = 0  # let usage_paused_until govern the 5m-30m retry instead of waiting a full USAGE_INTERVAL
+                        self.usage = {**self.usage, 'stale': True,
+                                      'error': 'Claude 额度接口限流，%d 分钟后重试' % round((self.usage_paused_until - now) / 60)}
+                    else:
+                        self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}
+                except Exception:  # an unexpected response shape must not stop later refreshes
                     self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}
-            except Exception:  # an unexpected response shape must not stop later refreshes
-                self.usage = {**self.usage, 'stale': True, 'error': 'Claude 额度刷新失败，请检查设备登录状态'}
-            self._save_usage()
+                self._save_usage()

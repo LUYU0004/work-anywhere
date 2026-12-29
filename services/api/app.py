@@ -1415,7 +1415,9 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                 return self.send_json(*m_err)
             if m_chk.get("shared_share"):
                 return self.send_json(403, {"error": "团队共享设备不支持查看宿主用量"})
-            code, data = self.bridge_request("/usage")
+            qs = parse_qs(url.query)
+            suffix = "?refresh=1" if qs.get("refresh") == ["1"] else ""
+            code, data = self.bridge_request("/usage" + suffix)
             return self.send_json(code, data)
         if path == "/api/codex/capabilities":
             m_chk, _, m_err = self.machine_target()

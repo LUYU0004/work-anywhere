@@ -352,6 +352,40 @@ for line in sys.stdin:
         self.assertEqual(payload['usageByProvider']['claude'], b.ACCOUNT.usage)
         self.assertEqual(json.dumps(b.STATE), before)
 
+    def test_usage_refresh_query_reads_the_accounts_now(self):
+        b = self.bridge
+        request = self._bridge_server()
+        calls = []
+        class Account:
+            usage = {'rateLimitsByLimitId': {}}
+            def refresh(self, force=False):
+                calls.append(force)
+        with patch.object(b, 'ACCOUNT', Account()), patch.object(b, 'GEMINI_ACCOUNT', Account()), \
+             patch.object(b, 'CODEX_ACCOUNT', Account()), \
+             patch.object(b.ACCOUNT_DETAILS, 'snapshot', return_value={'providers': {}}), \
+             patch.object(b.AGENT_UPDATES, 'snapshot', return_value={}):
+            code, _ = request('/usage')
+            self.assertEqual((code, calls), (200, []), 'a plain read returns what this bridge already has')
+            code, payload = request('/usage?refresh=1')
+        self.assertEqual(code, 200)
+        self.assertEqual(calls, [True, True, True], 'a forced read refreshes every enabled tool before answering')
+        self.assertEqual(sorted(payload['usageByProvider']), ['claude', 'codex', 'gemini'])
+
+    def test_usage_refresh_failure_still_answers(self):
+        b = self.bridge
+        request = self._bridge_server()
+        class Broken:
+            usage = {'rateLimitsByLimitId': {}, 'stale': True}
+            def refresh(self, force=False):
+                raise RuntimeError('boom')
+        with patch.object(b, 'ACCOUNT', Broken()), patch.object(b, 'GEMINI_ACCOUNT', None), \
+             patch.object(b, 'CODEX_ACCOUNT', None), \
+             patch.object(b.ACCOUNT_DETAILS, 'snapshot', return_value={'providers': {}}), \
+             patch.object(b.AGENT_UPDATES, 'snapshot', return_value={}):
+            code, payload = request('/usage?refresh=1')
+        self.assertEqual(code, 200)
+        self.assertTrue(payload['usageByProvider']['claude']['stale'])
+
     def test_project_aliases_share_one_folder_without_changing_session_cwds(self):
         b = self.bridge
         base = Path(self.tmp.name)

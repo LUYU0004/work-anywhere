@@ -308,6 +308,118 @@ class HourlyRefreshTests(unittest.TestCase):
             self.assertFalse(account.usage['stale'])
 
 
+class OnDemandRefreshTests(unittest.TestCase):
+    """Switching machines or finishing a task reads the quota now, not on each bridge's own hourly timer."""
+
+    def _patches(self, clock, calls, home):
+        def popen(command, **kwargs):
+            calls.append(Path(command[0]).name)
+            raise OSError('not started')
+        def run(command, **kwargs):
+            calls.append(Path(command[0]).name)
+            return subprocess.CompletedProcess(command, 0, stdout='[]', stderr='')
+        def urlopen(request, timeout):
+            calls.append('usage-api')
+            raise OSError('offline')
+        (Path(home) / '.claude').mkdir()
+        (Path(home) / '.claude/.credentials.json').write_text(json.dumps({'claudeAiOauth': {'accessToken': 't'}}))
+        return [patch.object(claude_account, 'time', clock), patch.object(claude_account.Path, 'home', return_value=Path(home)),
+                patch.object(claude_account.subprocess, 'Popen', side_effect=popen),
+                patch.object(claude_account.subprocess, 'run', side_effect=run),
+                patch.object(claude_account.urllib.request, 'urlopen', side_effect=urlopen)]
+
+    def test_forced_refresh_reads_claude_and_codex_without_waiting_an_hour(self):
+        clock, calls = FakeClock(1_000_000.0), []
+        with tempfile.TemporaryDirectory() as home:
+            patches = self._patches(clock, calls, home)
+            for p in patches: p.start()
+            try:
+                claude, codex = ClaudeAccount('claude', home), CodexAccount(lambda: 'codex')
+                claude.models_at = clock.now
+                for account in (claude, codex):
+                    account.refresh()
+                self.assertEqual(sorted(calls), ['codex', 'usage-api'])
+                calls.clear()
+                clock.now += 10
+                for account in (claude, codex):
+                    account.refresh(force=True)
+                self.assertEqual(calls, [], 'a forced read right after a read waits for the short cooldown')
+                clock.now += claude_account.FORCE_USAGE_INTERVAL
+                for account in (claude, codex):
+                    account.refresh(force=True)
+                self.assertEqual(sorted(calls), ['codex', 'usage-api'], 'a forced read skips the hourly interval')
+                calls.clear()
+                clock.now += 10
+                for account in (claude, codex):
+                    account.refresh()
+                self.assertEqual(calls, [], 'the ordinary read still waits an hour')
+            finally:
+                for p in patches: p.stop()
+
+    def test_forced_gemini_refresh_skips_the_five_minute_interval(self):
+        clock, reads = FakeClock(1_000_000.0), []
+        good = json.dumps({'status': 'SUCCESS', 'command': {'data': {'groups': []}}})
+        def run(command, **kwargs):
+            if command[-2:] == ['usage', '--json']:
+                reads.append(clock.now - 1_000_000.0)
+                return subprocess.CompletedProcess(command, 0, stdout=good, stderr='')
+            raise OSError('not part of this test')
+        with patch.object(claude_account, 'time', clock), patch.object(claude_account.subprocess, 'run', side_effect=run):
+            account = GeminiAccount('agy', '/tmp')
+            account.refresh()
+            clock.now += 10
+            account.refresh(force=True)
+            self.assertEqual(reads, [0], 'a forced read right after a read waits for the short cooldown')
+            clock.now += claude_account.FORCE_USAGE_INTERVAL
+            account.refresh(force=True)
+            self.assertEqual(reads, [0, 40], 'a forced read skips the five minute interval')
+
+    def test_claude_and_codex_quota_is_read_soon_after_a_task_at_most_once_a_minute(self):
+        clock, calls = FakeClock(1_000_000.0), []
+        with tempfile.TemporaryDirectory() as home:
+            patches = self._patches(clock, calls, home)
+            for p in patches: p.start()
+            try:
+                claude, codex = ClaudeAccount('claude', home), CodexAccount(lambda: 'codex')
+                claude.models_at = clock.now
+                accounts = [claude, codex]
+                for account in accounts:
+                    account.refresh()
+                calls.clear()
+                clock.now += 10
+                for account in accounts:
+                    account.refresh_soon()  # a task just finished, but the quota was read seconds ago
+                for account in accounts:
+                    account.refresh()
+                self.assertEqual(calls, [], 'a finished task does not re-read more than once a minute')
+                clock.now += 60
+                for account in accounts:
+                    account.refresh_soon()
+                for account in accounts:
+                    account.refresh()
+                self.assertEqual(sorted(calls), ['codex', 'usage-api'], 'a finished task reads the quota on the next round')
+            finally:
+                for p in patches: p.stop()
+
+    def test_missing_claude_credentials_say_why_the_quota_cannot_be_read(self):
+        clock, calls = FakeClock(1_000_000.0), []
+        with tempfile.TemporaryDirectory() as home:
+            patches = self._patches(clock, calls, home)
+            (Path(home) / '.claude/.credentials.json').unlink()
+            for p in patches: p.start()
+            try:
+                claude = ClaudeAccount('claude', home)
+                claude.models_at = clock.now
+                claude.usage = {'rateLimitsByLimitId': {'five_hour': {'usedPercent': 27}}, 'checkedAt': 1_000_000.0, 'stale': False}
+                claude.refresh(force=True)
+                self.assertEqual(calls, [], 'no usage request is sent without a token')
+                self.assertTrue(claude.usage['stale'])
+                self.assertIn('未找到 Claude 官方登录凭据', claude.usage['error'])
+                self.assertEqual(claude.usage['rateLimitsByLimitId'], {'five_hour': {'usedPercent': 27}}, 'the last numbers stay visible')
+            finally:
+                for p in patches: p.stop()
+
+
 class ClaudeRateLimitTests(unittest.TestCase):
     """The usage endpoint is shared with Claude Code itself; back off when it throttles."""
 

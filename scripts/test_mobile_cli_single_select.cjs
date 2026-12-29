@@ -25,7 +25,7 @@ const listing=(machine,desktop,claude=true)=>({provider:'multi',...(desktop?{des
    const url=new URL(route.request().url()),path=url.pathname,machine=url.searchParams.get('machine')||'217';
    if(path==='/')return route.fulfill({contentType:'text/html',body:fs.readFileSync('apps/mobile/index.html','utf8')});
    if(path==='/assets/markdown-it.min.js')return route.fulfill({contentType:'application/javascript',body:fs.readFileSync('apps/mobile/vendor/markdown-it.min.js','utf8')});
-   requests.push({path,machine});
+   requests.push({path,machine,refresh:url.searchParams.get('refresh')});
    if(path==='/api/codex/projects')return route.fulfill({json:listing(machine,desktop,machine!=='217'||claudeReady)});
    if(path==='/api/codex/models')return route.fulfill({json:{models:[{id:'default',name:'默认',provider:'claude'},{id:'default',name:'默认',provider:'codex'}]}});
    if(path.startsWith('/api/codex/threads/'))return route.fulfill({json:{messages:[],next_cursor:null}});
@@ -92,6 +92,7 @@ const listing=(machine,desktop,claude=true)=>({provider:'multi',...(desktop?{des
  assert.deepEqual(await listed(page),['Codex on 218']);
  assert.deepEqual(await held(page),['218'],'217\'s sessions are not merged in');
  assert.ok(requests.some(r=>r.path==='/api/codex/projects'&&r.machine==='218'),'218 is read');
+ assert.ok(requests.some(r=>r.path==='/api/codex/usage'&&r.machine==='218'&&r.refresh==='1'),'218\'s quota is read fresh on the bridge, not its hourly cache');
  assert.equal(await page.evaluate(()=>localStorage.getItem('workanywhere-selected-machines')),'["217","218"]','the desktop page\'s machine list is left alone');
  await page.locator('#machineSwitch button[data-machine="218"]').click();
  assert.deepEqual(await pressedMachines(page),['218'],'pressing the machine on screen keeps it');
