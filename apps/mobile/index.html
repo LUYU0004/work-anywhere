@@ -6173,17 +6173,14 @@ const uiText = initLanguage({
     syncProviderFilter();
     resolveWorkspaceReady();
   }
-  // Browser tabs identify the active project. Keep names out of the persisted pane targets.
+  // Browser tabs identify the primary conversation's project, even when a split pane has focus.
   let tabProjectName='';
   function projectTabName(project,thread){
     return project?.plain_chat||thread?.plain_chat?'':(project?.name||'').trim();
   }
   function updateBrowserTitle(){
     if(paneHost||document.documentElement.hidden)return;
-    const other=splitOpen&&desktopSplit()&&activePane!=='primary';
-    const pane=other&&paneRecords.get(activePane);
-    const name=other?pane?.target&&pane.projectName:tabProjectName;
-    const title=name||(cliMode()?'Work Anywhere':'Work Anywhere · '+agentName);
+    const title=tabProjectName||(cliMode()?'Work Anywhere':'Work Anywhere · '+agentName);
     if(document.title!==title)document.title=title;
   }
   function configureProvider(data){
