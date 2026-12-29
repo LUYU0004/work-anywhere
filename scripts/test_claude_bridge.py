@@ -3359,6 +3359,33 @@ for line in sys.stdin:
             b.refresh_native()
         self.assertTrue(item.get('external_active'), 'a later scan still sees another client running it')
 
+    def test_a_gemini_conversation_waiting_on_its_own_question_is_not_busy(self):
+        # agy leaves a conversation RUNNING while an ask_question from our web turn waits for an answer
+        # the web cannot give. A status unchanged since our turn finished is our own leftover.
+        b = self.bridge
+        b.MULTI = b.GEMINI = True
+        tid = '22222222-2222-4222-8222-222222222222'
+        finished = time.time() - 60
+        (b.ROOT / 'conversations').mkdir()
+        (b.ROOT / 'conversations/native-gemini.db').touch()
+        b.STATE['threads'][tid] = {'id': tid, 'provider': 'gemini', 'title': '上游优化', 'cwd': str(b.ROOT),
+                                   'native_id': 'native-gemini', 'native_store': 'cli', 'gemini_origin': 'cli',
+                                   'desktop_only': False, 'imported': True, 'resumable': True, 'messages': [],
+                                   'updated_at': finished, 'bridge_finished_at': finished, 'external_active': True}
+        def source(updated_at):
+            return {'id': 'native-gemini', 'native_id': 'native-gemini', 'provider': 'gemini', 'cwd': str(b.ROOT),
+                    'title': '上游优化', 'updated_at': updated_at, 'model': 'default', 'resumable': True,
+                    'native_path': str(b.ROOT / 'conversations/native-gemini.db'), 'archived': False,
+                    'desktop_only': False, 'native_store': 'cli', 'gemini_origin': 'cli', 'external_active': True}
+        with patch.object(b.native_sessions, 'discover', return_value=[]), \
+             patch.object(b.native_sessions, 'gemini_discover', return_value=[source(finished)]):
+            b.refresh_native()
+        self.assertFalse(b.STATE['threads'][tid].get('external_active'))
+        with patch.object(b.native_sessions, 'discover', return_value=[]), \
+             patch.object(b.native_sessions, 'gemini_discover', return_value=[source(time.time())]):
+            b.refresh_native()
+        self.assertTrue(b.STATE['threads'][tid].get('external_active'), 'a terminal that wrote after our turn is running it')
+
     def test_a_job_has_no_time_limit(self):
         # Tasks can run for hours or days; the bridge never stops one on a timer.
         b = self.bridge

@@ -917,9 +917,12 @@ def refresh_native():
                     value = source[field]
                     # Claude activity is inferred from a recent session-file write, and the
                     # bridge's own turn writes that file. Only a write after the turn ended
-                    # means another local process. Codex and Gemini report explicit status.
+                    # means another local process. Gemini's agy also leaves a conversation
+                    # RUNNING while an ask_question from our own turn waits for an answer
+                    # the web cannot give; its record has not changed since we finished.
+                    # Codex reports explicit turn status.
                     if field == 'external_active' and value and (active or item.get('bridge_finished_at', 0) >= scanned_at or (
-                            source['provider'] == 'claude'
+                            source['provider'] in ('claude', 'gemini')
                             and source['updated_at'] <= item.get('bridge_finished_at', 0) + 1)):
                         value = False
                     if field == 'local_open' and value and active:
