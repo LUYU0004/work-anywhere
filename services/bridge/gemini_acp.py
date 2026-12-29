@@ -161,7 +161,7 @@ class GeminiAcpClient:
                     'initialize',
                     {
                         'protocolVersion': 1,
-                        'clientCapabilities': {},
+                        'clientCapabilities': {'elicitation': {'form': True}},
                         'clientInfo': {'name': 'workanywhere', 'version': '1.0.0'},
                     },
                     timeout=self.INIT_TIMEOUT,
@@ -269,16 +269,49 @@ class GeminiAcpClient:
                 'id': rid,
                 'result': {'outcome': {'outcome': 'selected', 'optionId': picked}} if picked else {'outcome': {'outcome': 'cancelled'}},
             }
+            self._send_reply(proc, reply)
+        elif method == 'elicitation/create':
+            # ask_question: the agent waits for the user's answer. The turn's handler puts it to the web page and
+            # replies once answered; on another thread so the reader keeps serving updates and cancels meanwhile.
+            sid = params.get('sessionId')
+            with self._lock:
+                turn_state = self._turn_states.get(sid) if sid else None
+                handler = turn_state.get('on_elicitation') if turn_state else None
+            if not callable(handler):
+                self._send_reply(proc, {'jsonrpc': '2.0', 'id': rid, 'result': {'action': 'decline'}})
+                return
+            lock = threading.Lock()
+            replied = [False]
+
+            def answer(result):
+                with lock:
+                    if replied[0]:
+                        return False
+                    replied[0] = True
+                return self._send_reply(proc, {'jsonrpc': '2.0', 'id': rid, 'result': result})
+
+            def run():
+                try:
+                    handler(params, answer)
+                except Exception:
+                    pass
+                finally:
+                    answer({'action': 'decline'})  # no-op when the handler already answered
+
+            threading.Thread(target=run, name='gemini-elicitation', daemon=True).start()
         else:
-            reply = {
+            self._send_reply(proc, {
                 'jsonrpc': '2.0',
                 'id': rid,
                 'error': {'code': -32601, 'message': f'Unsupported client method: {method}'},
-            }
+            })
+
+    def _send_reply(self, proc, reply):
         try:
             self._write_json(proc, reply)
+            return True
         except (OSError, AcpDisconnectedError):
-            pass
+            return False
 
     def _fail_waiters(self, pending, listeners, err):
         notified_queues = set()
@@ -591,8 +624,9 @@ class GeminiAcpClient:
             return False
 
     def run_prompt(self, session_id, text, on_update=None, on_started=None,
-                   on_steered=None, on_steer_accepted=None, on_steer_rejected=None):
-        """Run one turn on `session_id`, streaming updates via `on_update(update_dict)` on the caller thread."""
+                   on_steered=None, on_steer_accepted=None, on_steer_rejected=None, on_elicitation=None):
+        """Run one turn on `session_id`, streaming updates via `on_update(update_dict)` on the caller thread.
+        `on_elicitation(params, answer)` handles `elicitation/create` (ask_question): call `answer(result)` once."""
         self.ensure_started()
         turn_queue = queue.Queue()
         with self._lock:
@@ -611,6 +645,7 @@ class GeminiAcpClient:
                 'rids': {rid},
                 'steer_ids': {},
                 'accepted_steers': set(),
+                'on_elicitation': on_elicitation,
                 'open': True,
             }
             self._pending[rid] = waiter

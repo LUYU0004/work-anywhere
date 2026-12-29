@@ -91,6 +91,8 @@ class _FakeAcpProcess:
         self.cancelled = []
         self.closed_sessions = []
         self.prompts_received = []
+        self.initialize_params = None
+        self.elicitation_replies = {}
 
         if self._unsupported:
             self.stderr.push('Error: unknown command "acp" for "agy"\n')
@@ -133,7 +135,13 @@ class _FakeAcpProcess:
         rid = msg.get('id')
         params = msg.get('params') or {}
 
+        if method is None and rid is not None:
+            # Client's reply to one of our server-to-client requests (e.g. elicitation/create)
+            self.elicitation_replies[rid] = msg
+            return
+
         if method == 'initialize':
+            self.initialize_params = params
             if self._fail_init:
                 self._send({'jsonrpc': '2.0', 'id': rid, 'error': {'code': -32000, 'message': 'init failed'}})
             else:
@@ -227,6 +235,24 @@ class _FakeAcpProcess:
                                 self._send({'jsonrpc': '2.0', 'id': slot['steered_rid'], 'result': {'stopReason': 'end_turn'}})
                                 return
                             time.sleep(0.01)
+                    if 'ASK' in text:
+                        ask_id = f'ask-{rid}'
+                        self._send({
+                            'jsonrpc': '2.0', 'id': ask_id, 'method': 'elicitation/create',
+                            'params': {'sessionId': sid, 'toolCallId': 'call_ask', 'mode': 'form', 'message': 'The agent has a question.',
+                                       'requestedSchema': {'type': 'object', 'properties': {
+                                           'q1': {'type': 'string', 'title': 'Which?', 'oneOf': [{'const': '1', 'title': 'A'}, {'const': '2', 'title': 'B'}]},
+                                           'q1_other': {'type': 'string', 'title': 'Other'}}}},
+                        })
+                        deadline = time.monotonic() + 5
+                        while ask_id not in self.elicitation_replies and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        reply = self.elicitation_replies.get(ask_id) or {}
+                        self._send({
+                            'jsonrpc': '2.0', 'method': 'session/update',
+                            'params': {'sessionId': sid, 'update': {'sessionUpdate': 'agent_message_chunk', 'messageId': 'step-2',
+                                                                     'content': {'type': 'text', 'text': 'asked:' + json.dumps(reply.get('result'), sort_keys=True)}}},
+                        })
                     # Emit a tool_call + tool_call_update + streamed assistant chunks
                     if 'RUN_TOOL' in text:
                         self._send({
@@ -301,6 +327,40 @@ class GeminiAcpClientTests(unittest.TestCase):
             self.assertTrue(any(u.get('sessionUpdate') == 'tool_call_update' for u in updates_1))
             self.assertEqual(len(procs), 1, 'cancelling sid2 must NOT restart or kill the shared process')
             self.assertTrue(client.is_running())
+        finally:
+            client.close()
+
+    def test_elicitation_create_goes_to_the_turn_handler_and_its_answer_is_returned(self):
+        procs = []
+        def factory(*_a, **_kw):
+            p = _FakeAcpProcess()
+            procs.append(p)
+            return p
+
+        client = gemini_acp.GeminiAcpClient('/bin/agy', popen_fn=factory)
+        try:
+            sid = client.open_session(cwd='/w/a', model='gemini-4-neon-high')
+            self.assertEqual(procs[0].initialize_params['clientCapabilities'], {'elicitation': {'form': True}})
+            seen = []
+
+            def on_elicitation(params, answer):
+                seen.append(params)
+                self.assertEqual(params['requestedSchema']['properties']['q1']['title'], 'Which?')
+                self.assertTrue(answer({'action': 'accept', 'content': {'q1': '2'}}))
+
+            updates = []
+            resp = client.run_prompt(sid, 'ASK me', on_update=updates.append, on_elicitation=on_elicitation)
+            self.assertEqual(resp['result']['stopReason'], 'end_turn')
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(len(procs[0].elicitation_replies), 1)
+            self.assertEqual(next(iter(procs[0].elicitation_replies.values()))['result'], {'action': 'accept', 'content': {'q1': '2'}})
+            self.assertTrue(any('asked:{"action": "accept"' in (u.get('content') or {}).get('text', '') for u in updates))
+
+            # No handler for a turn: the agent is told the question was declined instead of being left waiting.
+            resp = client.run_prompt(sid, 'ASK again')
+            self.assertEqual(resp['result']['stopReason'], 'end_turn')
+            self.assertEqual(len(procs[0].elicitation_replies), 2)
+            self.assertEqual(sorted(r['result']['action'] for r in procs[0].elicitation_replies.values()), ['accept', 'decline'])
         finally:
             client.close()
 
@@ -476,6 +536,64 @@ class GeminiAcpClientTests(unittest.TestCase):
                     self.assertEqual(job3['status'], 'cancelled')
                     self.assertTrue(fake_acp.is_running(), 'stopping one Gemini turn must NOT kill the shared ACP daemon')
                     self.assertEqual(len(procs), 1)
+                finally:
+                    fake_acp.close()
+
+    def test_bridge_gemini_ask_question_is_a_card_answered_through_elicitation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tok = root / 'token'
+            tok.write_text('tok123', encoding='ascii')
+            cfg = root / 'config.json'
+            cfg.write_text(json.dumps({
+                'project_root': str(root), 'project_name': 'demo', 'device_name': 'test',
+                'claude': '/bin/true', 'gemini': '/bin/agy', 'providers': ['gemini'],
+                'state_file': str(root / 'state.json'), 'token_file': str(tok), 'port': 0,
+            }), encoding='utf-8')
+            with patch.dict(os.environ, {'WORKANYWHERE_CONFIG': str(cfg)}):
+                spec = importlib.util.spec_from_file_location('claude_bridge_acp_ask_test', ROOT / 'services' / 'bridge' / 'claude_bridge.py')
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            fake_home = root / 'home'
+            fake_home.mkdir()
+            procs = []
+            def factory(*_a, **_kw):
+                p = _FakeAcpProcess()
+                procs.append(p)
+                return p
+            fake_acp = gemini_acp.GeminiAcpClient('/bin/agy', cwd=str(root), popen_fn=factory, log_file=root / 'acp.log')
+            fake_acp._force_use = True
+            mod.GEMINI_ACP = fake_acp
+            with patch.object(mod.native_sessions, 'HOME', fake_home):
+                try:
+                    tid = '22222222-2222-4222-8222-222222222222'
+                    mod.STATE['threads'][tid] = {
+                        'id': tid, 'title': 'ACP ask', 'provider': 'gemini', 'cwd': str(root),
+                        'model': 'gemini-4-neon-high', 'resumable': False, 'messages': [], 'updated_at': time.time(),
+                    }
+                    job = {'id': 'jobask', 'thread_id': tid, 'provider': 'gemini', 'model': 'gemini-4-neon-high',
+                           'input_text': 'ASK me', 'status': 'running', 'created_at': time.time()}
+                    mod.STATE['jobs']['jobask'] = job
+                    t = threading.Thread(target=mod.execute, args=(job,))
+                    t.start()
+                    deadline = time.monotonic() + 5
+                    while not job.get('questions') and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue(job.get('questions'), 'the elicitation became a question on the job')
+                    card = mod.public_question(job['questions'][0])
+                    self.assertEqual((card['kind'], card['status'], card['message']), ('gemini', 'pending', 'The agent has a question.'))
+                    self.assertEqual(card['questions'][0]['title'], 'Which?')
+                    self.assertEqual([(o['value'], o['label']) for o in card['questions'][0]['options']], [('1', 'A'), ('2', 'B')])
+                    self.assertTrue(card['questions'][0]['other'])
+                    listed = next(t_ for p in mod.snapshot()['projects'] for t_ in p['threads'] if t_['id'] == tid)
+                    self.assertEqual(listed['questions_pending'], 1)
+                    self.assertEqual(mod.answer_question(tid, card['id'], {'q1': ['2']})['status'], 'answered')
+                    t.join(5)
+                    self.assertEqual(job['status'], 'completed', job.get('error'))
+                    replies = list(procs[0].elicitation_replies.values())
+                    self.assertEqual(len(replies), 1)
+                    self.assertEqual(replies[0]['result'], {'action': 'accept', 'content': {'q1': '2'}})
+                    self.assertTrue(any('asked:{"action": "accept"' in m.get('text', '') for m in mod.STATE['threads'][tid]['messages']))
                 finally:
                     fake_acp.close()
 

@@ -190,7 +190,7 @@ CODEX_PERMISSIONS = {
     'edits': ('on-request', 'workspace-write', {'type': 'workspaceWrite'}, 'user'),
     'ask': ('untrusted', 'read-only', {'type': 'readOnly'}, 'user'),
 }
-CLAUDE_ALWAYS_ALLOWED = {'AskUserQuestion', 'TodoWrite'}  # asking the user and keeping a list change nothing
+CLAUDE_ALWAYS_ALLOWED = {'TodoWrite'}  # keeping a list changes nothing (AskUserQuestion is a card on the page)
 APPROVAL_DECISIONS = ('allow', 'allow_session', 'deny')
 ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 STREAM_LOCK = threading.Lock()
@@ -826,6 +826,10 @@ def snapshot(*, tasks=False, goals_by_thread=None):
         if pending:
             thread['approvals_pending'] = len(pending)  # the turn waits for the user to allow or deny something
             thread['approval_at'] = max(a.get('created_at', 0) for a in pending)  # the newest, for phone notifications
+        pending_questions = [q for j in jobs for q in j.get('questions', ()) if q['status'] == 'pending']
+        if pending_questions:
+            thread['questions_pending'] = len(pending_questions)  # the turn waits for the user to answer a question
+            thread['question_at'] = max(q.get('created_at', 0) for q in pending_questions)
         if tasks:
             details = task_details(item, jobs, pending, latest_by_thread.get(item['id']), last_message)
             if details:
@@ -1585,6 +1589,169 @@ def public_approval(approval):
     return {k: approval[k] for k in ('id', 'kind', 'title', 'detail', 'path', 'note', 'status', 'created_at') if k in approval}
 
 
+def add_question(job, handle, question, respond):
+    """Hold a question the CLI is waiting on (Gemini ask_question, Claude AskUserQuestion, Codex request_user_input)
+    until the page answers it. `respond(answers)` gives the CLI the answer — {question id: [values]} or None to skip —
+    and returns whether it could (False, OSError or ValueError: the CLI no longer reads its input)."""
+    with LOCK:
+        question.update(status='pending', created_at=time.time())
+        job.setdefault('questions', []).append(question)
+        handle.setdefault('answers', {})[question['id']] = respond
+        handle.setdefault('pending_questions', {})[question['id']] = question
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={job['thread_id']})
+
+
+def answer_question(thread_id, question_id, answers):
+    """The page's answer to a pending question: {question id: [values]} (an option's value, or free text), or None
+    to skip. None when there is no such pending question (answered meanwhile, or its turn is over), or when the answer
+    could not reach the CLI: then the question is over unanswered."""
+    with LOCK:
+        job = next((j for j in STATE['jobs'].values() if j['thread_id'] == thread_id and j['status'] == 'running'), None)
+        question = next((q for q in (job or {}).get('questions', ()) if q['id'] == question_id and q['status'] == 'pending'), None)
+        handle = RUNNING.get(job['id']) if job else None
+        respond = handle.get('answers', {}).pop(question_id, None) if question and handle else None
+        if respond is None:
+            return None
+        handle.get('pending_questions', {}).pop(question_id, None)
+    try:
+        written = respond(answers)  # outside LOCK: it writes to the CLI
+    except (OSError, ValueError):
+        written = False
+    with LOCK:
+        if written:
+            question.update(status='skipped' if answers is None else 'answered', answers=answers, answered_at=time.time())
+        else:
+            question['status'] = 'expired'
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+    return public_question(question) if written else None
+
+
+def expire_questions(handle):
+    """The turn ended (stopped, failed or finished) while questions waited: tell the CLI they went unanswered."""
+    if not handle:
+        return
+    with LOCK:
+        pending = [(qid, handle['pending_questions'].pop(qid), handle.get('answers', {}).pop(qid, None))
+                   for qid in list(handle.get('pending_questions', ()))]
+    for _qid, _question, respond in pending:
+        if respond is not None:
+            try:
+                respond(None)
+            except (OSError, ValueError):
+                pass
+    with LOCK:
+        for _qid, question, _respond in pending:
+            if question.get('status') == 'pending':
+                question['status'] = 'expired'
+
+
+def public_question(question):
+    return {k: question[k] for k in ('id', 'kind', 'title', 'message', 'questions', 'status', 'created_at', 'answers') if k in question}
+
+
+def next_question_id(job, handle):
+    with LOCK:
+        handle['question_seq'] = handle.get('question_seq', 0) + 1
+        return f"{job['id'][:12]}-q{handle['question_seq']}"
+
+
+def question_option(label, value=None, description=''):
+    return {'value': str(value if value is not None else label), 'label': str(label), 'description': str(description or '')}
+
+
+def describe_gemini_question(params):
+    """What a Gemini `ask_question` asks, from the ACP form schema (`q1`, `q1_other`, ... properties)."""
+    schema = params.get('requestedSchema') if isinstance(params, dict) else None
+    props = schema.get('properties') if isinstance(schema, dict) else None
+    props = props if isinstance(props, dict) else {}
+    questions = []
+    for key, prop in props.items():
+        if not isinstance(prop, dict) or key.endswith('_other'):
+            continue
+        title = str(prop.get('title') or prop.get('description') or key)
+        options, multi = [], False
+        if isinstance(prop.get('oneOf'), list):
+            options = [question_option(o.get('title') or o.get('const'), o.get('const'))
+                       for o in prop['oneOf'] if isinstance(o, dict) and 'const' in o]
+        elif isinstance(prop.get('items'), dict) and isinstance(prop['items'].get('anyOf'), list):
+            multi = True
+            options = [question_option(o.get('title') or o.get('const'), o.get('const'))
+                       for o in prop['items']['anyOf'] if isinstance(o, dict) and 'const' in o]
+        other_prop = props.get(key + '_other') if isinstance(props.get(key + '_other'), dict) else {}
+        questions.append({
+            'id': str(key), 'title': title, 'header': '', 'multi': multi, 'options': options,
+            'other': bool(other_prop) or not options, 'secret': False,
+            'other_label': str(other_prop.get('title') or ''),
+            **({'other_hint': str(other_prop['description'])} if other_prop.get('description') else {}),
+        })
+    return {'kind': 'gemini', 'title': 'Gemini 想问你', 'message': str((params or {}).get('message') or '') if isinstance(params, dict) else '', 'questions': questions}
+
+
+def gemini_elicitation_responder(question, answer):
+    """Turn the page's {question id: [values]} into the ACP elicitation result agy expects."""
+    def respond(answers):
+        if answers is None:
+            return bool(answer({'action': 'decline'}))
+        content = {}
+        for q in question['questions']:
+            values = [str(v) for v in (answers.get(q['id']) or ()) if str(v).strip()] if isinstance(answers, dict) else []
+            if not values:
+                continue
+            if not q['options']:
+                content[q['id']] = ', '.join(values) if q['multi'] else values[0]
+                continue
+            consts = {o['value'] for o in q['options']}
+            picked = [v for v in values if v in consts]
+            other = [v for v in values if v not in consts]
+            if picked:
+                content[q['id']] = picked if q['multi'] else picked[0]
+            if other:
+                content[q['id'] + '_other' if q.get('other') else q['id']] = ', '.join(other)
+        if not content:
+            return bool(answer({'action': 'decline'}))
+        return bool(answer({'action': 'accept', 'content': content}))
+    return respond
+
+
+def describe_claude_question(tool_input):
+    """What Claude's AskUserQuestion asks, for the page's question card."""
+    questions = []
+    for i, q in enumerate(tool_input.get('questions') or [], 1):
+        if not isinstance(q, dict):
+            continue
+        options = [question_option(o.get('label'), o.get('label'), o.get('description'))
+                   for o in q.get('options') or [] if isinstance(o, dict) and o.get('label')]
+        questions.append({'id': f'q{i}', 'title': str(q.get('question') or ''), 'header': str(q.get('header') or ''),
+                          'multi': bool(q.get('multiSelect')), 'options': options, 'other': True, 'secret': False})
+    return {'kind': 'claude', 'title': 'Claude 想问你', 'message': '', 'questions': questions}
+
+
+def claude_question_answers(question, answers):
+    """The page's answers as Claude's AskUserQuestion output: {question text: answer}, multi-select comma-separated.
+    An unanswered question reads as no preference, which is how Claude's own clients report a skipped card."""
+    result = {}
+    for q in question['questions']:
+        values = [str(v) for v in (answers.get(q['id']) or ()) if str(v).strip()] if isinstance(answers, dict) else []
+        labels = {o['value']: o['label'] for o in q['options']}
+        shown = [labels.get(v, v) for v in values]
+        result[q['title']] = ', '.join(shown) if shown else '[No preference]'
+    return result
+
+
+def describe_codex_question(params):
+    """What Codex's item/tool/requestUserInput asks, for the page's question card."""
+    questions = []
+    for i, q in enumerate(params.get('questions') or [], 1):
+        if not isinstance(q, dict):
+            continue
+        options = [question_option(o.get('label'), o.get('label'), o.get('description'))
+                   for o in q.get('options') or [] if isinstance(o, dict) and o.get('label')]
+        questions.append({'id': str(q.get('id') or f'q{i}'), 'title': str(q.get('question') or ''), 'header': str(q.get('header') or ''),
+                          'multi': False, 'options': options, 'other': bool(q.get('isOther', True)) or not options,
+                          'secret': bool(q.get('isSecret'))})
+    return {'kind': 'codex', 'title': 'Codex 想问你', 'message': '', 'questions': questions}
+
+
 def dispatch_codex_local(job):
     """Make one submission attempt. The original process owns execution, approvals and history."""
     tid = job['thread_id']
@@ -2064,6 +2231,22 @@ def execute(job):
                         approval = describe_codex_request(rpc_method, rpc_params, codex_files.get(rpc_params.get('itemId')))
                         approval['id'] = f"{job['id'][:12]}-{event['id']}"
                         add_approval(job, handle, approval, respond)
+                        continue
+                    if rpc_method == 'item/tool/requestUserInput':
+                        # Codex's request_user_input: a question card on the page; the reply maps question id -> answers.
+                        asked_question = describe_codex_question(rpc_params)
+                        def respond_question(answers, rid=event['id'], asked_question=asked_question):
+                            reply_answers = {}
+                            for q in asked_question['questions']:
+                                values = [str(v) for v in (answers.get(q['id']) or ()) if str(v).strip()] if isinstance(answers, dict) else []
+                                reply_answers[q['id']] = {'answers': values}
+                            send_rpc({'id': rid, 'result': {'answers': reply_answers}})
+                            return True
+                        if asked_question['questions']:
+                            asked_question['id'] = next_question_id(job, handle)
+                            add_question(job, handle, asked_question, respond_question)
+                        else:
+                            send_rpc({'id': event['id'], 'result': {'answers': {}}})
                         continue
                     # Never deadlock waiting on other interactive server-to-client requests in headless mode.
                     try:
@@ -2850,6 +3033,7 @@ def execute(job):
                     for approval in job.get('approvals', ()):
                         if approval['status'] == 'pending':
                             approval['status'] = 'expired'
+                    expire_questions(handle)
                     settle_steers(job)
                     item['updated_at'] = item['bridge_finished_at'] = time.time()
                     append_message(item, {'id': job['id'] + ':end', 'role': 'system', 'phase': 'turn_completed', 'text': '本轮已完成',
@@ -2902,10 +3086,24 @@ def execute(job):
                                                                                  'error': 'Work Anywhere 不支持这个请求'}})
                         continue
                     tool, tool_input = request.get('tool_name') or 'tool', request.get('input') or {}
-                    def reply(decision, request_id=request_id, tool_input=tool_input):
+                    def reply(decision, request_id=request_id, tool_input=tool_input, updated=None):
                         body = ({'behavior': 'deny', 'message': '用户在网页上拒绝了这个操作'} if decision == 'deny' else
-                                {'behavior': 'allow', 'updatedInput': tool_input})
+                                {'behavior': 'allow', 'updatedInput': tool_input if updated is None else updated})
                         return write_control({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': request_id, 'response': body}})
+                    if tool == 'AskUserQuestion':
+                        if input_open[0] and not job.get('cancel_requested'):
+                            # Claude's question goes to the page as a card; its answer rides back in the tool's input
+                            # (answers: {question text: answer}), which is how Claude's own clients hand it to the CLI.
+                            asked_question = describe_claude_question(tool_input)
+                            if asked_question['questions']:
+                                asked_question['id'] = next_question_id(job, handle)
+                                asked_question['request_id'] = request_id
+                                def respond_question(answers, asked_question=asked_question, tool_input=tool_input, reply=reply):
+                                    return reply('allow', updated={**tool_input, 'answers': claude_question_answers(asked_question, answers)})
+                                add_question(job, handle, asked_question, respond_question)
+                                continue
+                        reply('allow')  # nothing to ask, or no input left to answer on
+                        continue
                     if tool in CLAUDE_ALWAYS_ALLOWED or tool in claude_allowed:
                         reply('allow')
                         continue
@@ -2942,7 +3140,13 @@ def execute(job):
                         cancelled = [a for a in job.get('approvals', ()) if a['id'] == event.get('request_id') and a['status'] == 'pending']
                         for approval in cancelled:
                             approval['status'] = 'expired'
-                        if cancelled:
+                        cancelled_questions = [q for q in job.get('questions', ())
+                                               if q['status'] == 'pending' and q.get('request_id') == event.get('request_id')]
+                        for q in cancelled_questions:
+                            handle['answers'].pop(q['id'], None)
+                            handle.get('pending_questions', {}).pop(q['id'], None)
+                            q['status'] = 'expired'
+                        if cancelled or cancelled_questions:
                             save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
                     continue
                 # A result can be provisional: Claude stays alive to process background tool notifications.
@@ -3188,10 +3392,11 @@ def execute(job):
         if gemini_startup_timer is not None:
             gemini_startup_timer.cancel()
         with LOCK:
-            RUNNING.pop(job['id'], None)
+            ended_handle = RUNNING.pop(job['id'], None)
             for approval in job.get('approvals', ()):
                 if approval['status'] == 'pending':
                     approval['status'] = 'expired'  # the turn ended (stopped or failed) before anyone answered
+        expire_questions(ended_handle)
         if not kept_warm and process is not None:
             _reap_process(process)
         if process is not None and native_command and not command_validated and isinstance(getattr(process, 'pid', None), int):
@@ -3498,6 +3703,29 @@ def _run_gemini_acp_turn(job, item, thread_id, native_id, resume, cwd):
         RUNNING[job['id']] = acp_handle
         stop_now = job.get('cancel_requested')
 
+    def on_elicitation(params, answer):
+        # agy's ask_question: put it on the page as a question card and wait for the answer. The thread ends
+        # (cancelled or answered) when respond() sets done; expire_questions() declines it if the turn ends first.
+        described = describe_gemini_question(params)
+        if not described['questions']:
+            answer({'action': 'decline'})
+            return
+        described['id'] = next_question_id(job, acp_handle)
+        done = threading.Event()
+        responder = gemini_elicitation_responder(described, answer)
+
+        def respond(answers):
+            try:
+                return responder(answers)
+            finally:
+                done.set()
+
+        add_question(job, acp_handle, described, respond)
+        with LOCK:
+            item['last_message_at'] = item['updated_at'] = time.time()
+            publish_changes({'projects': True}, thread_ids={thread_id})
+        done.wait()
+
     if stop_now:
         clear_status()
         GEMINI_ACP.cancel_session(sid)
@@ -3630,6 +3858,7 @@ def _run_gemini_acp_turn(job, item, thread_id, native_id, resume, cwd):
                     on_steered=lambda _mid: finalize_text_step(),
                     on_steer_accepted=lambda mid: mark_steer_delivered(job, mid),
                     on_steer_rejected=on_steer_rejected,
+                    on_elicitation=on_elicitation,
                 )
                 break
             except gemini_acp.AcpDisconnectedError as exc:
@@ -3656,6 +3885,7 @@ def _run_gemini_acp_turn(job, item, thread_id, native_id, resume, cwd):
                 return {'code': 1, 'result': {'is_error': True, 'error': str(exc)}, 'last_assistant_id': last_assistant[0], 'stderr_tail': stderr_snapshot}
     finally:
         steer_open[0] = False
+        expire_questions(acp_handle)
         with LOCK:
             if job['id'] in RUNNING:
                 RUNNING[job['id']]['steer'] = None
@@ -3720,6 +3950,7 @@ def _gemini_pool_close_all():
 atexit.register(_gemini_pool_close_all)
 
 def interrupt_job(handle, *, strict=False, force_after=True):
+    expire_questions(handle)  # a question the page still shows is declined, so the agent can wind down
     # Shared persistent daemons (e.g. `agy acp`) cancel a single session cleanly via RPC; never kill the shared daemon.
     if handle.get('shared_process') and handle.get('interrupt'):
         try:
@@ -4636,6 +4867,8 @@ class Handler(BaseHTTPRequestHandler):
                             for s in unsettled_steers(j)]
                 approvals = [public_approval(a) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'running'
                              for a in j.get('approvals', ()) if a['status'] == 'pending']
+                questions = [public_question(q) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and j['status'] == 'running'
+                             for q in j.get('questions', ()) if q['status'] == 'pending']
                 # Queued messages dropped by a stop never ran, so the turn that ran last is the one to report on.
                 latest_job = max((dict(j) for j in STATE['jobs'].values() if j['thread_id'] == match[1] and not j.get('dropped')),
                                  key=lambda j: j.get('created_at', 0), default=None)
@@ -4687,6 +4920,8 @@ class Handler(BaseHTTPRequestHandler):
             messages += [{'id': s['id'], 'role': 'user', 'text': user_text(s), 'attachments': s.get('attachments', []), **native_sessions.message_time(s.get('at'))} for s in steering if s['id'] not in shown_ids]
             # What the running turn waits on: the page shows each as a card with 允许 / 本会话都允许 / 拒绝.
             messages += [{'id': 'approval:' + a['id'], 'role': 'approval', 'text': a['title'], 'approval': a} for a in approvals]
+            # A question the running turn waits on: the page shows it as a card with options and a submit button.
+            messages += [{'id': 'question:' + q['id'], 'role': 'question', 'text': q['title'], 'question': q} for q in questions]
             separate_queue = query.get('queue') == ['separate']
             if not separate_queue:
                 for job in waiting_jobs:
@@ -4908,6 +5143,35 @@ class Handler(BaseHTTPRequestHandler):
             if answered is None:
                 return self.send_json(409, {'error': '这个请求已经处理过，或者这一轮已经结束'})
             return self.send_json(200, {'approval': answered})
+        question = re.fullmatch(r'/threads/([0-9a-f-]{36})/questions/([A-Za-z0-9_-]{1,80})', self.path)
+        if question:
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or not 1 <= length <= 20000:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError
+                if payload.get('skip'):
+                    answers = None
+                else:
+                    raw = payload.get('answers')
+                    if not isinstance(raw, dict) or not raw:
+                        raise ValueError
+                    answers = {}
+                    for qid, values in raw.items():
+                        if not isinstance(qid, str) or not isinstance(values, (str, list)):
+                            raise ValueError
+                        values = [values] if isinstance(values, str) else values
+                        if not all(isinstance(v, str) for v in values) or len(values) > 50:
+                            raise ValueError
+                        answers[qid] = [v[:4000] for v in values if v.strip()]
+            except (ValueError, AttributeError):
+                return self.send_json(400, {'error': '无效的回答'})
+            answered = answer_question(question[1], question[2], answers)
+            if answered is None:
+                return self.send_json(409, {'error': '这个问题已经回答过，或者这一轮已经结束'})
+            return self.send_json(200, {'question': answered})
         if current_turn.handle(self, urlsplit(self.path).path, interrupt_current_turn):
             return
         stop = re.fullmatch(r'/threads/([0-9a-f-]{36})/stop', self.path)

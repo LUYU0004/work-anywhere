@@ -917,7 +917,7 @@ class NativeTests(unittest.TestCase):
                 {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'tool_calls': [ask('旧问题？')]},
                 {'step_index': 2, 'type': 'USER_INPUT', 'content': '<USER_REQUEST>\n二\n</USER_REQUEST>'},
                 {'step_index': 3, 'type': 'PLANNER_RESPONSE', 'tool_calls': [{'name': 'run_command', 'args': {'CommandLine': '"ls"'}}]}])
-            self.assertEqual(native.gemini_pending_question('gem-par')['text'], 'Gemini 提问：现在的问题？\n（网页上无法作答，Gemini 会自行继续）')
+            self.assertEqual(native.gemini_pending_question('gem-par')['text'], 'Gemini 提问：现在的问题？')
             self.assertIsNone(native.gemini_pending_question('gem-none'), "an earlier turn's question is not this step's")
 
     def test_gemini_history_leaves_out_failed_web_tries_on_a_desktop_session(self):
@@ -978,7 +978,7 @@ class NativeTests(unittest.TestCase):
             messages = native.gemini_history(item)
         self.assertEqual([(m['role'], m.get('phase'), m['text']) for m in messages], [
             ('user', None, '搭环境'),
-            ('assistant', 'commentary', 'Gemini 提问：搭建哪部分？\n- 本机环境\n- 远端沙箱\n（网页上无法作答，Gemini 会自行继续）'),
+            ('assistant', 'commentary', 'Gemini 提问：搭建哪部分？\n- 本机环境\n- 远端沙箱'),
             ('assistant', 'final_answer', '没有选，我先按本机来')])
 
     @staticmethod
@@ -1128,7 +1128,7 @@ class NativeTests(unittest.TestCase):
             ('a:cmd:4', 'command', 'command', '$ ls'),
             ('a:cmd:5', 'command', 'command', '▶ read_file · b.txt'),
             ('a:cmd:6', 'command', 'command', '▶ 后台任务 · 查看状态 · task-3'),
-            ('a:cmd:7', 'assistant', 'commentary', 'Gemini 提问：用哪个？\n- 甲\n- 乙\n（网页上无法作答，Gemini 会自行继续）'),
+            ('a:cmd:7', 'assistant', 'commentary', 'Gemini 提问：用哪个？\n- 甲\n- 乙'),
             ('a:step:8', 'assistant', 'final_answer', '看完了'),
             ('a:end', 'system', 'turn_completed', '本轮已完成'),
             ('b:user', 'user', None, '再看'),
