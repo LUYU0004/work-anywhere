@@ -142,7 +142,7 @@ AGENT_UPDATES = AgentUpdateManager({
     **({'gemini': lambda: CONFIG['gemini']} if GEMINI_ACCOUNT and 'gemini' in ENABLED and CONFIG.get('gemini') else {}),
 }, is_busy=agent_busy, on_upgraded=agent_upgraded)
 CLAUDE_COMMANDS = claude_commands.Catalog()
-MAX_WORKERS = max(1, min(8, int(CONFIG.get('max_workers', 4))))
+MAX_WORKERS = max(1, min(128, int(CONFIG.get('max_workers', 4))))
 CODEX_OPEN_ELSEWHERE = '其他程序正在使用这条 Codex 会话。请等任务结束并退出原会话，再从网页继续。'
 GEMINI_SIGN_IN = 'Gemini 未登录，请在「账号与订阅」中登录 Antigravity 后重试'
 GEMINI_LOGIN_HINT = re.compile(r"run 'agy' to log in|please sign in", re.I)
