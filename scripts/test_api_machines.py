@@ -377,6 +377,24 @@ class MachineRoutingTests(unittest.TestCase):
         self.assertEqual(self.call(f'/api/codex/threads/{THREAD}/approvals/a%2Fb?machine=218', {'decision': 'allow'})[0], 404)
         self.assertEqual(len(self.b218.seen), 1, 'nothing invalid reaches the bridge')
 
+    def test_a_question_answer_goes_to_the_machine_running_the_turn(self):
+        self.b217.relays = [{'id': '130', 'label': '130', 'online': True}]
+        self.call_json('/api/codex/projects')
+        self.b217.seen, self.b217.bodies = [], []
+        for machine in ('218', '217/130'):
+            status, _ = self.call_json(f'/api/codex/threads/{THREAD}/questions/1-1?machine={machine}',
+                                       {'answers': {'q1': ['仅设置测试 Key', 'another']}})
+            self.assertEqual(status, 200, machine)
+        self.assertEqual([s[1] for s in self.b218.seen], [f'/threads/{THREAD}/questions/1-1'])
+        self.assertEqual([s[1] for s in self.b217.seen], [f'/relay/130/threads/{THREAD}/questions/1-1'])
+        self.assertEqual(self.b217.bodies, [{'answers': {'q1': ['仅设置测试 Key', 'another']}}])
+        self.assertEqual(self.call_json(f'/api/codex/threads/{THREAD}/questions/1-1?machine=218', {'skip': True})[0], 200)
+        self.assertEqual(self.b218.bodies[-1], {'skip': True})
+        for bad in ({'answers': 'x'}, {'answers': {}}, {'answers': {'q1': 1}}, {'decision': 'allow'}, []):
+            self.assertEqual(self.call_json(f'/api/codex/threads/{THREAD}/questions/1-1?machine=218', bad)[0], 400, bad)
+        self.assertEqual(self.call(f'/api/codex/threads/{THREAD}/questions/a%2Fb?machine=218', {'skip': True})[0], 404)
+        self.assertEqual(len(self.b218.seen), 2, 'nothing invalid reaches the bridge')
+
     def test_phone_notifications_routes(self):
         api = f'http://127.0.0.1:{self.api.server_address[1]}'
         def get(path):
