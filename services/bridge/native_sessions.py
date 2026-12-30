@@ -144,7 +144,7 @@ def _unquote_tool_args(args):
 
 
 def _ask_question_text(args):
-    """What Gemini asked with ask_question. The web cannot answer it; agy then goes on by itself."""
+    """What Gemini asked with ask_question, as kept in history. The live question is a card on the page."""
     questions = args.get('questions') if isinstance(args, dict) else None
     lines = []
     for question in questions if isinstance(questions, list) else []:
@@ -152,7 +152,7 @@ def _ask_question_text(args):
             options = question.get('options')
             lines.append(str(question['question']).strip())
             lines += ['- ' + str(option).strip() for option in (options if isinstance(options, list) else []) if str(option).strip()]
-    return 'Gemini 提问：' + '\n'.join(lines) + '\n（网页上无法作答，Gemini 会自行继续）' if lines else None
+    return 'Gemini 提问：' + '\n'.join(lines) if lines else None
 
 
 GEMINI_NOTICE = re.compile(r'\[Message\] timestamp=\S* sender=(\S*) priority=\S* content=')

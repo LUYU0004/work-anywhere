@@ -1636,7 +1636,7 @@ for line in sys.stdin:
             c4 = b.claim_job()
         self.assertEqual(c4['id'], queued_same['job_id'])
 
-    def test_codex_request_user_input_is_answered_by_the_page(self):
+    def test_codex_server_request_replies_with_error_without_hanging(self):
         b = self.bridge
         b.MULTI = True
         with b.LOCK:
@@ -1662,11 +1662,9 @@ for line in sys.stdin:
                         self._out_q.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-2'}}}))
                     elif method == 'turn/start':
                         self._out_q.put(json.dumps({'id': 3, 'result': {'turn': {'id': 't1'}}}))
-                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/tool/requestUserInput', 'params': {
-                            'questions': [{'id': 'q1', 'header': '选择', 'question': '用哪个？',
-                                           'options': [{'label': 'A', 'description': '方案 A'}]}],
-                            'isBlocking': True, 'itemId': 'i1', 'threadId': 'codex-2', 'turnId': 't1'}}))
-                    elif msg.get('id') == 99 and 'result' in msg:
+                        # A server-to-client request the web cannot answer, which would deadlock if unhandled.
+                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/tool/call', 'params': {}}))
+                    elif msg.get('id') == 99 and 'error' in msg:
                         self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'm1', 'type': 'agentMessage', 'text': 'Recovered', 'phase': 'final_answer'}}}))
                         self._out_q.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}))
                         self._out_q.put(None)
@@ -1682,17 +1680,9 @@ for line in sys.stdin:
             def poll(self): return 0 if self.closed else None
         with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
              patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: FakeCodexWithServerReq()):
-            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
-            runner.start()
-            self._until(lambda: any(a['status'] == 'pending' for a in b.STATE['jobs'][new['job_id']].get('approvals', ())))
-            approval = b.STATE['jobs'][new['job_id']]['approvals'][0]
-            self.assertEqual(approval['kind'], 'question')
-            self.assertEqual(approval['questions'][0]['options'][0]['label'], 'A')
-            self.assertEqual(b.answer_approval(new['thread_id'], approval['id'], {'answers': {'q1': {'answers': ['A']}}})['status'], 'allowed')
-            runner.join(5)
+            b.execute(b.STATE['jobs'][new['job_id']])
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
-        answer = next(m for m in sent_messages if m.get('id') == 99 and 'result' in m)
-        self.assertEqual(answer['result'], {'answers': {'q1': {'answers': ['A']}}})
+        self.assertTrue(any(m.get('id') == 99 and m.get('error', {}).get('code') == -32601 for m in sent_messages))
 
     def _blocking_process(self, signals, ends_on=(15,)):
         """A CLI process that prints nothing until one of the signals in ends_on reaches it."""
@@ -4110,36 +4100,6 @@ for line in sys.stdin:
             again = b.submit(new['thread_id'], {'text': 'more', 'confirmed': True})
         self.assertEqual(b.STATE['jobs'][again['job_id']]['permission'], 'auto')
 
-    def test_claude_question_options_are_answered_by_the_page(self):
-        b = self.bridge
-        with b.LOCK:
-            new = b.submit(None, {'text': 'pick one', 'confirmed': True, 'permission': 'ask'})
-        tid = new['thread_id']
-        def replies(msg):
-            if msg.get('type') == 'user':
-                return [{'type': 'user', 'isReplay': True, 'uuid': msg.get('uuid'), 'message': {'content': msg['message']['content']}},
-                        self._ask('q-1', 'AskUserQuestion', {'questions': [{
-                            'header': '方案', 'question': '用哪个？', 'multiSelect': False,
-                            'options': [{'label': 'A', 'description': '方案 A'}, {'label': 'B', 'description': '方案 B'}]}]})]
-            if msg.get('type') == 'control_response' and msg['response']['request_id'] == 'q-1':
-                return [{'type': 'result', 'is_error': False, 'result': 'done'}]
-            return []
-        Process, written = self._scripted_process(replies)
-        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
-            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
-            runner.start()
-            self._until(lambda: any(a['id'] == 'q-1' and a['status'] == 'pending'
-                                    for a in b.STATE['jobs'][new['job_id']].get('approvals', ())))
-            approval = next(a for a in b.STATE['jobs'][new['job_id']]['approvals'] if a['id'] == 'q-1')
-            self.assertEqual((approval['kind'], approval['decisions']), ('question', ['answer']))
-            self.assertEqual(approval['questions'][0]['options'][0], {'label': 'A', 'description': '方案 A'})
-            self.assertEqual(b.answer_approval(tid, 'q-1', {'answers': {'0': {'answers': ['A']}}})['status'], 'allowed')
-            runner.join(5)
-        answer = next(m for m in written if m.get('type') == 'control_response' and m['response']['request_id'] == 'q-1')
-        self.assertEqual(answer['response']['response']['behavior'], 'allow')
-        self.assertEqual(answer['response']['response']['updatedInput']['answers'], {'用哪个？': 'A'})
-        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
-
     def test_claude_asks_and_the_page_answers(self):
         b = self.bridge
         with b.LOCK:
@@ -4186,6 +4146,145 @@ for line in sys.stdin:
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
         listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
         self.assertNotIn('approvals_pending', listed)
+
+    def test_claude_ask_user_question_is_a_card_answered_into_the_tool_input(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'pick', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def ask(rid, questions):
+            return {'type': 'control_request', 'request_id': rid, 'request': {'subtype': 'can_use_tool', 'tool_name': 'AskUserQuestion',
+                                                                             'input': {'questions': questions}}}
+        first = ask('req-q1', [
+            {'question': 'Which color?', 'header': 'Color', 'multiSelect': False,
+             'options': [{'label': 'Red', 'description': 'red'}, {'label': 'Blue', 'description': 'blue'}]},
+            {'question': 'Which parts?', 'header': 'Parts', 'multiSelect': True,
+             'options': [{'label': 'Alpha', 'description': ''}, {'label': 'Beta', 'description': ''}]},
+        ])
+        second = ask('req-q2', [{'question': 'Anything else?', 'header': 'Note', 'multiSelect': False, 'options': [{'label': 'Yes', 'description': ''}, {'label': 'No', 'description': ''}]}])
+        def replies(msg):
+            if msg.get('type') == 'user':
+                return [{'type': 'user', 'isReplay': True, 'uuid': msg.get('uuid'), 'message': {'content': msg['message']['content']}},
+                        {'type': 'system', 'subtype': 'init'}, first]
+            if msg.get('type') == 'control_response':
+                rid = msg['response']['request_id']
+                if rid == 'req-q1':
+                    return [second]
+                if rid == 'req-q2':
+                    return [{'type': 'result', 'result': 'done', 'is_error': False}]
+            return []
+        Process, written = self._scripted_process(replies)
+        job = b.STATE['jobs'][new['job_id']]
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(job,))
+            runner.start()
+            self._until(lambda: job.get('questions'))
+            card = b.public_question(job['questions'][0])
+            self.assertEqual((card['kind'], card['status'], card['title']), ('claude', 'pending', 'Claude 想问你'))
+            self.assertEqual([(q['id'], q['title'], q['multi']) for q in card['questions']],
+                             [('q1', 'Which color?', False), ('q2', 'Which parts?', True)])
+            self.assertEqual([[o['label'] for o in q['options']] for q in card['questions']], [['Red', 'Blue'], ['Alpha', 'Beta']])
+            self.assertTrue(all(q['other'] for q in card['questions']))
+            listed = next(t for p in b.snapshot()['projects'] for t in p['threads'] if t['id'] == tid)
+            self.assertEqual(listed['questions_pending'], 1)
+            self.assertNotIn('approvals_pending', listed)
+            self.assertIsNone(b.answer_question(tid, 'nope', {'q1': ['Red']}), 'no such question')
+            self.assertEqual(b.answer_question(tid, card['id'], {'q1': ['Blue'], 'q2': ['Alpha', 'Beta']})['status'], 'answered')
+            self.assertIsNone(b.answer_question(tid, card['id'], {'q1': ['Red']}), 'answered once only')
+            self._until(lambda: len(job.get('questions', ())) == 2)
+            skipped = job['questions'][1]
+            self.assertEqual(b.answer_question(tid, skipped['id'], None)['status'], 'skipped')
+            runner.join(5)
+        self.assertEqual(job['status'], 'completed')
+        answers = {m['response']['request_id']: m['response']['response'] for m in written if m.get('type') == 'control_response'}
+        self.assertEqual(answers['req-q1']['behavior'], 'allow')
+        self.assertEqual(answers['req-q1']['updatedInput']['answers'], {'Which color?': 'Blue', 'Which parts?': 'Alpha, Beta'})
+        self.assertEqual(answers['req-q1']['updatedInput']['questions'], first['request']['input']['questions'])
+        self.assertEqual(answers['req-q2']['updatedInput']['answers'], {'Anything else?': '[No preference]'})
+
+    def test_codex_request_user_input_is_a_card_answered_with_question_ids(self):
+        b = self.bridge
+        b.MULTI = True
+        with b.LOCK:
+            new = b.submit(None, {'text': 'run', 'confirmed': True}, {'provider': 'codex', 'root': str(b.ROOT)})
+        tid = new['thread_id']
+        sent_messages = []
+        params = {'threadId': 'codex-2', 'turnId': 't1', 'itemId': 'q-item', 'isBlocking': True,
+                  'questions': [{'id': 'color', 'header': 'Color', 'question': 'Which color?', 'isOther': True, 'isSecret': False,
+                                 'options': [{'label': 'Red', 'description': 'red'}, {'label': 'Blue', 'description': 'blue'}]}]}
+        class FakeCodex:
+            def __init__(self):
+                self._out_q = __import__('queue').Queue()
+                self.stdin = self
+                self.stdout = self._iter_out()
+                self.stderr = io.StringIO('')
+                self.closed = False
+            def write(self, data):
+                for raw in data.splitlines():
+                    if not raw.strip():
+                        continue
+                    msg = json.loads(raw)
+                    sent_messages.append(msg)
+                    method = msg.get('method')
+                    if method == 'initialize':
+                        self._out_q.put(json.dumps({'id': 1, 'result': {}}))
+                    elif method == 'thread/start':
+                        self._out_q.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-2'}}}))
+                    elif method == 'turn/start':
+                        self._out_q.put(json.dumps({'id': 3, 'result': {'turn': {'id': 't1'}}}))
+                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/tool/requestUserInput', 'params': params}))
+                    elif msg.get('id') == 99 and 'result' in msg:
+                        self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'm1', 'type': 'agentMessage', 'text': 'Done', 'phase': 'final_answer'}}}))
+                        self._out_q.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}))
+                        self._out_q.put(None)
+            def flush(self): pass
+            def close(self): self.closed = True
+            def _iter_out(self):
+                while True:
+                    item = self._out_q.get(timeout=5)
+                    if item is None:
+                        break
+                    yield item + '\n'
+            def wait(self, timeout=None): return 0
+            def poll(self): return 0 if self.closed else None
+        job = b.STATE['jobs'][new['job_id']]
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: FakeCodex()):
+            runner = threading.Thread(target=b.execute, args=(job,))
+            runner.start()
+            self._until(lambda: job.get('questions'))
+            card = b.public_question(job['questions'][0])
+            self.assertEqual((card['kind'], card['status']), ('codex', 'pending'))
+            self.assertEqual(card['questions'][0]['id'], 'color')
+            self.assertEqual(card['questions'][0]['title'], 'Which color?')
+            self.assertEqual([o['label'] for o in card['questions'][0]['options']], ['Red', 'Blue'])
+            self.assertTrue(card['questions'][0]['other'])
+            self.assertEqual(b.answer_question(tid, card['id'], {'color': ['Blue']})['status'], 'answered')
+            runner.join(5)
+        self.assertEqual(job['status'], 'completed')
+        reply = next(m for m in sent_messages if m.get('id') == 99 and 'result' in m)
+        self.assertEqual(reply['result'], {'answers': {'color': {'answers': ['Blue']}}})
+
+    def test_the_question_route_checks_its_input(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'x', 'confirmed': True})
+        server = ThreadingHTTPServer(('127.0.0.1', 0), b.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def post(path, body):
+            req = urllib.request.Request(f'http://127.0.0.1:{server.server_port}' + path, data=json.dumps(body).encode(),
+                                         headers={'X-Voiceide-Bridge-Token': 'test-token', 'Content-Type': 'application/json'})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.load(exc)
+        base = '/threads/' + new['thread_id'] + '/questions/'
+        self.assertEqual(post(base + 'abc', {'answers': 'blue'}), (400, {'error': '无效的回答'}))
+        self.assertEqual(post(base + 'abc', {'answers': {'q1': [1]}}), (400, {'error': '无效的回答'}))
+        self.assertEqual(post(base + 'abc', {'answers': {'q1': ['Blue']}}), (409, {'error': '这个问题已经回答过，或者这一轮已经结束'}))
 
     def test_the_list_says_when_the_newest_pending_request_came(self):
         b = self.bridge

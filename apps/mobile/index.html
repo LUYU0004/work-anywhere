@@ -773,6 +773,12 @@
     .approval-note{margin-top:6px;font-size:12px;color:var(--muted)}
     .approval-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.approval-actions button{min-height:40px;padding:8px 16px;border-radius:999px;font-size:14px}.approval-actions button.secondary{border:1px solid var(--line-strong);background:var(--card)}
     .approval-feedback{margin-top:8px;font-size:13px;color:var(--ink-2)}.approval-feedback:empty{display:none}.approval-card.answered .approval-actions{display:none}
+    .bubble.question{align-self:stretch;white-space:normal}.bubble.question>.message-body{display:none}.bubble.question>.role{color:var(--accent);font-weight:600}
+    .question-card{margin-top:6px;min-width:0}.question-card-title{font-weight:600;line-height:1.6}.question-card-message{margin-top:4px;font-size:13px;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
+    .question-card .question-form{margin-top:8px}.question-card .question-option small{display:block;margin-top:2px;font-size:12px;line-height:1.45;color:var(--ink-2)}
+    .question-card .question-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;margin:0}.question-card .question-feedback{flex:1;min-width:0;margin:0;font-size:12px;line-height:1.4;overflow-wrap:anywhere}.question-card .question-feedback:empty{display:none}
+    .question-card .question-actions button{min-height:40px;padding:8px 16px;border-radius:999px;font-size:14px;margin:0}.question-card .question-actions button.secondary{border:1px solid var(--line-strong);background:var(--card)}
+    .question-card.answered .question-actions{display:none}
     @keyframes menu-in{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
     @keyframes sheet-in{from{opacity:.6;transform:translateY(40px)}to{opacity:1;transform:none}}
     @media(max-width:700px){.model-menu{position:fixed;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:72dvh;border-radius:26px 26px 0 0;border-width:1px 0 0;padding:6px 12px max(16px,env(safe-area-inset-bottom));z-index:41;animation-name:sheet-in;animation-duration:.18s}.model-menu:before{content:"";display:block;width:36px;height:4px;margin:4px auto 10px;border-radius:2px;background:var(--line-strong)}.model-backdrop{display:block;position:fixed;inset:0;z-index:40;background:var(--backdrop);animation:fade-in .15s ease-out both}.model-button{max-width:none}}
@@ -4826,6 +4832,14 @@ const uiText = initLanguage({
   "未确认内部问答的关联或格式，以下保留原文。": ["Unverified internal Q&A format or reference. Showing the original text.","内部の質問と回答の形式または関連を確認できないため、原文を表示します。"],
   "· Agent 自动汇报": ["· Agent report","· 自動報告"],
   "需要你批准": ["Approval required","承認が必要です"],
+  "需要你回答": ["Your answer needed","回答が必要です"],
+  "提交回答": ["Submit answer","回答を送信"],
+  "跳过": ["Skip","スキップ"],
+  "其他回答": ["Other answer","その他の回答"],
+  "回答已提交": ["Answer sent","回答を送信しました"],
+  "已跳过": ["Skipped","スキップしました"],
+  "这个问题已经回答过，或者这一轮已经结束": ["This question was already answered, or the turn is over","この質問は回答済みか、このターンは終了しています"],
+  "等你回答": ["Waiting for your answer","あなたの回答待ち"],
   "状态": ["Status","状態"],
   "命令输出": ["Command output","コマンド出力"],
   "你": ["You","あなた"],
@@ -7156,7 +7170,7 @@ const uiText = initLanguage({
     return legacy?{kind:'agent_report',sender:legacy[1]}:null;
   }
   function bubbleMetadata(node){return {...(node._timestamp?{timestamp:node._timestamp}:{}),...(node._messageSource?{message_source:node._messageSource}:{})}}
-  function bubbleRole(role){return role==='user'?'user':role==='system'?'system':role==='command'?'command':role==='approval'?'approval':'assistant'}
+  function bubbleRole(role){return role==='user'?'user':role==='system'?'system':role==='command'?'command':role==='approval'?'approval':role==='question'?'question':'assistant'}
   function updateBubble(item,role,text,phase,streaming=false,displayText=null){
     const prevRole=item.dataset.role||'',prevPhase=item.dataset.phase||'',prevStreaming=item.classList.contains('streaming');
     const wasUser=item.classList.contains('user'),source=reportSource(item,role,text),shownRole=source?'assistant':role;
@@ -7172,7 +7186,7 @@ const uiText = initLanguage({
     }else if(wasUser&&shownRole!=='user')item.querySelector(':scope > .message-avatar')?.remove();
     item.dataset.phase=phase||'';
     const label=item.querySelector('.role'),body=item.querySelector('.message-body');
-    const roleName=({user:uiText('你'),assistant:selectedThread?(providerNames[selectedThread.provider]||uiText('后端身份待确认')):agentName,command:uiText('命令输出'),system:uiText('状态'),approval:uiText('需要你批准')})[role]||role;
+    const roleName=({user:uiText('你'),assistant:selectedThread?(providerNames[selectedThread.provider]||uiText('后端身份待确认')):agentName,command:uiText('命令输出'),system:uiText('状态'),approval:uiText('需要你批准'),question:uiText('需要你回答')})[role]||role;
     item.dataset.messageSource=source?.kind||'';
     setRoleLabel(label,source?source.sender+uiText(' · Agent 自动汇报'):phase==='question_reply_unrecognized'?uiText('未确认内部问答的关联或格式，以下保留原文。'):
       !streaming&&phase==='commentary'?'':roleName);
@@ -8492,6 +8506,7 @@ const uiText = initLanguage({
   }
   function pendingThreadLabel(thread,awaiting){
     if(thread?.approvals_pending>0)return uiText('等你批准');
+    if(thread?.questions_pending>0)return uiText('等你回答');
     if(awaiting)return uiText('待回答');
     return thread?.runtime_phase==='waiting'?uiText('等待执行'):'';
   }
@@ -9134,7 +9149,7 @@ const uiText = initLanguage({
     const entries=visibleThreadEntries();
     if($('settingsDialog').open)renderForwardSettings();
     const running=entries.filter(({thread})=>isRunning(thread)),notices=entries.filter(({thread})=>hasThreadNotice(thread.id,thread._machine));
-    $('taskAttention').hidden=!projects.some(p=>p.threads?.some(t=>t.approvals_pending>0));
+    $('taskAttention').hidden=!projects.some(p=>p.threads?.some(t=>t.approvals_pending>0||t.questions_pending>0));
     // 最近 (top right of a conversation, every workspace): recent sessions to jump between, with how many run and the news.
     $('runningLabel').textContent=running.length?uiText('运行 ')+running.length:'';
     $('runningSummary').setAttribute('aria-label',uiText('最近会话和任务中心')+(running.length?'，'+running.length+uiText(' 个任务正在运行'):'')+(notices.length?'，'+notices.length+uiText(' 个会话有新消息'):''));
@@ -9997,7 +10012,7 @@ const uiText = initLanguage({
         updateActivity(next);
         // The set of archived groups is part of the fingerprint: another device can archive a group, and a task can empty one.
         const scopedNext=visibleProjects(next);
-        const fingerprint=JSON.stringify([[...selectedProviders].sort(),next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.can_delete,t.status,t.external_active,t.runtime_phase,t.interrupt_control,t.can_stop_current,t.stop_reason,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id],t.approvals_pending,t.approval_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length,[...pinnedThreads],pinnedProjects]);
+        const fingerprint=JSON.stringify([[...selectedProviders].sort(),next.map(p=>[p.id,p.name,p.threads.map(t=>[t.id,t.title,t.can_delete,t.status,t.external_active,t.runtime_phase,t.interrupt_control,t.can_stop_current,t.stop_reason,t.model,t.queued_count,lastMessageTime(t),completionUnread[t.id],t.approvals_pending,t.approval_at,t.questions_pending,t.question_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>p.id).sort(),next.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),Object.keys(completionUnread).length,[...pinnedThreads],pinnedProjects]);
         changed=fingerprint!==projectFingerprint;projects=next;projectFingerprint=fingerprint;const machineName=connectionLabel(data.device);setConnection(machineName?machineName+uiText(' 已连接'):uiText('电脑已连接'),'online');
       }else{
         let anyOk=false,primaryData=null,lastErr=null;
@@ -10065,7 +10080,7 @@ const uiText = initLanguage({
         const fingerprint=JSON.stringify([
           activeMachineIds(),
           [...selectedProviders].sort(),
-          projects.map(p=>[p._machine||'',p.id,p.name,p.provider,p.threads.map(t=>[t.id,t.title,t.can_delete,t.status,t.external_active,t.runtime_phase,t.interrupt_control,t.can_stop_current,t.stop_reason,t.model,t.queued_count,lastMessageTime(t),isThreadUnread(t.id,t._machine),t.approvals_pending,t.approval_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),
+          projects.map(p=>[p._machine||'',p.id,p.name,p.provider,p.threads.map(t=>[t.id,t.title,t.can_delete,t.status,t.external_active,t.runtime_phase,t.interrupt_control,t.can_stop_current,t.stop_reason,t.model,t.queued_count,lastMessageTime(t),isThreadUnread(t.id,t._machine),t.approvals_pending,t.approval_at,t.questions_pending,t.question_at,t.goal?.status,t.goal?.tokens_used,t.goal?.updated_at])]),
           splitProjects(cliMode()?folderProjects(scopedNext):scopedNext).archived.map(p=>projectArchiveKey(p)).sort(),
           projects.reduce((acc,p)=>acc+p.threads.filter(t=>isRunning(t)).length,0),
           [...pinnedThreads],pinnedProjects
@@ -10075,19 +10090,19 @@ const uiText = initLanguage({
         setConnection(machineName?machineName+uiText(' 已连接'):uiText('电脑已连接'),'online');
         renderMachineSwitch();
       }
-      const prevProjectRoot=selectedProject?.root,prevProvider=selectedThread?.provider,prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0,prevApprovals=selectedThread?.approvals_pending||0;
+      const prevProjectRoot=selectedProject?.root,prevProvider=selectedThread?.provider,prevStatus=selectedThread?.status?.type,prevUpdated=selectedThread?activityTime(selectedThread):0,prevApprovals=selectedThread?.approvals_pending||0,prevQuestions=selectedThread?.questions_pending||0;
       const remembered=rememberedPrimaryThreadId(),found=findThread(selectedThread?.id||remembered);
       if(found){
         selectedProject=found.project;selectedThread=found.thread;configureProvider({provider:selectedThread.provider});
         if(background||hydratedFromSwr){renderThreadTitle();renderThreadSubtitle()}
         if($('shell').classList.contains('chat-open')){
           const nowUpdated=activityTime(found.thread),nowStatus=found.thread.status?.type;
-          if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)||(found.thread.approvals_pending||0)!==prevApprovals){
+          if(!cacheFresh(found.thread.id)||nowUpdated>prevUpdated||(prevStatus&&nowStatus!==prevStatus)||(found.thread.approvals_pending||0)!==prevApprovals||(found.thread.questions_pending||0)!==prevQuestions){
             queueSync({history:true});
           }
         }
       }
-      renderActivity();renderGoalCard(selectedThread?.goal||null);refreshModelPicker();syncApprovalCards();
+      renderActivity();renderGoalCard(selectedThread?.goal||null);refreshModelPicker();syncApprovalCards();syncQuestionCards();
       if(changed||!background)renderSidebar();
       else if($('activityDialog').open)renderActivityPopup(true);
       if(typeof syncSplitWithProjects==='function')syncSplitWithProjects();
@@ -10421,8 +10436,8 @@ const uiText = initLanguage({
         if(syncMessageOrder(box,cached.messages,existing))changed=true;
         // A request the latest page no longer lists was answered (here or elsewhere) or its turn stopped or ended: it leaves
         // the cache, so reopening the session cannot show it again; on screen only an answer given here stays.
-        const latest=new Set(data.messages.map(item=>item.id)),gone=cached.messages.filter(item=>item.role==='approval'&&!latest.has(item.id));
-        if(gone.length){cached.messages=cached.messages.filter(item=>!gone.includes(item));for(const item of gone){const node=existing.get(item.id);if(node&&!node.querySelector('.approval-card.answered'))node.remove()}changed=true}
+        const latest=new Set(data.messages.map(item=>item.id)),gone=cached.messages.filter(item=>(item.role==='approval'||item.role==='question')&&!latest.has(item.id));
+        if(gone.length){cached.messages=cached.messages.filter(item=>!gone.includes(item));for(const item of gone){const node=existing.get(item.id);if(node&&!node.querySelector('.approval-card.answered,.question-card.answered'))node.remove()}changed=true}
         const metaChanged=cached.updatedAt!==listed;cached.updatedAt=listed;
         if(changed||metaChanged){cacheThread(id,cached);if(changed)storeThread(id);renderQuestions()}
         markViewed(id);
@@ -10498,7 +10513,7 @@ const uiText = initLanguage({
     const entries=[...new Map(visibleThreadEntries().filter(({project,thread})=>!thread.plain_chat&&!project?.plain_chat).map(entry=>[entry.thread.id,entry])).values()];
     entries.sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread));
     const items=entries.filter(({thread},index)=>index<10||isRunning(thread)||hasThreadNotice(thread.id,thread._machine)||awaitsAnswer(thread.id,thread._machine));
-    const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread),thread.approvals_pending,thread.approval_at]));
+    const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread),thread.approvals_pending,thread.approval_at,thread.questions_pending,thread.question_at]));
     if(onlyTimes&&times===recentTimes)return;
     recentTimes=times;
     const list=$('activityItems');list.replaceChildren();
@@ -10905,7 +10920,7 @@ const uiText = initLanguage({
     if(!thread||target.user!==accountPreferencesUser||target.epoch!==machineEpoch||
        target.title!==thread.title||target.provider!==thread.provider||target.project!==found.project.id||
        (target.cli&&thread.can_delete!==true))return uiText('会话已变化，请刷新后重试');
-    if(isRunning(thread)||thread.queued_count>0||thread.external_active||thread.local_open||thread.approvals_pending||
+    if(isRunning(thread)||thread.queued_count>0||thread.external_active||thread.local_open||thread.approvals_pending||thread.questions_pending||
        ['running','waiting'].includes(thread.runtime_phase))return uiText('请等会话空闲并清空排队任务后再删除');
     const draft=uiText('请先处理这条会话的草稿或待发送消息');
     if(closedThreadDrafts.get(target.user+'|'+target.machine+'|'+target.id))return draft;
@@ -13635,6 +13650,7 @@ const uiText = initLanguage({
       node.append(form);
     });
     renderApprovals();
+    renderQuestionCards();
   }
   // A step the running turn waits on (permission below full access): what it wants to do, and 允许 / 本会话都允许 / 拒绝.
   function renderApprovals(){
@@ -13712,6 +13728,86 @@ const uiText = initLanguage({
         if(cached&&node){cacheThread(thread,{...cached,messages:cached.messages.filter(item=>item.id!==node.dataset.messageId)});storeThread(thread)}
       }
       else{for(const button of buttons)button.disabled=false;delete card.dataset.busy;feedback.textContent=uiText('提交失败：')+error.message;return}
+    }
+    queueSync({history:true,projects:true});
+  }
+  // A question the running turn waits on (Gemini ask_question, Claude AskUserQuestion, Codex request_user_input):
+  // choices and an optional free-text answer, submitted back to the bridge, or skipped.
+  function renderQuestionCards(){
+    for(const item of cachedThreadEntry(selectedThread?.id)?.messages||[]){
+      if(item.role!=='question'||!item.question)continue;
+      const node=[...$('messages').children].find(node=>node.dataset.messageId===item.id);if(!node||node.querySelector('.question-card'))continue;
+      const q=item.question,card=document.createElement('div');
+      card.className='question-card';card.dataset.questionId=q.id;
+      const title=document.createElement('div');title.className='question-card-title';title.textContent=q.title||uiText('需要你回答');card.append(title);
+      if(q.message){const msg=document.createElement('div');msg.className='question-card-message';msg.textContent=q.message;card.append(msg)}
+      const form=document.createElement('form');form.className='question-form';const fields=[];
+      for(const [index,question] of (q.questions||[]).entries()){
+        const field=document.createElement('fieldset'),legend=document.createElement('legend');
+        legend.textContent=(question.header?question.header+' · ':'')+(question.title||uiText('请选择'));field.append(legend);
+        const name='q-'+q.id+'-'+index;
+        for(const option of question.options||[]){
+          const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
+          label.className='question-option';input.type=question.multi?'checkbox':'radio';input.name=name;input.value=option.value;
+          text.textContent=option.label||option.value;
+          if(option.description){const small=document.createElement('small');small.textContent=option.description;text.append(small)}
+          label.append(input,text);field.append(label);
+        }
+        let custom=null;
+        if(question.other!==false||!question.options?.length){
+          custom=document.createElement('textarea');
+          custom.placeholder=question.other_label||uiText('其他回答');
+          if(question.secret)custom.autocomplete='off';
+          custom.setAttribute('aria-label',legend.textContent);
+          field.append(custom);
+        }
+        form.append(field);fields.push({field,question,custom});
+      }
+      const actions=document.createElement('div'),feedback=document.createElement('div'),submit=document.createElement('button'),skip=document.createElement('button');
+      actions.className='question-actions';feedback.className='question-feedback';feedback.setAttribute('aria-live','polite');
+      submit.type='submit';submit.className='primary';submit.textContent=uiText('提交回答');
+      skip.type='button';skip.className='secondary';skip.textContent=uiText('跳过');
+      skip.onclick=()=>void answerQuestion(q.id,null,card);
+      actions.append(feedback,skip,submit);form.append(actions);
+      form.onsubmit=event=>{
+        event.preventDefault();
+        const answers={};
+        for(const {field,question,custom} of fields){
+          const picked=[...field.querySelectorAll('input:checked')].map(input=>input.value);
+          const typed=custom?custom.value.trim():'';
+          const values=picked.slice();if(typed)values.push(typed);
+          if(!values.length){feedback.textContent=uiText('请为每个问题选择或填写回答');return}
+          answers[question.id]=values;
+        }
+        void answerQuestion(q.id,answers,card);
+      };
+      card.append(form);node.append(card);
+    }
+    syncQuestionCards();
+  }
+  // Answers are offered only while the list says the session waits: answered elsewhere, stopped or ended, a card has no
+  // controls until the next history read removes it.
+  function syncQuestionCards(){
+    const waiting=selectedThread?.questions_pending>0;
+    for(const node of $('messages').children){
+      const card=node.dataset?.role==='question'&&node.querySelector('.question-card:not(.answered):not([data-busy])');
+      if(card)for(const control of card.querySelectorAll('input,textarea,button'))control.disabled=!waiting;
+    }
+  }
+  async function answerQuestion(questionId,answers,card){
+    const thread=selectedThread?.id,machine=currentMachine,controls=[...card.querySelectorAll('input,textarea,button')],feedback=card.querySelector('.question-feedback');
+    if(!thread)return;
+    for(const control of controls)control.disabled=true;
+    card.dataset.busy='1';feedback.textContent=uiText('正在提交…');
+    try{
+      await api('/api/codex/threads/'+thread+'/questions/'+encodeURIComponent(questionId),{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(answers?{answers}:{skip:true})});
+      card.classList.add('answered');feedback.textContent=answers?uiText('回答已提交'):uiText('已跳过');
+    }catch(error){
+      if(error.status===409){
+        const node=card.closest('[data-message-id]'),cached=cachedThreadEntry(thread);card.remove();
+        if(node)updateBubble(node,'system',uiText('这个问题已经回答过，或者这一轮已经结束'));
+        if(cached&&node){cacheThread(thread,{...cached,messages:cached.messages.filter(item=>item.id!==node.dataset.messageId)});storeThread(thread)}
+      }else{for(const control of controls)control.disabled=false;delete card.dataset.busy;feedback.textContent=uiText('提交失败：')+error.message;return}
     }
     queueSync({history:true,projects:true});
   }
