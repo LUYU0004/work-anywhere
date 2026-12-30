@@ -30,6 +30,7 @@ import goal_control
 import plan_control
 import codex_shared
 import codex_plan
+import question_replies
 import forward_export
 from image_http import serve_image
 from file_http import serve_file
@@ -1200,6 +1201,7 @@ def submit(thread_id, payload, project=None, *, delivery=None):
     if not isinstance(text, str) or (not text.strip() and not payload.get('images') and not payload.get('files')) or len(text.encode()) > 32000:
         raise ValueError('任务内容为空或过长')
     provider = STATE['threads'].get(thread_id, {}).get('provider', 'claude') if thread_id else (project or {}).get('provider', 'claude')
+    question_reply_sent = False
     if provider == 'codex' and isinstance(payload.get('question_reply'), dict):
         reply = payload['question_reply']
         items = reply.get('items') if isinstance(reply.get('items'), list) else []
@@ -1219,7 +1221,12 @@ def submit(thread_id, payload, project=None, *, delivery=None):
                                 'question': question, 'answer': value})
             if answers:
                 text = '<send_user_message_question_reply>\n' + json.dumps(answers, ensure_ascii=False) + '\n</send_user_message_question_reply>'
+                question_reply_sent = True
     mode = payload.get('mode', 'immediate')
+    # An answer to a question the running Codex turn asked belongs to that turn: put it into the turn
+    # rather than queueing behind it. A turn that cannot take it keeps it as the next queued message.
+    if question_reply_sent and mode == 'queue':
+        mode = 'steer'
     if provider == 'codex' and not delivery and re.match(r'^/compact(?:\s|$)', text.strip(), re.I):
         raise ValueError('请从当前会话的 / 菜单选择压缩上下文，不要作为消息发送')
     gemini_control = gemini_commands.validate(text, STATE['threads'].get(thread_id, {}),
@@ -1306,7 +1313,15 @@ def submit(thread_id, payload, project=None, *, delivery=None):
             if command:
                 raise RuntimeError('这条指令需要单独执行，请选择排队或等当前轮结束后发送')
             wait_for_claude_input(thread_id)
-        steered = steer_running_job(thread_id, text, model, speed, thinking=thinking, permission=permission, image_paths=image_paths, mentions=mentions, attachments=attachments, draft_text=original_text, insert_only=insert_only)
+        steer_model, steer_speed, steer_thinking, steer_permission = model, speed, thinking, permission
+        if question_reply_sent:
+            # The answer follows the running turn's settings; it changes none of them, so a page that
+            # shows slightly different settings must not turn it into a queued message.
+            running_job = next((j for j in jobs if j['status'] == 'running'), None)
+            if running_job:
+                steer_model = running_job.get('model') or 'default'
+                steer_speed, steer_thinking, steer_permission = running_job.get('speed'), running_job.get('thinking'), running_job.get('permission')
+        steered = steer_running_job(thread_id, text, steer_model, steer_speed, thinking=steer_thinking, permission=steer_permission, image_paths=image_paths, mentions=mentions, attachments=attachments, draft_text=original_text, insert_only=insert_only)
         if steered:
             return steered
         if insert_only:
@@ -1412,7 +1427,7 @@ def steer_running_job(thread_id, text, model, speed=None, thinking=None, permiss
     # Claude records the message under the id it was sent with, so history finds this copy in the session file.
     message_id, steer = str(uuid.uuid4()), handle['steer']
     append_message(STATE['threads'][thread_id], {'id': message_id, 'role': 'user',
-        'text': text if draft_text is None else draft_text, **({'attachments': attachments} if attachments else {})})
+        'text': question_replies.preview(text if draft_text is None else draft_text), **({'attachments': attachments} if attachments else {})})
     item = STATE['threads'][thread_id]
     item['updated_at'] = item['last_message_at'] = time.time()
     running.setdefault('steers', []).append({'id': message_id, 'text': text, 'draft_text': text if draft_text is None else draft_text, 'attachments': attachments or [], 'image_paths': image_paths or [], 'mentions': mentions or [], 'model': model, 'at': time.time(), 'writing': True, **({'insert_only': True} if insert_only else {}),
@@ -1909,7 +1924,7 @@ def execute(job):
         job['started_at'] = item['updated_at'] = time.time()
         if not compact_id:
             item['model'] = job['model']
-            append_message(item, {'id': job['id'] + ':user', 'role': 'user', 'text': user_text(job), 'attachments': job.get('attachments', []), 'timestamp': job['created_at']})
+            append_message(item, {'id': job['id'] + ':user', 'role': 'user', 'text': question_replies.preview(user_text(job)), 'attachments': job.get('attachments', []), 'timestamp': job['created_at']})
         resume = item['resumable']
         save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     provider = item.get('provider', 'claude')
@@ -5097,7 +5112,7 @@ class Handler(BaseHTTPRequestHandler):
                     and latest_job.get('status') != 'waiting'
                     and (latest_job.get('status') != 'running' or not messages)):
                 uid = latest_job['id'] + ':user'
-                prompt = user_text(latest_job)
+                prompt = question_replies.preview(user_text(latest_job))
                 if uid not in shown_ids and not any(m.get('role') == 'user' and m.get('text') == prompt for m in messages):
                     messages.append({'id': uid, 'role': 'user', 'text': prompt,
                                      'attachments': latest_job.get('attachments', []),
@@ -5105,7 +5120,7 @@ class Handler(BaseHTTPRequestHandler):
                     shown_ids.add(uid)
             # The bridge's own notes on its latest turn (a request it could not put to the user) are in no session file.
             messages += [n for n in notes if n['id'] not in shown_ids]
-            messages += [{'id': s['id'], 'role': 'user', 'text': user_text(s), 'attachments': s.get('attachments', []), **native_sessions.message_time(s.get('at'))} for s in steering if s['id'] not in shown_ids]
+            messages += [{'id': s['id'], 'role': 'user', 'text': question_replies.preview(user_text(s)), 'attachments': s.get('attachments', []), **native_sessions.message_time(s.get('at'))} for s in steering if s['id'] not in shown_ids]
             # What the running turn waits on: the page shows each as a card with 允许 / 本会话都允许 / 拒绝.
             messages += [{'id': 'approval:' + a['id'], 'role': 'approval', 'text': a['title'], 'approval': a} for a in approvals]
             # A question the running turn waits on: the page shows it as a card with options and a submit button.
@@ -5113,7 +5128,7 @@ class Handler(BaseHTTPRequestHandler):
             separate_queue = query.get('queue') == ['separate']
             if not separate_queue:
                 for job in waiting_jobs:
-                    messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': user_text(job), 'attachments': job.get('attachments', []), **native_sessions.message_time(job.get('created_at'))},
+                    messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': question_replies.preview(user_text(job)), 'attachments': job.get('attachments', []), **native_sessions.message_time(job.get('created_at'))},
                                  {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
             # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
             note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
@@ -5125,7 +5140,7 @@ class Handler(BaseHTTPRequestHandler):
             page = {'messages': messages[start:end], 'next_cursor': str(start) if start else None}
             if separate_queue or item.get('provider') == 'codex':
                 # Every supported CLI exposes its whole queue, independent of history pagination.
-                page['queued_instructions'] = [{'id': j['id'], 'preview': (user_text(j))[:240], 'attachments': j.get('attachments', []), 'version': j.get('edit_version', 0)}
+                page['queued_instructions'] = [{'id': j['id'], 'preview': question_replies.preview(user_text(j))[:240], 'attachments': j.get('attachments', []), 'version': j.get('edit_version', 0)}
                                                for j in sorted(waiting_jobs, key=lambda j: j.get('created_at', 0))]
             try:
                 page['messages']=asset_store().enrich(match[1],page['messages'])

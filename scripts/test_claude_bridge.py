@@ -2473,6 +2473,31 @@ for line in sys.stdin:
                          [('user', 'Run sleep 4 three times'), ('user', 'Also say BANANA'), ('assistant', 'done BANANA')])
         self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
 
+    def test_a_question_reply_goes_into_the_running_codex_turn_instead_of_queueing(self):
+        b = self.bridge
+        tid, job = self._codex_job()
+        def accept(request, out):
+            out.put({'id': request['id'], 'result': {'turnId': 'turn-1'}})
+            self._codex_user_message(out, request, 'item/completed')
+        process, out, sent = self._live_codex(accept)
+        with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
+             patch.object(b.subprocess, 'Popen', return_value=process), patch.object(b.os, 'killpg'), patch.object(b.os, 'kill'):
+            worker = self._run_in_thread(job)
+            self._wait_for(lambda: b.RUNNING.get(job['id'], {}).get('steer'))
+            code, steered = self._post_turn(tid, {'text': '对表单的回答：\n选哪个？\n回答：A', 'confirmed': True, 'mode': 'queue',
+                'question_reply': {'message_id': 'm-q', 'call_id': 'call_q', 'items': [{'id': 'q0', 'question': '选哪个？', 'answer': 'A'}]}})
+            self.assertEqual((code, steered['status'], steered['job_id']), (202, 'steered', job['id']))
+            marker = ('<send_user_message_question_reply>\n' + json.dumps([{'questionItemId': json.dumps(['request_user_input_async', 'call_q', 0], separators=(',', ':')),
+                      'question': '选哪个？', 'answer': 'A'}], ensure_ascii=False) + '\n</send_user_message_question_reply>')
+            steers = [m for m in sent if m.get('method') == 'turn/steer']
+            self.assertEqual(steers[0]['params']['input'], [{'type': 'text', 'text': marker}])
+            self._wait_for(lambda: job['steers'][0].get('delivered'))
+            out.put({'method': 'turn/completed', 'params': {'threadId': 'codex-t', 'turn': {'id': 'turn-1', 'status': 'completed'}}})
+            worker.join(5)
+        self.assertFalse(any(j['status'] == 'waiting' for j in b.STATE['jobs'].values()))
+        self.assertEqual([m['text'] for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'user'],
+                         ['Run sleep 4 three times', '问题：选哪个？\n你的回答：A'])
+
     def _codex_user_message(self, out, request, method='item/started'):
         # Codex puts a steered message into its turn as a userMessage item that carries the id it was sent with.
         out.put({'method': method, 'params': {'threadId': 'codex-t', 'item': {

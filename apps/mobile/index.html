@@ -13655,6 +13655,7 @@ const uiText = initLanguage({
         if(!['delivered','completed','failed','cancelled'].includes(data.status))continue;
         delete trackedJobs[id];saved=true;
         if(data.status==='cancelled'){
+          if(info.formId){postingForms.delete(info.formId);delete answeredQuestions[info.formId];try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{};if(selectedThread?.id===(info.formThreadId||info.threadId))renderQuestions()}
           if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
           if(!current())continue;
           // Stopped before it ran: its text went back to the box, so the queued bubble goes.
@@ -13664,7 +13665,7 @@ const uiText = initLanguage({
           if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
           continue;
         }
-        if(info.formId){postingForms.delete(info.formId);if(data.status!=='failed'){answeredQuestions[info.formId]=true;try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{}}}
+        if(info.formId){postingForms.delete(info.formId);if(data.status==='failed'){delete answeredQuestions[info.formId];try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{}}}
         const visible=current()&&(selectedThread?.id===info.threadId||(info.isNew&&pendingNewJobId===id&&!selectedThread));
         // A run that started and then failed (say on a usage limit an hour in) did part of the work: the box is left
         // alone, and the session's history ends with the reason.
@@ -13722,7 +13723,7 @@ const uiText = initLanguage({
         const target=selectedThread.id,text='对表单的回答：\n'+answers.map(answer=>answer.question+'\n回答：'+answer.answer).join('\n\n');
         const questionReply={message_id:item.id,items:answers,...(item.question_call_id?{call_id:item.question_call_id}:{})};
         postingForms.add(item.id);for(const input of form.querySelectorAll('input,textarea,button'))input.disabled=true;feedback.textContent=uiText('正在提交…');
-        const machine=currentMachine,targetThread=selectedThread,permission=cliBridge()?currentPermission(targetThread):'full',assumed=targetThread?.permission||'full',chosenModel=modelPreference(target)||targetThread?.model||'default';try{const result=await api('/api/codex/threads/'+target+'/turns',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,confirmed:true,mode:'queue',question_reply:questionReply,...(modelPreference(target)?{model:modelPreference(target)}:{}),...(!localCodex(targetThread)?thinkingPayload({threadId:target,model:chosenModel,provider:targetThread?.provider,source:{machine}}):{}),...(!localCodex(targetThread)?speedPayload(targetThread?.provider,chosenModel,machine):{}),...(!localCodex(targetThread)&&permission!==assumed?{permission}:{})})});trackedJobs[result.job_id]={threadId:target,formThreadId:target,formId:item.id,machine};saveTrackedJobs();if(machine===currentMachine)rememberSent(target,text,result.job_id);queueSync({jobs:true})}
+        const machine=currentMachine,targetThread=selectedThread,permission=cliBridge()?currentPermission(targetThread):'full',assumed=targetThread?.permission||'full',chosenModel=modelPreference(target)||targetThread?.model||'default';try{const result=await api('/api/codex/threads/'+target+'/turns',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,confirmed:true,mode:'queue',question_reply:questionReply,...(modelPreference(target)?{model:modelPreference(target)}:{}),...(!localCodex(targetThread)?thinkingPayload({threadId:target,model:chosenModel,provider:targetThread?.provider,source:{machine}}):{}),...(!localCodex(targetThread)?speedPayload(targetThread?.provider,chosenModel,machine):{}),...(!localCodex(targetThread)&&permission!==assumed?{permission}:{})})});const shown=questionReply.call_id?answers.map(answer=>'问题：'+answer.question+'\n你的回答：'+answer.answer).join('\n\n'):text;postingForms.delete(item.id);answeredQuestions[item.id]=true;try{localStorage.setItem('workanywhere-answered-questions',JSON.stringify(answeredQuestions))}catch{}if(result.status==='steered'){const arrived=(cachedThreadEntry(target)?.messages||[]).some(entry=>entry.role==='user'&&!entry.pending&&entry.text===shown);if(machine===currentMachine&&!arrived)rememberSent(target,shown,'steer:'+result.message_id,true,undefined,result.attachments);queueSync({history:true,projects:true})}else{trackedJobs[result.job_id]={threadId:target,formThreadId:target,formId:item.id,machine};saveTrackedJobs();if(machine===currentMachine)rememberSent(target,shown,result.job_id,true,undefined,result.attachments);queueSync({jobs:true})}if(selectedThread?.id===target)renderQuestions()}
         catch(error){postingForms.delete(item.id);for(const input of form.querySelectorAll('input,textarea,button'))input.disabled=false;feedback.textContent=uiText('提交失败：')+error.message}
       };
       node.append(form);

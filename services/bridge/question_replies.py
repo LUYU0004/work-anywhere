@@ -89,6 +89,34 @@ class QuestionReplies:
             return text
 
 
+def preview(text):
+    """Display-only reading of a well-formed reply marker (the bridge shows a job's own text before
+    the native transcript has it). Never used for model input or to claim the native call matched."""
+    if not is_reply(text): return text
+    inner = text.strip()[len(OPEN):-len(CLOSE)].strip()
+    if len(inner) > 30000: return text
+    try:
+        answers = json.loads(inner)
+        if not isinstance(answers, list) or not 1 <= len(answers) <= 3: return text
+        result = []
+        for item in answers:
+            if not isinstance(item, dict) or set(item) != {'questionItemId', 'question', 'answer'}: return text
+            reference = json.loads(item['questionItemId'])
+            if not isinstance(reference, list) or len(reference) != 3: return text
+            tool, call_id, index = reference
+            if tool != 'request_user_input_async' or not isinstance(call_id, str) or type(index) is not int: return text
+            question, answer = item['question'], item['answer']
+            if not isinstance(question, str) or not question: return text
+            if isinstance(answer, list):
+                if not answer or any(not isinstance(value, str) for value in answer): return text
+                answer = '、'.join(answer)
+            if not isinstance(answer, str) or not answer: return text
+            result.append('问题：' + question + '\n你的回答：' + answer)
+        return '\n\n'.join(result)
+    except (ValueError, TypeError, KeyError):
+        return text
+
+
 def from_rollout(path, before=None):
     context = QuestionReplies()
     with path.open(encoding='utf-8') as handle:

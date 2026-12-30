@@ -37,6 +37,13 @@ class QuestionReplyTests(unittest.TestCase):
         self.assertEqual(native.codex_user_text(reply(), self.context()), expected())
         self.assertEqual(native.codex_user_text(reply()), reply())
 
+    def test_preview_shows_well_formed_replies_without_native_evidence(self):
+        from question_replies import preview
+        self.assertEqual(preview(reply()), expected())
+        for text in ('plain', '<send_user_message_question_reply>not json</send_user_message_question_reply>',
+                     reply().replace('"answer":', '"future_answer":')):
+            self.assertEqual(preview(text), text)
+
     def test_envelope_layers_are_bounded_and_fields_not_blindly_unescaped(self):
         raw = reply(); inner = raw.split('>\n', 1)[1].rsplit('\n<', 1)[0]
         wrap = lambda value: '<send_user_message_question_reply>' + value + '</send_user_message_question_reply>'

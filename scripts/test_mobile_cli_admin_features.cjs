@@ -40,6 +40,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    if(path.endsWith('/stop')){history[id(1)]=history[id(1)].filter(m=>!m.id.startsWith('c'));return route.fulfill({json:{stopped:null,cancelled:['排队的话']}})}
    // As claude_bridge.py: a message sent while the turn runs waits (mode 'queue'); its rename/fork/cancel/run do not exist.
    if(/\/(rename|fork|cancel|run)$/.test(path))return route.fulfill({status:404,json:{error:'Not found'}});
+   // A question answer goes into the running turn (claude_bridge.py steers it there), so the page gets 'steered'.
+   if(body.question_reply)return route.fulfill({status:202,json:{job_id:'c'.repeat(32),thread_id:path.split('/')[4],status:'steered',message_id:'d'.repeat(32)}});
    // claude_bridge.py lists a waiting job in the session's history until it runs.
    if(body.mode==='queue')history[id(1)].push({id:'c'.repeat(32)+':user',role:'user',text:body.text},{id:'c'.repeat(32)+':waiting',role:'system',text:'任务已收到，等待执行'});
    return route.fulfill({status:202,json:{job_id:'c'.repeat(32),thread_id:path.split('/')[4],status:'waiting'}});
@@ -100,7 +102,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await page.evaluate(()=>loadUsage(true));await page.waitForSelector('#usage .usage-week');await frames();
  assert.deepEqual(await page.evaluate(()=>{const button=document.querySelector('#modelButton');
   return [[...document.querySelectorAll('#usage .weekly-ring')].map(r=>r.innerText.trim()),document.querySelector('#quota').childElementCount,button.classList.contains('quota-warning'),getComputedStyle(button,'::after').content]}),
-  [['周','5H'],0,true,'""'],'his two rings and warning dot remain');
+  [['周'],0,true,'""'],'his single week ring and warning dot remain');
  assert(await page.locator('#stop').isVisible(),'old running bridges explain their current-turn capability limit');
  assert.equal(await shown('#clear'),true,'清空 in the CLI composer');
  await page.fill('#reply','整理一下');await frames();
@@ -124,6 +126,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await open(2,'q1');
  await page.locator('.question-form input[type=radio]').first().check();
  await page.locator('.question-form button[type=submit]').click();
+ await page.waitForFunction(()=>!document.querySelector('.question-form'));
+ assert.equal(await page.evaluate(()=>answeredQuestions['q1']),true,'the form is answered as soon as the running turn takes it');
  await page.waitForFunction(()=>!document.querySelector('#threadActivity').textContent.includes('待回答'));
  assert.deepEqual(posts.at(-1).path,`/api/codex/threads/${id(2)}/turns`);
  assert.deepEqual(errors,[]);
