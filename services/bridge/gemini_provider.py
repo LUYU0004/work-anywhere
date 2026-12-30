@@ -4,6 +4,7 @@ import json
 import copy
 import forward_delivery
 import forward_export
+import gemini_commands
 import gemini_links
 import session_policy
 import native_sessions
@@ -696,6 +697,11 @@ class GeminiProvider:
             if payload is None:
                 return queue_edit.snapshot(job, self.user_text)
             updated = queue_edit.candidate(job, payload, self.user_text)
+            try:
+                if gemini_commands.parse(updated['draft_text']):
+                    raise queue_edit.EditError(400, 'Gemini 原生指令请单独发送，不能从排队消息编辑')
+            except NameError:
+                pass
             revision = self.state.get('revision', 0) + 1
             durable = {**self.state, 'jobs': {**self.state['jobs'], job_id: updated}, 'revision': revision}
             queue_edit.atomic_json(STATE_FILE, durable)
@@ -835,23 +841,11 @@ class GeminiProvider:
             item = self.state["threads"].get(thread_id)
             if not item:
                 raise KeyError("会话不存在")
-            # Stage deletion before terminating anything. Keep live objects for
-            # unrelated workers and detach cancelled jobs from late completions.
+            busy = thread_id in self.processes and self.processes[thread_id].poll() is None
             previous = self.state
-            jobs = previous["jobs"].copy()
-            now = time.time()
-            for jid, job in jobs.items():
-                if job.get("thread_id") == thread_id and job.get("status") in ("waiting", "queued", "running"):
-                    jobs[jid] = dict(job, status="cancelled", finished_at=now)
-            deleted = list(previous.get("deleted_threads", []))
-            for key in (thread_id, item.get("native_id")):
-                if key and key not in deleted:
-                    deleted.append(key)
-            threads = previous["threads"].copy()
-            del threads[thread_id]
-            self.state = dict(previous, jobs=jobs, threads=threads, deleted_threads=deleted[-500:])
             try:
-                self._save()
+                result = session_policy.delete_session(self.state, thread_id, busy=busy,
+                    persist=lambda value: queue_recovery.atomic_json(STATE_FILE, value), default_provider='gemini')
             except Exception:
                 self.state = previous
                 raise
@@ -861,7 +855,7 @@ class GeminiProvider:
                     proc.terminate()
                 except OSError:
                     pass
-            return {"deleted": True, "thread_id": thread_id}
+            return result
 
     def forward_delivery_receipt(self, ident, intent):
         with self.lock:

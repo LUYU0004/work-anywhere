@@ -281,7 +281,7 @@ def emit_stream_delta(thread_id, message_id, delta, phase='', role='assistant'):
         subscriber.push('stream', payload)
 
 
-def emit_stream_done(thread_id, message_id, final_text=None, phase='final_answer', final_id=None, role='assistant'):
+def emit_stream_done(thread_id, message_id, final_text=None, phase='final_answer', final_id=None, role='assistant', questions=None):
     existing = None
     with STREAM_LOCK:
         bucket = LIVE_STREAMS.get(thread_id)
@@ -297,6 +297,8 @@ def emit_stream_done(thread_id, message_id, final_text=None, phase='final_answer
     if final_text is not None:
         cap = 8000 if role == 'command' else 30000
         payload['text'] = final_text[:cap]
+    if questions:
+        payload['questions'] = questions
     for subscriber in subscribers:
         subscriber.push('stream', payload)
 
@@ -326,6 +328,9 @@ def emit_stream_message(thread_id, message):
         payload['message_source'] = message['message_source']
     if message.get('attachments'):
         payload['attachments'] = message['attachments']
+    for key in ('questions', 'question_call_id'):
+        if message.get(key):
+            payload[key] = message[key]
     for subscriber in subscribers:
         subscriber.push('stream', payload)
 
@@ -651,8 +656,13 @@ def gemini_models():
     return [{'id': 'default', 'name': 'Gemini 默认' + (' · ' + label if label else ''), 'provider': 'gemini'}] + listed
 
 
+CLAUDE_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+
+
 def model_catalog():
     result = ACCOUNT.models or [{**m, 'provider': 'claude'} for m in MODELS]
+    result = [({**m, 'reasoning_efforts': m.get('reasoning_efforts') or list(CLAUDE_EFFORTS)}
+               if m.get('provider', 'claude') == 'claude' else m) for m in result]
     return ((result if 'claude' in ENABLED else []) +
             (native_sessions.models() if MULTI and 'codex' in ENABLED else []) +
             (gemini_models() if GEMINI else []))
@@ -1190,6 +1200,25 @@ def submit(thread_id, payload, project=None, *, delivery=None):
     if not isinstance(text, str) or (not text.strip() and not payload.get('images') and not payload.get('files')) or len(text.encode()) > 32000:
         raise ValueError('任务内容为空或过长')
     provider = STATE['threads'].get(thread_id, {}).get('provider', 'claude') if thread_id else (project or {}).get('provider', 'claude')
+    if provider == 'codex' and isinstance(payload.get('question_reply'), dict):
+        reply = payload['question_reply']
+        items = reply.get('items') if isinstance(reply.get('items'), list) else []
+        titles = [str(entry.get('question') or '') for entry in items if isinstance(entry, dict)]
+        call_id = reply.get('call_id') if isinstance(reply.get('call_id'), str) else None
+        if not call_id and titles:
+            call_id = native_sessions.question_call_id(STATE['threads'].get(thread_id, {}), titles)
+        if call_id and items:
+            answers = []
+            for index, entry in enumerate(items):
+                if not isinstance(entry, dict):
+                    continue
+                question, value = str(entry.get('question') or ''), entry.get('answer')
+                if not isinstance(value, str) or not value:
+                    continue
+                answers.append({'questionItemId': json.dumps(['request_user_input_async', call_id, index], separators=(',', ':')),
+                                'question': question, 'answer': value})
+            if answers:
+                text = '<send_user_message_question_reply>\n' + json.dumps(answers, ensure_ascii=False) + '\n</send_user_message_question_reply>'
     mode = payload.get('mode', 'immediate')
     if provider == 'codex' and not delivery and re.match(r'^/compact(?:\s|$)', text.strip(), re.I):
         raise ValueError('请从当前会话的 / 菜单选择压缩上下文，不要作为消息发送')
@@ -1210,11 +1239,15 @@ def submit(thread_id, payload, project=None, *, delivery=None):
     if command and mode == 'steer' and not insert_only:
         mode = 'queue'  # commands execute between turns, never inside an unrelated model turn
     available = {m['id']: m for m in model_catalog() if m['provider'] == provider}
+    if not payload.get('model') and thread_id and payload.get('codex_local') is not True:
+        inherited = STATE['threads'].get(thread_id, {}).get('model')
+        if inherited and inherited in available:
+            model = inherited
     if model not in available or mode not in ('immediate', 'queue', 'steer'):
         raise ValueError('无效模型或执行模式')
-    thinking = payload.get('thinking') if provider == 'codex' else None
+    thinking = payload.get('thinking') if provider in ('codex', 'claude') else None
     if thinking is not None and (not isinstance(thinking, str) or thinking not in available[model].get('reasoning_efforts', [])):
-        raise ValueError('当前 Codex 模型不支持此推理强度，请刷新模型列表后重试')
+        raise ValueError('当前模型不支持此推理强度，请刷新模型列表后重试')
     speed = payload.get('speed')
     if speed is not None:
         if provider != 'codex' or speed not in ('standard', 'fast'):
@@ -1267,6 +1300,7 @@ def submit(thread_id, payload, project=None, *, delivery=None):
     message_source = (payload.get('forward_context') or {}).get('source') if delivery else None
     original_text = text
     text, image_paths, attachments = prepared['input_text'], prepared['image_paths'], prepared['attachments']
+    input_rewrites = prepared.get('rewrites') or {}
     if busy and mode == 'steer':
         if insert_only:
             if command:
@@ -1301,6 +1335,7 @@ def submit(thread_id, payload, project=None, *, delivery=None):
                              **({'mentions': mentions} if mentions else {}),
                              **({'goal_mode': True} if payload.get('goal_mode') else {}),
                              **({'draft_text': draft} if draft is not None else {}),
+                             **({'_input_rewrites': input_rewrites} if input_rewrites else {}),
                              **({'_forward_delivery': delivery['fingerprint']} if delivery else {}),
                              **({'message_source': message_source} if message_source else {})}
     asset_store().bind(attachments, thread_id, job_id, job_id + ':user', text=original_text,
@@ -1533,6 +1568,20 @@ def describe_claude_request(tool, tool_input):
     return {'kind': 'tool', 'title': '使用 ' + str(tool)[:80], 'detail': json.dumps(tool_input, ensure_ascii=False)[:4000]}
 
 
+def codex_approval_decisions(params):
+    available = params.get('availableDecisions')
+    if not isinstance(available, list) or not available:
+        return list(APPROVAL_DECISIONS)
+    decisions = []
+    if 'accept' in available or 'acceptWithExecpolicyAmendment' in available:
+        decisions.append('allow')
+    if 'acceptForSession' in available or 'acceptWithExecpolicyAmendment' in available:
+        decisions.append('allow_session')
+    if 'decline' in available or 'cancel' in available:
+        decisions.append('deny')
+    return decisions or list(APPROVAL_DECISIONS)
+
+
 def describe_codex_request(method, params, file_item=None):
     """What a Codex approval request asks: a command, file changes (from the item Codex started) or more permissions."""
     reason = str(params.get('reason') or '')[:300]
@@ -1540,15 +1589,19 @@ def describe_codex_request(method, params, file_item=None):
         command = params.get('command')
         if isinstance(command, list):
             command = ' '.join(str(c) for c in command)
-        return {'kind': 'command', 'title': '运行命令', 'detail': str(command or '')[:4000], 'note': reason,
-                'path': str(params.get('cwd') or '')[:500]}
+        note = reason
+        if params.get('proposedExecpolicyAmendment'):
+            note = (note + '\n可记住此命令前缀：' + ' '.join(str(x) for x in params['proposedExecpolicyAmendment'])).strip()
+        return {'kind': 'command', 'title': '运行命令', 'detail': str(command or '')[:4000], 'note': note[:1000],
+                'path': str(params.get('cwd') or '')[:500], 'decisions': codex_approval_decisions(params)}
     if method == 'item/fileChange/requestApproval':
         changes = (file_item or {}).get('changes') or []
         paths = [str(c.get('path') or '') for c in changes if isinstance(c, dict)]
         diff = '\n'.join(str(c.get('diff') or '') for c in changes if isinstance(c, dict))
-        return {'kind': 'file', 'title': '修改文件', 'path': '、'.join(paths)[:500], 'detail': diff[:4000], 'note': reason}
+        return {'kind': 'file', 'title': '修改文件', 'path': '、'.join(paths)[:500], 'detail': diff[:4000], 'note': reason,
+                'decisions': codex_approval_decisions(params)}
     return {'kind': 'tool', 'title': '申请更多权限', 'detail': json.dumps(params.get('permissions') or {}, ensure_ascii=False)[:4000],
-            'note': reason}
+            'note': reason, 'decisions': codex_approval_decisions(params)}
 
 
 def add_approval(job, handle, approval, respond):
@@ -1578,7 +1631,10 @@ def answer_approval(thread_id, approval_id, decision):
         written = False
     with LOCK:
         if written:
-            approval.update(status='denied' if decision == 'deny' else 'allowed', decision=decision, answered_at=time.time())
+            if isinstance(decision, dict):
+                approval.update(status='allowed', decision='answered', answered_at=time.time())
+            else:
+                approval.update(status='denied' if decision == 'deny' else 'allowed', decision=decision, answered_at=time.time())
         else:
             approval['status'] = 'expired'
         save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
@@ -1586,7 +1642,8 @@ def answer_approval(thread_id, approval_id, decision):
 
 
 def public_approval(approval):
-    return {k: approval[k] for k in ('id', 'kind', 'title', 'detail', 'path', 'note', 'status', 'created_at') if k in approval}
+    return {k: approval[k] for k in ('id', 'kind', 'title', 'detail', 'path', 'note', 'status', 'created_at',
+                                      'questions', 'decisions') if k in approval}
 
 
 def add_question(job, handle, question, respond):
@@ -1951,6 +2008,8 @@ def execute(job):
                        *permission_args, '--resume' if resume else '--session-id', native_id]
             if job['model'] != 'default':
                 command += ['--model', job['model']]
+            if job.get('thinking'):
+                command += ['--effort', job['thinking']]
         popen_env = gemini_subprocess_env(native_sessions.HOME) if provider == 'gemini' else None
         def register_process(proc):
             h = {'process': proc, 'interrupt': None, 'steer': None, 'answers': {}, 'turn_id': None if provider == 'codex' else job['id']}
@@ -2002,7 +2061,7 @@ def execute(job):
                 stderr_tail = acp_outcome['stderr_tail']
                 stderr_thread = None
                 kept_warm = True
-            except gemini_acp.AcpUnavailableError:
+            except gemini_acp.AcpError:
                 acp_handled = False
         if not acp_handled:
             if provider == 'gemini' and not gemini_control:
@@ -2217,6 +2276,56 @@ def execute(job):
                     continue
                 if 'id' in event and 'method' in event:
                     rpc_method, rpc_params = event['method'], event.get('params') or {}
+                    if rpc_method == 'mcpServer/elicitation/request':
+                        mode = rpc_params.get('mode') or ('url' if rpc_params.get('url') else 'form')
+                        server = str(rpc_params.get('serverName') or 'MCP')
+                        message = str(rpc_params.get('message') or '')
+                        if mode == 'url' or rpc_params.get('url'):
+                            url = str(rpc_params.get('url') or '')
+                            def respond_url(decision, rid=event['id']):
+                                send_rpc({'id': rid, 'result': {'action': 'decline' if decision == 'deny' else 'accept'}})
+                                return True
+                            approval = {'id': f"{job['id'][:12]}-{event['id']}", 'kind': 'tool',
+                                        'title': '访问外部服务', 'detail': (message + '\n' + url).strip()[:4000],
+                                        'note': server, 'decisions': ['allow', 'deny']}
+                            add_approval(job, handle, approval, respond_url)
+                            continue
+                        schema = rpc_params.get('requestedSchema') or rpc_params.get('requested_schema') or {}
+                        properties = schema.get('properties') if isinstance(schema, dict) else None
+                        required = set(schema.get('required') or []) if isinstance(schema, dict) else set()
+                        questions = []
+                        for key, spec in (properties or {}).items():
+                            spec = spec if isinstance(spec, dict) else {}
+                            enum = spec.get('enum') or ((spec.get('items') or {}).get('enum') if isinstance(spec.get('items'), dict) else None)
+                            options = [{'label': str(value), 'description': str(spec.get('description') or '')} for value in enum] if isinstance(enum, list) else []
+                            questions.append({'id': str(key), 'header': str(spec.get('title') or key),
+                                              'question': str(spec.get('description') or spec.get('title') or key),
+                                              'options': options, 'multiSelect': spec.get('type') == 'array'})
+                        if not questions:
+                            questions = [{'id': 'response', 'header': server, 'question': message or '请填写回答', 'options': []}]
+                        def respond_form(answer, rid=event['id'], questions=questions, required=required):
+                            if not isinstance(answer, dict) or not isinstance(answer.get('answers'), dict):
+                                return False
+                            content = {}
+                            for question in questions:
+                                entry = answer['answers'].get(question['id'])
+                                value = entry.get('answers') if isinstance(entry, dict) else entry
+                                if isinstance(value, list):
+                                    value = [str(item) for item in value if str(item)]
+                                    if not question.get('multiSelect') and len(value) == 1:
+                                        value = value[0]
+                                if value in (None, '', []):
+                                    if question['id'] in required:
+                                        return False
+                                    continue
+                                content[question['id']] = value
+                            send_rpc({'id': rid, 'result': {'action': 'accept', 'content': content}})
+                            return True
+                        approval = {'id': f"{job['id'][:12]}-{event['id']}", 'kind': 'question',
+                                    'title': '回答 ' + server + ' 的请求', 'note': message[:500],
+                                    'questions': questions, 'decisions': ['answer']}
+                        add_approval(job, handle, approval, respond_form)
+                        continue
                     if rpc_method in ('item/commandExecution/requestApproval', 'item/fileChange/requestApproval',
                                       'item/permissions/requestApproval'):
                         # Codex waits for the web to answer, as its own clients wait for a click.
@@ -2225,7 +2334,26 @@ def execute(job):
                                 answer = ({'permissions': {}} if decision == 'deny' else
                                           {'permissions': rpc_params.get('permissions') or {}, 'scope': 'session' if decision == 'allow_session' else 'turn'})
                             else:
-                                answer = {'decision': {'allow': 'accept', 'allow_session': 'acceptForSession', 'deny': 'decline'}[decision]}
+                                available = rpc_params.get('availableDecisions')
+                                available = available if isinstance(available, list) and available else None
+                                if decision == 'allow_session':
+                                    if not available or 'acceptForSession' in available:
+                                        choice = {'decision': 'acceptForSession'}
+                                    elif 'acceptWithExecpolicyAmendment' in available and isinstance(rpc_params.get('proposedExecpolicyAmendment'), list):
+                                        choice = {'decision': {'acceptWithExecpolicyAmendment': {
+                                            'execpolicy_amendment': rpc_params['proposedExecpolicyAmendment']}}}
+                                    else:
+                                        choice = {'decision': 'accept'}
+                                elif decision == 'deny':
+                                    if not available or 'decline' in available:
+                                        choice = {'decision': 'decline'}
+                                    elif 'cancel' in available:
+                                        choice = {'decision': 'cancel'}
+                                    else:
+                                        choice = {'decision': 'decline'}
+                                else:
+                                    choice = {'decision': 'accept'}
+                                answer = choice
                             send_rpc({'id': rid, 'result': answer})
                             return True
                         approval = describe_codex_request(rpc_method, rpc_params, codex_files.get(rpc_params.get('itemId')))
@@ -2555,6 +2683,13 @@ def execute(job):
                         item_id = sitem.get('id') or 'file'
                         msg_id = 'cmd:' + item_id  # the id its history row has
                         emit_stream_delta(thread_id, msg_id, native_sessions.format_tool_summary('fileChange', sitem), phase='command', role='command')
+                    elif stype and stype.lower() in ('mcptoolcall', 'dynamictoolcall', 'websearch', 'imageview',
+                                                     'collabagenttoolcall', 'subagentactivity', 'plan'):
+                        item_id = sitem.get('id') or 'cmd'
+                        msg_id = 'cmd:' + item_id
+                        summary = native_sessions.codex_command(sitem)
+                        if summary:
+                            emit_stream_delta(thread_id, msg_id, summary, phase='command', role='command')
                 elif method == 'item/commandExecution/outputDelta':
                     item_id = params.get('itemId') or 'cmd'
                     msg_id = 'cmd:' + item_id
@@ -2573,14 +2708,17 @@ def execute(job):
                         msg_id = job['id'] + ':' + item_id
                         text = citem.get('text') or ''
                         phase = citem.get('phase') or 'final_answer'
-                        if text:
+                        questions = citem.get('questions') or []
+                        if text or questions:
+                            message = {'id': msg_id, 'role': 'assistant', 'phase': phase, 'text': text[:30000]}
+                            if questions:
+                                message['questions'] = questions
                             with LOCK:
-                                append_message(item, {'id': msg_id, 'role': 'assistant',
-                                                         'phase': phase, 'text': text[:30000]})
+                                append_message(item, message)
                                 item['last_message_at'] = item['updated_at'] = time.time()
                                 save({'projects': True, 'history': True}, thread_ids={thread_id})
                             last_assistant_id = msg_id
-                        emit_stream_done(thread_id, msg_id, final_text=text, phase=phase)
+                        emit_stream_done(thread_id, msg_id, final_text=text, phase=phase, questions=questions)
                     elif ctype == 'commandExecution':
                         item_id = citem.get('id') or 'cmd'
                         msg_id = 'cmd:' + item_id  # the id its history row has
@@ -2591,10 +2729,16 @@ def execute(job):
                                                          'phase': 'command', 'text': summary})
                                 item['updated_at'] = time.time()
                         emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
-                    elif ctype == 'fileChange':
-                        item_id = citem.get('id') or 'file'
+                    elif ctype == 'fileChange' or (ctype and ctype.lower() in ('mcptoolcall', 'dynamictoolcall', 'websearch', 'imageview',
+                                                                               'collabagenttoolcall', 'subagentactivity', 'plan')):
+                        item_id = citem.get('id') or ('file' if ctype == 'fileChange' else 'cmd')
                         msg_id = 'cmd:' + item_id  # the id its history row has
                         summary = native_sessions.codex_command(citem)
+                        if summary:
+                            with LOCK:
+                                append_message(item, {'id': msg_id, 'role': 'command',
+                                                         'phase': 'command', 'text': summary})
+                                item['updated_at'] = time.time()
                         emit_stream_done(thread_id, msg_id, final_text=summary, phase='command', role='command')
                 elif method == 'turn/completed':
                     ended_id = (params.get('turn') or {}).get('id')
@@ -3004,6 +3148,7 @@ def execute(job):
                                       and not j.get('codex_local') and not j.get('codex_compact') and not j.get('gemini_command')
                                       and not j.get('cancel_requested')
                                       and (j.get('model') or 'default') == (job.get('model') or 'default')
+                                      and (j.get('thinking') or None) == (job.get('thinking') or None)
                                       and (j.get('permission') or item.get('permission', 'full')) == permission),
                                      key=lambda j: j.get('created_at', 0))
                     nxt = next((j for j in waiting if not claude_commands.parse(j['input_text'])), None)
@@ -3047,6 +3192,7 @@ def execute(job):
                     append_message(item, {'id': nxt['id'] + ':user', 'role': 'user', 'text': user_text(nxt),
                                           'attachments': nxt.get('attachments', []), 'timestamp': nxt['created_at']})
                     nxt['current_turn_id'] = nxt['id']
+                    handle['turn_id'] = nxt['id']
                     RUNNING[nxt['id']] = handle
                     job = nxt
                     save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
@@ -3086,9 +3232,13 @@ def execute(job):
                                                                                  'error': 'Work Anywhere 不支持这个请求'}})
                         continue
                     tool, tool_input = request.get('tool_name') or 'tool', request.get('input') or {}
+                    suggestions = request.get('permission_suggestions')
+                    suggestions = suggestions if isinstance(suggestions, list) and suggestions else None
                     def reply(decision, request_id=request_id, tool_input=tool_input, updated=None):
                         body = ({'behavior': 'deny', 'message': '用户在网页上拒绝了这个操作'} if decision == 'deny' else
                                 {'behavior': 'allow', 'updatedInput': tool_input if updated is None else updated})
+                        if decision == 'allow_session' and suggestions:
+                            body['updatedPermissions'] = suggestions
                         return write_control({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': request_id, 'response': body}})
                     if tool == 'AskUserQuestion':
                         if input_open[0] and not job.get('cancel_requested'):
@@ -3346,7 +3496,8 @@ def execute(job):
             # agy's response joins every reply of the turn: when it ends with the last stored reply, that is the answer.
             if last and (not final or last['text'].strip() == final.strip()
                          or (provider == 'gemini' and final.strip().endswith(last['text'].strip()))):
-                last['phase'] = 'final_answer'
+                if provider != 'codex' or not last.get('phase'):
+                    last['phase'] = 'final_answer'
                 if len(last.get('text', '')) >= 30000 and len(final) > len(last.get('text', '')):
                     job['reply_export_error'] = {'status': 409, 'error': '无法确认原生最终回复是否完整，未转发截断内容'}
                 else:
@@ -3765,9 +3916,30 @@ def _run_gemini_acp_turn(job, item, thread_id, native_id, resume, cwd):
         else:
             emit_stream_done(thread_id, msg_id, phase='commentary')
 
+    acp_system_seq = [0]
     def on_update(update):
         got_any_update[0] = True
         utype = update.get('sessionUpdate') or ''
+        if utype in ('system_message', 'systemMessage', 'plan'):
+            if utype == 'plan':
+                entries = update.get('entries') or update.get('plan') or []
+                text = '\n'.join(str(entry.get('content') or entry.get('step') or entry.get('text') or entry) if isinstance(entry, dict) else str(entry) for entry in entries) if isinstance(entries, list) else str(entries)
+                text = ('▶ 计划\n' + text).strip() if text.strip() else '▶ 计划'
+            else:
+                content = update.get('content')
+                text = (content.get('text') if isinstance(content, dict) else content) or update.get('message') or update.get('text') or ''
+                text = str(text).strip()
+            if text:
+                clear_status()
+                acp_system_seq[0] += 1
+                msg_id = f"{job['id']}:acp:system:{acp_system_seq[0]}"
+                role = 'command' if utype == 'plan' else 'system'
+                with LOCK:
+                    append_message(item, {'id': msg_id, 'role': role, 'phase': 'command' if role == 'command' else None, 'text': text[:4000]})
+                    item['updated_at'] = time.time()
+                    save({'history': True}, thread_ids={thread_id})
+                emit_stream_done(thread_id, msg_id, final_text=text[:4000], phase='command' if role == 'command' else 'final_answer', role=role)
+            return
         if utype == 'agent_message_chunk':
             content = update.get('content') or {}
             if content.get('type') != 'text':
@@ -4249,10 +4421,15 @@ def interrupt_current_turn(thread_id, payload):
         if provider == 'codex' and handle.get('current_interrupt'):
             captured['interrupt'] = handle['current_interrupt']
         old_cancel = job.get('cancel_requested')
-        if provider != 'codex': job['cancel_requested'] = True
+        if provider != 'codex':
+            job['cancel_requested'] = True
+            messages = STATE['threads'][thread_id]['messages']
+            for record in unsettled_steers(job):
+                record['dropped'] = True
+                messages[:] = [m for m in messages if m['id'] != record['id']]
         job['interrupt_request'] = {'turn_id': token, 'status': 'requested'}
         try:
-            save({'jobs': True}, thread_ids={thread_id})
+            save({'jobs': True, 'history': provider != 'codex'}, thread_ids={thread_id})
         except OSError:
             job['interrupt_request'] = previous
             if old_cancel is None: job.pop('cancel_requested', None)
@@ -4915,6 +5092,17 @@ class Handler(BaseHTTPRequestHandler):
             if latest_job and latest_job.get('native_command'):
                 notes = [n for n in notes if n.get('role') != 'assistant' or not any(
                     m.get('role') == 'assistant' and m.get('text') == n.get('text') for m in messages)]
+            # A failed, stopped or still-running web turn may not have written its prompt to the native file yet.
+            if (latest_job and not latest_job.get('codex_local') and not latest_job.get('codex_compact')
+                    and latest_job.get('status') != 'waiting'
+                    and (latest_job.get('status') != 'running' or not messages)):
+                uid = latest_job['id'] + ':user'
+                prompt = user_text(latest_job)
+                if uid not in shown_ids and not any(m.get('role') == 'user' and m.get('text') == prompt for m in messages):
+                    messages.append({'id': uid, 'role': 'user', 'text': prompt,
+                                     'attachments': latest_job.get('attachments', []),
+                                     **native_sessions.message_time(latest_job.get('created_at'))})
+                    shown_ids.add(uid)
             # The bridge's own notes on its latest turn (a request it could not put to the user) are in no session file.
             messages += [n for n in notes if n['id'] not in shown_ids]
             messages += [{'id': s['id'], 'role': 'user', 'text': user_text(s), 'attachments': s.get('attachments', []), **native_sessions.message_time(s.get('at'))} for s in steering if s['id'] not in shown_ids]
@@ -5132,11 +5320,19 @@ class Handler(BaseHTTPRequestHandler):
         if approval:
             try:
                 length = int(self.headers.get('Content-Length', '0'))
-                if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or not 1 <= length <= 1000:
+                if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or not 1 <= length <= 32000:
                     raise ValueError
-                decision = json.loads(self.rfile.read(length)).get('decision')
-                if decision not in APPROVAL_DECISIONS:
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
                     raise ValueError
+                if 'answers' in body:
+                    if not isinstance(body['answers'], dict):
+                        raise ValueError
+                    decision = {'answers': body['answers']}
+                else:
+                    decision = body.get('decision')
+                    if decision not in APPROVAL_DECISIONS:
+                        raise ValueError
             except (ValueError, AttributeError):
                 return self.send_json(400, {'error': '无效的批准结果'})
             answered = answer_approval(approval[1], approval[2], decision)

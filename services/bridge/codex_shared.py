@@ -135,7 +135,8 @@ def _snapshot(call, tid):
             'fast': tier in ('fast', 'priority'), 'access': access,
             'approval': policy if policy in APPROVAL else 'custom',
             'reviewer': reviewer if reviewer in REVIEWER else 'custom',
-            'running': raw['thread'].get('status', {}).get('type') == 'active'}
+            'running': raw['thread'].get('status', {}).get('type') == 'active',
+            'sandbox': sandbox}
 
 
 def _patch(current, changes, models):
@@ -165,7 +166,11 @@ def _patch(current, changes, models):
     if 'access' in changes:
         if changes['access'] not in ACCESS:
             raise ValueError('无效的执行权限')
-        params['sandboxPolicy'] = {'type': ACCESS[changes['access']]}
+        policy = {'type': ACCESS[changes['access']]}
+        base = current.get('sandbox') if isinstance(current.get('sandbox'), dict) else {}
+        if policy['type'] == 'workspaceWrite' and base.get('type') == 'workspaceWrite':
+            policy = {**base, 'type': policy['type']}
+        params['sandboxPolicy'] = policy
     if 'approval' in changes:
         if changes['approval'] not in APPROVAL:
             raise ValueError('无效的审批策略')
@@ -201,7 +206,8 @@ def exchange(call, tid, payload=None):
     _require_loaded(call, tid)
     models = _catalog(call)
     current = _snapshot(call, tid)
-    data = {'settings': current, 'models': list(models.values())}
+    public = {k: v for k, v in current.items() if k != 'sandbox'}
+    data = {'settings': public, 'models': list(models.values())}
     if payload is None:
         return 200, data
     if not isinstance(payload, dict) or payload.keys() - {'revision', 'changes', 'confirmation'}:
@@ -216,7 +222,7 @@ def exchange(call, tid, payload=None):
                      'error': '请确认原会话的权限或审批变更'}
     call('thread/settings/update', {'threadId': tid, **patch})
     after = _snapshot(call, tid)
-    data['settings'] = after
+    data['settings'] = {k: v for k, v in after.items() if k != 'sandbox'}
     expected = {**current, **changes}
     if 'effort' in patch and patch['effort'] is None:
         expected['effort'] = None

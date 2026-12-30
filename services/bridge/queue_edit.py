@@ -42,10 +42,19 @@ def candidate(job, payload, user_text):
         raise EditError(400, '消息正文为空或超过 32000 字节；纯附件消息可保留空正文')
     previous = current['text']
     model_text = job.get('input_text', '')
-    if not model_text.startswith(previous):
+    rewrites = job.get('_input_rewrites') if isinstance(job.get('_input_rewrites'), dict) else {}
+    rewritten = previous
+    if rewrites:
+        from forward_export import rewrite_local_links
+        rewritten = rewrite_local_links(previous, rewrites)
+    if not model_text.startswith(rewritten):
         raise EditError(409, '这条旧版排队消息不支持安全编辑，请保留草稿并升级桥接')
     # Retain the exact internal attachment adapter suffix; it never enters the public editor.
-    return {**job, 'draft_text': text, 'input_text': text + model_text[len(previous):],
+    new_model = text
+    if rewrites:
+        from forward_export import rewrite_local_links
+        new_model = rewrite_local_links(text, rewrites)
+    return {**job, 'draft_text': text, 'input_text': new_model + model_text[len(rewritten):],
             'edit_version': current['version'] + 1}
 
 

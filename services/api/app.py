@@ -2100,11 +2100,20 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                 return self.send_json(415, {"error": "JSON required"})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 1 <= length <= 1000:
+                if not 1 <= length <= 32000:
                     raise ValueError("Invalid length")
-                decision = json.loads(self.rfile.read(length)).get("decision")
-                if decision not in ("allow", "allow_session", "deny"):
-                    raise ValueError("Invalid decision")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("Invalid body")
+                if "answers" in body:
+                    if not isinstance(body["answers"], dict):
+                        raise ValueError("Invalid answers")
+                    forward = {"answers": body["answers"]}
+                else:
+                    decision = body.get("decision")
+                    if decision not in ("allow", "allow_session", "deny"):
+                        raise ValueError("Invalid decision")
+                    forward = {"decision": decision}
             except (ValueError, TypeError, AttributeError):
                 return self.send_json(400, {"error": "无效的批准结果"})
             m_chk, _, m_err = self.machine_target()
@@ -2113,7 +2122,7 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
             denied = self._check_shared_thread(m_chk, approval.group(1))
             if denied:
                 return self.send_json(*denied)
-            code, data = self.bridge_request("/threads/" + approval.group(1) + "/approvals/" + approval.group(2), {"decision": decision})
+            code, data = self.bridge_request("/threads/" + approval.group(1) + "/approvals/" + approval.group(2), forward)
             return self.send_json(code, data)
         stop = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/(stop|interrupt)", path)
         if stop:
