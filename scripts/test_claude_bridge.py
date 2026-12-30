@@ -1636,7 +1636,7 @@ for line in sys.stdin:
             c4 = b.claim_job()
         self.assertEqual(c4['id'], queued_same['job_id'])
 
-    def test_codex_server_request_replies_with_error_without_hanging(self):
+    def test_codex_request_user_input_is_answered_by_the_page(self):
         b = self.bridge
         b.MULTI = True
         with b.LOCK:
@@ -1662,9 +1662,11 @@ for line in sys.stdin:
                         self._out_q.put(json.dumps({'id': 2, 'result': {'thread': {'id': 'codex-2'}}}))
                     elif method == 'turn/start':
                         self._out_q.put(json.dumps({'id': 3, 'result': {'turn': {'id': 't1'}}}))
-                        # A server-to-client request the web cannot answer, which would deadlock if unhandled.
-                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/tool/requestUserInput', 'params': {}}))
-                    elif msg.get('id') == 99 and 'error' in msg:
+                        self._out_q.put(json.dumps({'id': 99, 'method': 'item/tool/requestUserInput', 'params': {
+                            'questions': [{'id': 'q1', 'header': '选择', 'question': '用哪个？',
+                                           'options': [{'label': 'A', 'description': '方案 A'}]}],
+                            'isBlocking': True, 'itemId': 'i1', 'threadId': 'codex-2', 'turnId': 't1'}}))
+                    elif msg.get('id') == 99 and 'result' in msg:
                         self._out_q.put(json.dumps({'method': 'item/completed', 'params': {'item': {'id': 'm1', 'type': 'agentMessage', 'text': 'Recovered', 'phase': 'final_answer'}}}))
                         self._out_q.put(json.dumps({'method': 'turn/completed', 'params': {'turn': {'id': 't1', 'status': 'completed'}}}))
                         self._out_q.put(None)
@@ -1680,9 +1682,17 @@ for line in sys.stdin:
             def poll(self): return 0 if self.closed else None
         with patch.object(b.native_sessions, 'codex_binary', return_value='codex'), \
              patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: FakeCodexWithServerReq()):
-            b.execute(b.STATE['jobs'][new['job_id']])
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],))
+            runner.start()
+            self._until(lambda: any(a['status'] == 'pending' for a in b.STATE['jobs'][new['job_id']].get('approvals', ())))
+            approval = b.STATE['jobs'][new['job_id']]['approvals'][0]
+            self.assertEqual(approval['kind'], 'question')
+            self.assertEqual(approval['questions'][0]['options'][0]['label'], 'A')
+            self.assertEqual(b.answer_approval(new['thread_id'], approval['id'], {'answers': {'q1': {'answers': ['A']}}})['status'], 'allowed')
+            runner.join(5)
         self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
-        self.assertTrue(any(m.get('id') == 99 and m.get('error', {}).get('code') == -32601 for m in sent_messages))
+        answer = next(m for m in sent_messages if m.get('id') == 99 and 'result' in m)
+        self.assertEqual(answer['result'], {'answers': {'q1': {'answers': ['A']}}})
 
     def _blocking_process(self, signals, ends_on=(15,)):
         """A CLI process that prints nothing until one of the signals in ends_on reaches it."""
@@ -4099,6 +4109,36 @@ for line in sys.stdin:
         with b.LOCK:
             again = b.submit(new['thread_id'], {'text': 'more', 'confirmed': True})
         self.assertEqual(b.STATE['jobs'][again['job_id']]['permission'], 'auto')
+
+    def test_claude_question_options_are_answered_by_the_page(self):
+        b = self.bridge
+        with b.LOCK:
+            new = b.submit(None, {'text': 'pick one', 'confirmed': True, 'permission': 'ask'})
+        tid = new['thread_id']
+        def replies(msg):
+            if msg.get('type') == 'user':
+                return [{'type': 'user', 'isReplay': True, 'uuid': msg.get('uuid'), 'message': {'content': msg['message']['content']}},
+                        self._ask('q-1', 'AskUserQuestion', {'questions': [{
+                            'header': '方案', 'question': '用哪个？', 'multiSelect': False,
+                            'options': [{'label': 'A', 'description': '方案 A'}, {'label': 'B', 'description': '方案 B'}]}]})]
+            if msg.get('type') == 'control_response' and msg['response']['request_id'] == 'q-1':
+                return [{'type': 'result', 'is_error': False, 'result': 'done'}]
+            return []
+        Process, written = self._scripted_process(replies)
+        with patch.object(b.subprocess, 'Popen', side_effect=lambda *a, **kw: Process()):
+            runner = threading.Thread(target=b.execute, args=(b.STATE['jobs'][new['job_id']],), daemon=True)
+            runner.start()
+            self._until(lambda: any(a['id'] == 'q-1' and a['status'] == 'pending'
+                                    for a in b.STATE['jobs'][new['job_id']].get('approvals', ())))
+            approval = next(a for a in b.STATE['jobs'][new['job_id']]['approvals'] if a['id'] == 'q-1')
+            self.assertEqual((approval['kind'], approval['decisions']), ('question', ['answer']))
+            self.assertEqual(approval['questions'][0]['options'][0], {'label': 'A', 'description': '方案 A'})
+            self.assertEqual(b.answer_approval(tid, 'q-1', {'answers': {'0': {'answers': ['A']}}})['status'], 'allowed')
+            runner.join(5)
+        answer = next(m for m in written if m.get('type') == 'control_response' and m['response']['request_id'] == 'q-1')
+        self.assertEqual(answer['response']['response']['behavior'], 'allow')
+        self.assertEqual(answer['response']['response']['updatedInput']['answers'], {'用哪个？': 'A'})
+        self.assertEqual(b.STATE['jobs'][new['job_id']]['status'], 'completed')
 
     def test_claude_asks_and_the_page_answers(self):
         b = self.bridge

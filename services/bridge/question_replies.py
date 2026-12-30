@@ -142,10 +142,10 @@ def _native_context(home, thread_id, db_stamp, wal_stamp, rollout, rollout_stamp
     # Store verified presentations, not every call forever. Each reply is matched
     # at its original ordinal, so future calls cannot rewrite an earlier record.
     found = {}
+    context = QuestionReplies()
     dbpath = Path(home) / 'thread_history_1.sqlite'
     if db_stamp:
         try:
-            context = QuestionReplies()
             with closing(sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
                 for raw, in db.execute('SELECT item_json FROM thread_items WHERE thread_id=? AND item_json LIKE ? ORDER BY rollout_ordinal',
                                       (thread_id, '%request_user_input_async%')):
@@ -155,7 +155,6 @@ def _native_context(home, thread_id, db_stamp, wal_stamp, rollout, rollout_stamp
         except (OSError, sqlite3.Error): pass
     if rollout and rollout_stamp:
         try:
-            context = QuestionReplies()
             with Path(rollout).open(encoding='utf-8') as handle:
                 for line in handle:
                     if len(line) > 64000 or 'request_user_input_async' not in line: continue

@@ -60,6 +60,17 @@ def format_tool_summary(name, args=None):
     path = args.get('file_path') or args.get('path') or args.get('Path') or args.get('AbsolutePath') or args.get('TargetFile')
     if isinstance(path, str) and path.strip():
         return f'▶ {tool} · {Path(path.strip()).name}'
+    changes = args.get('changes')
+    if isinstance(changes, dict):
+        paths = [str(path) for path in changes.keys() if str(path)]
+    elif isinstance(changes, list):
+        paths = [str(entry.get('path') or '') for entry in changes if isinstance(entry, dict)]
+    else:
+        paths = []
+    if paths:
+        names = '、'.join(Path(path).name or path for path in paths if path)
+        if names:
+            return f'▶ {tool} · {names[:300]}'
     query = args.get('pattern') or args.get('query') or args.get('Query') or args.get('description') or args.get('toolSummary')
     if isinstance(query, str) and query.strip():
         return f'▶ {tool} · {query.strip()[:180]}'
@@ -368,7 +379,47 @@ def codex_command(item):
             [f'[exit {code}]'] if code not in (None, 0) else [])
         return '\n'.join(parts)[:4000] or None
     if kind == 'filechange':
-        return format_tool_summary('fileChange', item)
+        summary = format_tool_summary('fileChange', item)
+        changes = item.get('changes')
+        diffs = []
+        if isinstance(changes, list):
+            diffs = [str(entry.get('diff') or '') for entry in changes if isinstance(entry, dict) and entry.get('diff')]
+        elif isinstance(changes, dict):
+            diffs = [str(entry.get('diff') or '') for entry in changes.values() if isinstance(entry, dict) and entry.get('diff')]
+        return (summary + ('\n' + '\n'.join(diffs) if diffs else ''))[:4000] or None
+    if kind == 'mcptoolcall':
+        server, tool = str(item.get('server') or ''), str(item.get('tool') or '')
+        name = 'mcp' + ((' · ' + server) if server else '') + (('/' + tool) if tool else '')
+        summary = format_tool_summary(name, item.get('arguments'))
+        if item.get('error'):
+            return (summary + '\n' + str(item.get('error')))[:4000]
+        return summary[:4000] or None
+    if kind == 'dynamictoolcall':
+        summary = format_tool_summary(str(item.get('tool') or 'tool'), item.get('arguments'))
+        if item.get('success') is False:
+            return (summary + '\n失败')[:4000]
+        return summary[:4000] or None
+    if kind == 'websearch':
+        query = item.get('query') or (item.get('action') or {}).get('query') if isinstance(item.get('action'), dict) else item.get('query')
+        return format_tool_summary('webSearch', {'query': query})[:4000] if query else '▶ webSearch'
+    if kind == 'imageview':
+        return format_tool_summary('imageView', {'path': item.get('path')})[:4000]
+    if kind == 'collabagenttoolcall':
+        tool = str(item.get('tool') or 'agent')
+        args = {'query': item.get('prompt') or item.get('message')}
+        summary = format_tool_summary(tool, args)
+        receivers = item.get('receiverThreadIds') or item.get('receiver_thread_ids') or []
+        if isinstance(receivers, list) and receivers:
+            summary += '\n' + '、'.join(str(r) for r in receivers)[:300]
+        return summary[:4000] or None
+    if kind == 'subagentactivity':
+        detail = item.get('kind') or item.get('agentPath') or item.get('agentThreadId') or ''
+        return format_tool_summary('subAgent', {'query': detail})[:4000]
+    if kind == 'plan':
+        text = item.get('text') or item.get('plan') or ''
+        if not text and isinstance(item.get('steps'), list):
+            text = '\n'.join(str(step.get('step') or step.get('text') or step) if isinstance(step, dict) else str(step) for step in item['steps'])
+        return ('▶ 计划\n' + str(text))[:4000] if str(text).strip() else '▶ 计划'
     return None
 
 
@@ -1327,9 +1378,12 @@ def _read_history(item):
     with closing(sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
         items = {}
         questions = question_replies.QuestionReplies()
+        last_question_call = None
         for turn, raw in db.execute('SELECT turn_id,item_json FROM thread_items WHERE thread_id=? ORDER BY rollout_ordinal', (item['native_id'],)):
             row = json.loads(raw)
             questions.observe(row)
+            if row.get('type') in ('function_call', 'functionCall') and str(row.get('name') or '').endswith('request_user_input_async'):
+                last_question_call = row.get('call_id') or row.get('callId') or last_question_call
             typ = row.get('type')
             if typ == 'contextCompaction':
                 items.setdefault(turn, []).append({'id': turn + ':' + row['id'], 'role': 'system',
@@ -1345,9 +1399,15 @@ def _read_history(item):
                 continue
             text = codex_user_text(row.get('content'), questions) if typ == 'userMessage' else row.get('text', '')
             receipt = attachment_message_id(row.get('clientId')) if typ == 'userMessage' else None
-            if text or receipt:
-                items.setdefault(turn, []).append({'id': receipt or turn + ':' + row['id'], 'role': 'user' if typ == 'userMessage' else 'assistant',
-                                                  'text': text[:30000], 'phase': row.get('phase')})
+            image = typ == 'userMessage' and _codex_has_image(row.get('content'))
+            if text or receipt or image:
+                message = {'id': receipt or turn + ':' + row['id'], 'role': 'user' if typ == 'userMessage' else 'assistant',
+                           'text': text[:30000], 'phase': (row.get('phase') or ('final_answer' if typ == 'agentMessage' else None))}
+                if typ == 'agentMessage' and row.get('questions'):
+                    message['questions'] = row['questions']
+                    if last_question_call:
+                        message['question_call_id'] = last_question_call
+                items.setdefault(turn, []).append(message)
         result = []
         for turn, status, completed in db.execute('SELECT turn_id,status,completed_at FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal', (item['native_id'],)):
             result.extend(items.get(turn, []))
@@ -1396,6 +1456,29 @@ def codex_completed_user(done, messages, questions, at=None):
     return True
 
 
+def codex_completed_agent(done, records, message_id, at=None, call_id=None):
+    """Keep the options of an async Codex question attached to its assistant message."""
+    if done.get('type') != 'AgentMessage' or not done.get('questions'):
+        return False
+    raw = done.get('text')
+    if not isinstance(raw, str) or not raw:
+        parts = [str(part.get('text') or '') for part in done.get('content') or [] if isinstance(part, dict)]
+        raw = '\n'.join(part for part in parts if part)
+    text = codex_answer(raw)[:30000]
+    for record in reversed(records):
+        if record.get('role') == 'assistant' and record.get('text') == text:
+            record['questions'] = done['questions']
+            if call_id:
+                record['question_call_id'] = call_id
+            return True
+    message = {'id': message_id, 'role': 'assistant', 'text': text,
+               'phase': done.get('phase') or 'final_answer', 'questions': done['questions']}
+    if call_id:
+        message['question_call_id'] = call_id
+    records.append({**message, **message_time(at)})
+    return True
+
+
 def _codex_compacted(records, message_id, payload):
     # Some providers persist the summary as an unphased assistant response
     # immediately before the compacted record. It isn't a reply to the user.
@@ -1417,7 +1500,7 @@ class _CodexCommands:
     def observe(self, kind, payload):
         typ = payload.get('type')
         call = payload.get('call_id')
-        if kind == 'event_msg' and typ in ('task_started', 'task_complete', 'turn_aborted'):
+        if kind == 'event_msg' and typ in ('task_started', 'task_complete', 'turn_aborted', 'turn_failed'):
             self.pending.clear()
             self.seen.clear()
             return
@@ -1525,8 +1608,9 @@ class _CodexRollout:
         self.records = []
         self.last_reply = None
         self.user_events = False
-        self.phases = {}
+        self.phases = defaultdict(list)
         self.questions = question_replies.QuestionReplies()
+        self.last_question_call = None
 
     def ingest(self, line):
         self.index += 1
@@ -1543,7 +1627,10 @@ class _CodexRollout:
         command = commands.observe(row.get('type'), payload)
         if command:
             records.append(command)
-        if row.get('type') == 'response_item': questions.observe(payload)
+        if row.get('type') == 'response_item':
+            questions.observe(payload)
+            if payload.get('type') in ('function_call', 'functionCall') and str(payload.get('name') or '').endswith('request_user_input_async'):
+                self.last_question_call = payload.get('call_id') or payload.get('callId') or self.last_question_call
         message_id = self.session_id + ':line:' + str(self.index - 1)
         if row.get('type') == 'response_item' and typ in ('message', 'agent_message'):
             role = payload.get('role') or ('assistant' if typ == 'agent_message' else '')
@@ -1551,26 +1638,30 @@ class _CodexRollout:
             note = codex_subagent_note(text) if typ == 'agent_message' else None
             if note:
                 records.append({'id': message_id, 'role': 'system', 'text': note, 'phase': None})
-            elif role in ('user', 'assistant') and text:
+            elif role == 'user' and (text or _codex_has_image(payload.get('content'))):
+                records.append({'id': message_id, 'role': 'user', 'text': text[:30000], '_source': 'response', 'phase': None})
+            elif role == 'assistant' and text:
                 records.append({'id': message_id, 'role': role, 'text': text[:30000], '_source': 'response', 'phase': payload.get('phase')})
-                if role == 'assistant':
-                    self.last_reply = records[-1]
+                self.last_reply = records[-1]
         elif row.get('type') == 'event_msg' and typ == 'user_message':
-            self.user_events = True
             text = codex_user_text(payload.get('message') or '', questions)
             receipt = attachment_message_id(payload.get('client_id'))
             if text or receipt:
+                self.user_events = True
                 records.append({'id': receipt or message_id, 'role': 'user', 'text': text[:30000], '_source': 'event'})
         elif row.get('type') == 'event_msg' and typ == 'agent_message':
-            phases[codex_answer(payload.get('message', ''))[:30000]] = payload.get('phase')
+            phases[codex_answer(payload.get('message', ''))[:30000]].append(payload.get('phase'))
         elif row.get('type') == 'compacted':
             self.last_reply = None
             _codex_compacted(records, message_id, payload)
         elif row.get('type') == 'event_msg' and typ == 'turn_aborted':
             records.append({'id': message_id + ':end', 'role': 'system', 'text': '本轮已中断', 'phase': 'turn_interrupted'})
+        elif row.get('type') == 'event_msg' and typ == 'turn_failed':
+            records.append({'id': message_id + ':end', 'role': 'system', 'text': '本轮执行失败', 'phase': 'turn_failed'})
         elif row.get('type') == 'event_msg' and typ == 'item_completed':
             done = payload.get('item') or {}
             codex_completed_user(done, records, questions, row.get('timestamp'))
+            codex_completed_agent(done, records, message_id, row.get('timestamp'), self.last_question_call)
         elif row.get('type') == 'event_msg' and typ == 'task_complete':
             _codex_complete(records, message_id, payload, self.last_reply)
             self.last_reply = None
@@ -1578,15 +1669,44 @@ class _CodexRollout:
 
     def snapshot(self):
         result = []
+        used = defaultdict(int)
         for record in self.records:
             record = dict(record)
             source = record.pop('_source', '')
             if self.user_events and record['role'] == 'user' and source == 'response':
                 continue
             if record['role'] == 'assistant' and not record.get('phase'):
-                record['phase'] = self.phases.get(record['text']) or 'final_answer'
+                phases = self.phases.get(record['text']) or []
+                index = used[record['text']]
+                used[record['text']] = index + 1
+                record['phase'] = (phases[index] if index < len(phases) else None) or 'final_answer'
             result.append(record)
         return question_replies.annotate(result)
+
+
+def question_call_id(item, titles):
+    """The call id of the newest recorded async question with these titles, if any."""
+    wanted = tuple(str(title or '') for title in titles)
+    candidates = []
+    path = item.get('native_path')
+    if path and Path(path).is_file():
+        try:
+            context = question_replies.from_rollout(Path(path))
+            candidates.append(context)
+        except OSError:
+            pass
+    dbpath = HOME / '.codex/thread_history_1.sqlite'
+    if dbpath.is_file():
+        try:
+            with closing(sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+                candidates.append(question_replies.from_items(db, item.get('native_id') or item.get('id')))
+        except (OSError, sqlite3.Error):
+            pass
+    for context in candidates:
+        for call_id, values in reversed(list(context.calls.items())):
+            if tuple(values) == wanted:
+                return call_id
+    return None
 
 
 def codex_rollout(path, session_id, limit=None):
@@ -1831,6 +1951,11 @@ def _codex_catalog(rows, config):
     if configured in entries:
         default.update(cli_model=configured)
     default_entry = entries.get(configured) if configured in entries else None
+    efforts_entry = default_entry or next((e for e in entries.values() if e.get('reasoning_efforts')), None)
+    if efforts_entry and efforts_entry.get('reasoning_efforts'):
+        default['reasoning_efforts'] = list(efforts_entry['reasoning_efforts'])
+        if efforts_entry.get('default_effort') in efforts_entry['reasoning_efforts']:
+            default['default_effort'] = efforts_entry['default_effort']
     if (default_entry and default_entry.get('fast_tier')) or (default_entry is None and any(e.get('fast_tier') for e in entries.values())):
         default['default_speed'] = 'fast' if configured_fast else 'standard'
     return [default, *entries.values()]
@@ -1920,10 +2045,15 @@ _GEMINI_FIRST_PROMPT_CACHE = {}  # str(path) -> ((ino, size, mtime_ns), title_or
 def _gemini_first_prompt(transcript):
     """First line of a conversation's first prompt, the way Claude sessions are titled."""
     key = str(transcript)
-    try:
-        st = transcript.stat()
-        sig = (st.st_ino, st.st_size, st.st_mtime_ns)
-    except OSError:
+    full = transcript.with_name('transcript_full.jsonl')
+    def file_sig(path):
+        try:
+            st = path.stat()
+            return st.st_ino, st.st_size, st.st_mtime_ns
+        except OSError:
+            return None
+    sig = (file_sig(transcript), file_sig(full))
+    if sig[0] is None:
         _GEMINI_FIRST_PROMPT_CACHE.pop(key, None)
         return None
     cached = _GEMINI_FIRST_PROMPT_CACHE.get(key)
@@ -1938,7 +2068,16 @@ def _gemini_first_prompt(transcript):
                 except ValueError:
                     continue
                 if isinstance(row, dict) and row.get('type') == 'USER_INPUT':
-                    text = extract_antigravity_user_text(row.get('content'))
+                    content = row.get('content')
+                    if _is_truncated(row) and full.is_file():
+                        try:
+                            with full.open(encoding='utf-8', errors='replace') as full_handle:
+                                full_row = json.loads(full_handle.readline())
+                            if isinstance(full_row, dict) and full_row.get('type') == 'USER_INPUT':
+                                content = full_row.get('content') or content
+                        except (OSError, ValueError):
+                            pass
+                    text = extract_antigravity_user_text(content)
                     result = text.splitlines()[0][:100] if text else None
                     break
     except OSError:
@@ -2032,35 +2171,11 @@ def _gemini_indexed_records(item):
     return records
 
 
-_GEMINI_TRANSCRIPT_CACHE = OrderedDict()  # (item_id, str(path)) -> (sig, records, first)
-_GEMINI_TRANSCRIPT_CACHE_LOCK = threading.Lock()
-_GEMINI_TRANSCRIPT_CACHE_LIMIT = 128
-
-
-def _gemini_transcript_records(item, transcript):
-    """Every row of the live transcript.jsonl in file order, and the first step it holds (None when empty)."""
-    cache_key = (item['id'], str(transcript))
-    try:
-        st = transcript.stat()
-        sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
-    except OSError:
-        with _GEMINI_TRANSCRIPT_CACHE_LOCK:
-            _GEMINI_TRANSCRIPT_CACHE.pop(cache_key, None)
-        return [], None
-    with _GEMINI_TRANSCRIPT_CACHE_LOCK:
-        cached = _GEMINI_TRANSCRIPT_CACHE.get(cache_key)
-        if cached is not None and cached[0] == sig:
-            _GEMINI_TRANSCRIPT_CACHE.move_to_end(cache_key)
-            return [dict(r) for r in cached[1]], cached[2]
-    try:
-        with transcript.open(encoding='utf-8', errors='replace') as handle:
-            lines = list(enumerate(handle))
-    except OSError:
-        return [], None
-    records = sorted(_parse_antigravity_lines(lines, item['id'], transcript), key=lambda r: r['_order'])
+def _normalize_gemini_records(records):
     # Only the last reply of a turn ends it; the ones before it are notes between steps. An error that
     # more work follows was retried (agy logs each failed API attempt), so it is a plain note. A notice
     # wakes Gemini up as a prompt does, so the reply to it ends the notice's part, not the turn before.
+    records = sorted(records, key=lambda r: r['_order'])
     last, errors = None, []
     for rec in records:
         if rec['role'] == 'user' or rec.get('_notice'):
@@ -2075,6 +2190,41 @@ def _gemini_transcript_records(item, transcript):
                 if last is not None and last['phase'] == 'final_answer':
                     last['phase'] = 'commentary'
                 last = rec
+    return records
+
+
+_GEMINI_TRANSCRIPT_CACHE = OrderedDict()  # (item_id, str(path)) -> (sig, records, first)
+_GEMINI_TRANSCRIPT_CACHE_LOCK = threading.Lock()
+_GEMINI_TRANSCRIPT_CACHE_LIMIT = 128
+
+
+def _gemini_transcript_records(item, transcript):
+    """Every row of the live transcript.jsonl in file order, and the first step it holds (None when empty)."""
+    cache_key = (item['id'], str(transcript))
+    try:
+        st = transcript.stat()
+        full_st = transcript.with_name('transcript_full.jsonl').stat()
+        full_sig = (full_st.st_dev, full_st.st_ino, full_st.st_size, full_st.st_mtime_ns)
+    except OSError:
+        full_sig = None
+        try:
+            st = transcript.stat()
+        except OSError:
+            with _GEMINI_TRANSCRIPT_CACHE_LOCK:
+                _GEMINI_TRANSCRIPT_CACHE.pop(cache_key, None)
+            return [], None
+    sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, full_sig)
+    with _GEMINI_TRANSCRIPT_CACHE_LOCK:
+        cached = _GEMINI_TRANSCRIPT_CACHE.get(cache_key)
+        if cached is not None and cached[0] == sig:
+            _GEMINI_TRANSCRIPT_CACHE.move_to_end(cache_key)
+            return [dict(r) for r in cached[1]], cached[2]
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as handle:
+            lines = list(enumerate(handle))
+    except OSError:
+        return [], None
+    records = _normalize_gemini_records(_parse_antigravity_lines(lines, item['id'], transcript))
     first = None
     for _, text in lines:
         try:
@@ -2265,10 +2415,12 @@ def gemini_pending_question(native_id):
             continue
         if not isinstance(row, dict):
             continue
-        if row.get('type') == 'USER_INPUT':
+        if row.get('type') in ('USER_INPUT', 'SYSTEM_MESSAGE', 'ERROR_MESSAGE'):
             return None
-        if row.get('type') != 'PLANNER_RESPONSE' or '"ask_question"' not in text:
+        if row.get('type') != 'PLANNER_RESPONSE':
             continue
+        if '"ask_question"' not in text:
+            return None
         questions = [r for r in _parse_antigravity_lines([(line, text)], str(native_id), transcript)
                      if ':tool:' in r['id'] and r['role'] == 'assistant']
         if questions:
@@ -2341,8 +2493,9 @@ def _read_new_complete_lines(path, state):
     return lines, False
 
 
-def _parse_claude_tail_lines(lines):
+def _parse_claude_tail_lines(lines, state=None):
     messages = []
+    pending = state.setdefault('tool_calls', {}) if state is not None else {}
     for _, line in lines:
         try:
             row = json.loads(line)
@@ -2355,10 +2508,38 @@ def _parse_claude_tail_lines(lines):
             messages.append({'id': queued[0], 'role': 'user', 'text': queued[1], 'phase': None, **message_time(row.get('timestamp'))})
             continue
         role = row.get('type')
+        content = (row.get('message') or {}).get('content')
+        if role == 'user' and isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict) or part.get('type') != 'tool_result' or not part.get('tool_use_id'):
+                    continue
+                info = pending.pop(part['tool_use_id'], None)
+                if not info:
+                    continue
+                target = 'tool:' + part['tool_use_id']
+                updated = {'id': target, 'role': 'command',
+                           'text': command_text(info['summary'], info['name'], tool_output(part)),
+                           'phase': 'command', **message_time(row.get('timestamp'))}
+                for idx in range(len(messages) - 1, -1, -1):
+                    if messages[idx].get('id') == target:
+                        messages[idx] = updated
+                        break
+                else:
+                    messages.append(updated)
+        if role == 'system' and row.get('subtype') == 'local_command':
+            raw = row.get('content') or ''
+            match = re.fullmatch(r'<local-command-(?:stdout|stderr)>([\s\S]*)</local-command-(?:stdout|stderr)>', raw.strip()) if isinstance(raw, str) else None
+            if match:
+                messages.append({'id': row['uuid'], 'role': 'assistant', 'text': match[1][:30000],
+                                 'phase': 'final_answer', **message_time(row.get('timestamp'))})
+            continue
         if role not in ('user', 'assistant'):
             continue
-        content = (row.get('message') or {}).get('content')
         text = claude_text(row)[:30000]
+        command_name = re.search(r'<command-name>(/[^<]+)</command-name>', text) if role == 'user' and row.get('entrypoint') == 'sdk-cli' else None
+        if command_name:
+            command_args = re.search(r'<command-args>([\s\S]*?)</command-args>', text)
+            text = command_name[1] + (' ' + command_args[1].strip() if command_args and command_args[1].strip() else '')
         note = claude_notice(row, text) if role == 'user' else None
         has_image = role == 'user' and isinstance(content, list) and any(
             isinstance(part, dict) and part.get('type') == 'image' for part in content)
@@ -2369,10 +2550,14 @@ def _parse_claude_tail_lines(lines):
             for idx, part in enumerate(content):
                 if isinstance(part, dict) and part.get('type') == 'tool_use':
                     tid = part.get('id') or str(idx)
+                    summary = format_tool_summary(part.get('name'), part.get('input'))
+                    pending[tid] = {'name': part.get('name'), 'summary': summary}
                     messages.append({'id': 'tool:' + tid, 'role': 'command',
-                                     'text': format_tool_summary(part.get('name'), part.get('input')), 'phase': 'command', **message_time(row.get('timestamp'))})
+                                     'text': summary, 'phase': 'command', **message_time(row.get('timestamp'))})
+    if state is not None and len(pending) > 256:
+        for key in list(pending)[:-256]:
+            pending.pop(key, None)
     return messages
-
 
 def _parse_codex_tail_lines(lines, session_id, questions=None, commands=None, *, state=None):
     commands = commands or _CodexCommands()
@@ -2382,7 +2567,22 @@ def _parse_codex_tail_lines(lines, session_id, questions=None, commands=None, *,
     image_prompt = state.pop('pending_image', None) if state is not None else None
     messages = [image_prompt] if image_prompt else []
     last_reply = state.pop('last_reply', None) if state is not None else None
-    seen_user_texts = set()
+    pending_users = state.setdefault('pending_users', []) if state is not None else []
+    last_question_call = state.get('last_question_call') if state is not None else None
+    lines = list(lines)
+    # The phase of an assistant response is carried by a following event_msg agent_message;
+    # collect this batch first so the response is not streamed as a finished answer.
+    batch_phases = defaultdict(list)
+    for _, line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get('type') == 'event_msg':
+            payload = row.get('payload') or {}
+            if payload.get('type') == 'agent_message':
+                batch_phases[codex_answer(payload.get('message', ''))[:30000]].append(payload.get('phase'))
+    phase_used = defaultdict(int)
     for line_idx, line in lines:
         try:
             row = json.loads(line)
@@ -2391,21 +2591,49 @@ def _parse_codex_tail_lines(lines, session_id, questions=None, commands=None, *,
         start = len(messages)
         payload = row.get('payload') or {}
         typ = payload.get('type')
-        if _codex_reply_boundary(row.get('type'), payload):
+        rtype = row.get('type')
+        if _codex_reply_boundary(rtype, payload):
             last_reply = None
-        command = commands.observe(row.get('type'), payload)
+        command = commands.observe(rtype, payload)
         if command:
             messages.append(command)
         msg_id = f'{session_id}:line:{line_idx}'
-        rtype = row.get('type')
-        if rtype == 'response_item': questions.observe(payload)
+        if rtype == 'response_item':
+            questions.observe(payload)
+            if payload.get('type') in ('function_call', 'functionCall') and str(payload.get('name') or '').endswith('request_user_input_async'):
+                last_call = payload.get('call_id') or payload.get('callId')
+                if last_call:
+                    if state is not None: state['last_question_call'] = last_call
+                    else: last_question_call = last_call
         if rtype == 'event_msg' and typ == 'user_message':
             text = codex_user_text(payload.get('message') or '', questions)[:30000]
             receipt = attachment_message_id(payload.get('client_id'))
+            carried = image_prompt is not None and image_prompt.get('text') == text
+            matched = None
+            if carried:
+                matched = {'id': image_prompt['id'], 'text': text, 'image': True}
+                image_prompt = None
+            else:
+                for idx, entry in enumerate(pending_users):
+                    if entry['text'] == text:
+                        matched = pending_users.pop(idx)
+                        break
+            if matched is not None:
+                if not (text or receipt):
+                    # An image-only prompt has no event text; keep the response item's image row.
+                    if matched.get('image'):
+                        image_prompt = None
+                    continue
+                removed = False
+                for idx in range(len(messages) - 1, -1, -1):
+                    if messages[idx].get('id') == matched['id']:
+                        messages.pop(idx)
+                        removed = True
+                        break
+                if not removed:
+                    # The response item was already streamed in an earlier poll; do not duplicate it.
+                    continue
             if text or receipt:
-                if messages and messages[-1] is image_prompt and image_prompt['text'] == text:
-                    messages.pop()
-                seen_user_texts.add(text)
                 messages.append({'id': receipt or msg_id, 'role': 'user', 'text': text, 'phase': None})
         elif rtype == 'response_item' and typ in ('message', 'agent_message'):
             role = payload.get('role') or ('assistant' if typ == 'agent_message' else '')
@@ -2413,18 +2641,26 @@ def _parse_codex_tail_lines(lines, session_id, questions=None, commands=None, *,
             note = codex_subagent_note(text) if typ == 'agent_message' else None
             if note:
                 messages.append({'id': msg_id, 'role': 'system', 'text': note, 'phase': None})
-            elif role == 'user' and text:
+            elif role == 'user':
                 image = _codex_has_image(payload.get('content'))
-                if not image and text in seen_user_texts:
-                    continue
-                messages.append({'id': msg_id, 'role': 'user', 'text': text, 'phase': None})
-                if image:
-                    image_prompt = messages[-1]
-                else:
-                    seen_user_texts.add(text)
+                if text or image:
+                    message = {'id': msg_id, 'role': 'user', 'text': text, 'phase': None}
+                    messages.append(message)
+                    if image:
+                        image_prompt = message
+                    pending_users.append({'id': msg_id, 'text': text, 'image': image})
+                    if len(pending_users) > 64:
+                        del pending_users[:-64]
             elif role == 'assistant' and text:
+                phase = payload.get('phase')
+                if not phase:
+                    phases = batch_phases.get(text) or []
+                    index = phase_used[text]
+                    if index < len(phases):
+                        phase = phases[index]
+                        phase_used[text] = index + 1
                 messages.append({'id': msg_id, 'role': 'assistant', 'text': text,
-                                 'phase': payload.get('phase')})
+                                 'phase': phase})
                 last_reply = messages[-1]
         elif rtype == 'compacted':
             last_reply = None
@@ -2434,6 +2670,13 @@ def _parse_codex_tail_lines(lines, session_id, questions=None, commands=None, *,
             if done.get('type') == 'UserMessage':
                 image_prompt = None
             codex_completed_user(done, messages, questions, row.get('timestamp'))
+            codex_completed_agent(done, messages, msg_id, row.get('timestamp'), last_question_call)
+        elif rtype == 'event_msg' and typ == 'turn_aborted':
+            last_reply = None
+            messages.append({'id': msg_id + ':end', 'role': 'system', 'text': '本轮已中断', 'phase': 'turn_interrupted'})
+        elif rtype == 'event_msg' and typ == 'turn_failed':
+            last_reply = None
+            messages.append({'id': msg_id + ':end', 'role': 'system', 'text': '本轮执行失败', 'phase': 'turn_failed'})
         elif rtype == 'event_msg' and typ == 'task_complete':
             _codex_complete(messages, msg_id, payload, last_reply)
             last_reply = None
@@ -2444,11 +2687,13 @@ def _parse_codex_tail_lines(lines, session_id, questions=None, commands=None, *,
         state['last_reply'] = {'text': last_reply['text']}
     if state is not None and messages and messages[-1] is image_prompt:
         state['pending_image'] = messages.pop()
+        pending_users[:] = [entry for entry in pending_users if entry['id'] != image_prompt['id']]
+    if state is not None:
+        state['pending_users'] = pending_users[-64:]
     for message in messages:
         if message['role'] == 'assistant' and not message.get('phase'):
             message['phase'] = 'final_answer'
     return question_replies.annotate(messages)
-
 
 def tail_native(item, state):
     """Incrementally poll a watched native session for newly appended output.
@@ -2465,8 +2710,9 @@ def tail_native(item, state):
             return [], False
         lines, reset = _read_new_complete_lines(path, state)
         if reset:
+            state.pop('tool_calls', None)
             return [], True
-        return (_parse_claude_tail_lines(lines) if lines else []), False
+        return (_parse_claude_tail_lines(lines, state) if lines else []), False
 
     if provider == 'codex':
         native_path = item.get('native_path')
@@ -2495,6 +2741,8 @@ def tail_native(item, state):
                                 commands.observe(row.get('type'), row['payload'])
                 if reset:
                     state.pop('question_calls', None)
+                    state.pop('pending_users', None)
+                    state.pop('pending_image', None)
                     return [], True
                 questions = state.setdefault('question_calls', question_replies.QuestionReplies())
                 if not state.get('question_seeded') and any(question_replies.OPEN in line for _, line in lines):
@@ -2532,16 +2780,23 @@ def tail_native(item, state):
                     state['last_ordinal'] = max(state['last_ordinal'], ordinal)
                     row = json.loads(raw)
                     state['question_calls'].observe(row)
+                    if row.get('type') in ('function_call', 'functionCall') and str(row.get('name') or '').endswith('request_user_input_async'):
+                        state['last_question_call'] = row.get('call_id') or row.get('callId') or state.get('last_question_call')
                     typ = row.get('type')
                     if typ == 'userMessage':
                         text = codex_user_text(row.get('content'), state['question_calls'])
                         receipt = attachment_message_id(row.get('clientId'))
-                        if text or receipt:
+                        if text or receipt or _codex_has_image(row.get('content')):
                             new_msgs.append({'id': receipt or turn + ':' + row['id'], 'role': 'user', 'text': text[:30000], 'phase': None})
                     elif typ == 'agentMessage':
                         text = row.get('text') or ''
                         if text:
-                            new_msgs.append({'id': turn + ':' + row['id'], 'role': 'assistant', 'text': text[:30000], 'phase': row.get('phase') or 'final_answer'})
+                            msg = {'id': turn + ':' + row['id'], 'role': 'assistant', 'text': text[:30000], 'phase': row.get('phase') or 'final_answer'}
+                            if row.get('questions'):
+                                msg['questions'] = row['questions']
+                                if state.get('last_question_call'):
+                                    msg['question_call_id'] = state['last_question_call']
+                            new_msgs.append(msg)
                     elif typ == 'contextCompaction':
                         new_msgs.append({'id': turn + ':' + row['id'], 'role': 'system', 'text': '已压缩上下文', 'phase': None})
                     elif typ in ('commandExecution', 'fileChange'):
@@ -2561,11 +2816,11 @@ def tail_native(item, state):
             if not lines:
                 return [], False
             tasks_map = state.setdefault('tasks', {})
-            records = _parse_antigravity_lines(lines, item['id'], transcript, tasks_map)
+            records = _normalize_gemini_records(_parse_antigravity_lines(lines, item['id'], transcript, tasks_map))
             if len(tasks_map) > 256:
                 for old_k in list(tasks_map)[:-256]:
                     tasks_map.pop(old_k, None)
-            return [{k: v for k, v in rec.items() if not k.startswith('_')} for rec in records], False
+            return [{k: v for k, v in _visible_prompt(rec).items() if not k.startswith('_')} for rec in records], False
         native_path = item.get('native_path')
         if not native_path:
             return [], False

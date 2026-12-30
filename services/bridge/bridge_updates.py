@@ -179,6 +179,7 @@ class Runtime:
         if self._hashes(self._sources()) != self.hashes:
             raise ValueError('Live files changed while preparing')
         previous = self.current
+        previous_hashes = self.hashes
         installed = []
         try:
             for name in request:
@@ -202,9 +203,11 @@ class Runtime:
                         cache.clear()
             except Exception:
                 pass
+            _send(stream, state='committed', pid=os.getpid(), files=target)
         except BaseException:
             with lock:
                 self.current = previous
+                self.hashes = previous_hashes
             for name in installed:
                 self._replace(name, original[name[:-3]])
             raise
@@ -212,7 +215,6 @@ class Runtime:
             with lock:
                 self.checking = False
                 lock.notify_all()
-        _send(stream, state='committed', pid=os.getpid(), files=target)
 
     def _serve(self, listener):
         with listener:

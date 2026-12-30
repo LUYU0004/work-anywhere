@@ -12977,6 +12977,7 @@ const uiText = initLanguage({
   function draftImageCount(key){return (imageDrafts.get(key)||[]).length+(fileDrafts.get(key)||[]).filter(item=>item.type?.startsWith('image/')).length}
   function addComposerImages(files,key=imageDraftKey()){
     if(!files.length||!acceptDraftSources(files))return;const images=imageDrafts.get(key)||[];
+    if((selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider))==='gemini'){composeError(uiText('Gemini 会话暂不支持图片，请切换到其他工具或移除图片'));return}
     if(draftImageCount(key)+files.length>4){composeError(uiText('最多粘贴 4 张图片'));return}
     if(files.some(file=>!['image/png','image/jpeg','image/gif','image/webp'].includes(file.type))){composeError(uiText('支持 PNG、JPEG、GIF 和 WebP 图片'));return}
     const total=draftAttachmentBytes(key)+files.reduce((sum,file)=>sum+file.size,0);if(total>20*1024*1024){composeError(uiText('图片与文件合计 ')+(total/1024/1024).toFixed(2)+uiText(' MiB，不能超过 20 MiB'));return}
@@ -12986,6 +12987,7 @@ const uiText = initLanguage({
   }
   function addComposerFiles(files,key=imageDraftKey()){
     if(!files.length||!acceptDraftSources(files))return;const items=fileDrafts.get(key)||[];
+    if((selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider))==='gemini'&&files.some(file=>file.type.startsWith('image/'))){composeError(uiText('Gemini 会话暂不支持图片，请切换到其他工具或移除图片'));return}
     if(draftImageCount(key)+files.filter(file=>file.type.startsWith('image/')).length>4){composeError(uiText('每条消息最多添加 4 张图片，包括作为文件添加的图片'));return}
     const total=draftAttachmentBytes(key)+files.reduce((sum,file)=>sum+file.size,0);if(total>20*1024*1024){composeError(uiText('图片与文件合计 ')+(total/1024/1024).toFixed(2)+uiText(' MiB，不能超过 20 MiB'));return}
     composeError('');fileDrafts.set(key,items);
@@ -13584,7 +13586,7 @@ const uiText = initLanguage({
           if(info.isNew&&!selectedThread){setThreadHeading(uiText('新任务未能确认'));$('threadProject').textContent=uiText('可以返回会话列表查看或重新新建任务')}
         }else if(visible&&!cliMode())$('jobStatus').textContent=data.status==='completed'?uiText('已完成，可以继续发送'):uiText('已送达电脑，回复自动同步');
         if(pendingNewJobId===id){pendingNewJobId=null;pendingNewThreadId=null}
-        if(info.formId&&current())syncFormNotice(info.threadId,cachedThreadEntry(info.threadId));if(current()&&selectedThread?.id===info.threadId)renderQuestions();queueSync({projects:true,history:true});
+        const formThread=info.formThreadId||info.threadId;if(info.formId&&current())syncFormNotice(formThread,cachedThreadEntry(formThread));if(current()&&selectedThread?.id===formThread)renderQuestions();queueSync({projects:true,history:true});
       }
     }finally{flush()}
   }
@@ -13601,17 +13603,33 @@ const uiText = initLanguage({
       if(previous){for(const input of previous.querySelectorAll('input,textarea,button'))input.disabled=postingForms.has(item.id);return}
       const form=document.createElement('form');form.className='question-form';const fields=[];
       for(const [questionIndex,question] of item.questions.entries()){
-        const field=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=question.title||question.question||uiText('请选择');field.append(legend);
-        for(const option of question.options||[]){const label=document.createElement('label'),radio=document.createElement('input'),text=document.createElement('span');label.className='question-option';radio.type='radio';radio.name='answer-'+questionIndex;radio.value=typeof option==='string'?option:option.label; text.textContent=radio.value;label.append(radio,text);field.append(label)}
-        const custom=document.createElement('textarea');custom.placeholder=question.options?.length?uiText('也可以填写其他回答'):uiText('请输入你的回答');custom.setAttribute('aria-label',legend.textContent);field.append(custom);form.append(field);fields.push({field,custom,question:legend.textContent});
+        const field=document.createElement('fieldset'),legend=document.createElement('legend');
+        legend.textContent=question.header?question.header+(question.question?' · '+question.question:''):(question.title||question.question||uiText('请选择'));field.append(legend);
+        const multi=!!question.multiSelect;
+        for(const option of question.options||[]){
+          const value=typeof option==='string'?option:option.label;if(!value)continue;
+          const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
+          label.className='question-option';input.type=multi?'checkbox':'radio';input.name='answer-'+questionIndex;input.value=value;
+          text.textContent=value;
+          if(typeof option==='object'&&option.description){const small=document.createElement('small');small.textContent=option.description;text.append(small)}
+          label.append(input,text);field.append(label);
+        }
+        const custom=document.createElement('textarea');
+        custom.placeholder=question.options?.length?uiText('也可以填写其他回答'):uiText('请输入你的回答');
+        custom.setAttribute('aria-label',legend.textContent);if(question.isSecret)custom.autocomplete='off';
+        field.append(custom);form.append(field);fields.push({field,custom,question,multi});
       }
       const button=document.createElement('button'),feedback=document.createElement('div');button.type='submit';button.className='primary';button.textContent=uiText('提交选择');feedback.className='question-feedback';feedback.setAttribute('aria-live','polite');const actions=document.createElement('div');actions.className='question-actions';actions.append(feedback,button);form.append(actions);
       form.onsubmit=async event=>{
-        event.preventDefault();const answers=fields.map(({field,custom,question})=>({question,answer:custom.value.trim()||field.querySelector('input:checked')?.value||''}));
+        event.preventDefault();const answers=fields.map(({field,custom,question,multi})=>{
+          const picked=[...field.querySelectorAll('input:checked')].map(input=>input.value);
+          return {id:question.id||'',question:question.title||question.question||'',answer:custom.value.trim()||(multi?picked.join('、'):(picked[0]||''))};
+        });
         if(answers.some(answer=>!answer.answer)){feedback.textContent=uiText('请为每个问题选择或填写回答');return}
         const target=selectedThread.id,text='对表单的回答：\n'+answers.map(answer=>answer.question+'\n回答：'+answer.answer).join('\n\n');
+        const questionReply={message_id:item.id,items:answers,...(item.question_call_id?{call_id:item.question_call_id}:{})};
         postingForms.add(item.id);for(const input of form.querySelectorAll('input,textarea,button'))input.disabled=true;feedback.textContent=uiText('正在提交…');
-        const machine=currentMachine,targetThread=selectedThread,permission=cliBridge()?currentPermission(targetThread):'full',assumed=targetThread?.permission||'full';try{const result=await api('/api/codex/threads/'+target+'/turns',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,confirmed:true,mode:'immediate',...(modelPreference(target)?{model:modelPreference(target)}:{}),...(!localCodex(targetThread)&&permission!==assumed?{permission}:{})})});trackedJobs[result.job_id]={threadId:target,formId:item.id,machine};saveTrackedJobs();if(machine===currentMachine)rememberSent(target,text,result.job_id);queueSync({jobs:true})}
+        const machine=currentMachine,targetThread=selectedThread,permission=cliBridge()?currentPermission(targetThread):'full',assumed=targetThread?.permission||'full',chosenModel=modelPreference(target)||targetThread?.model||'default';try{const result=await api('/api/codex/threads/'+target+'/turns',{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,confirmed:true,mode:'queue',question_reply:questionReply,...(modelPreference(target)?{model:modelPreference(target)}:{}),...(!localCodex(targetThread)?thinkingPayload({threadId:target,model:chosenModel,provider:targetThread?.provider,source:{machine}}):{}),...(!localCodex(targetThread)?speedPayload(targetThread?.provider,chosenModel,machine):{}),...(!localCodex(targetThread)&&permission!==assumed?{permission}:{})})});trackedJobs[result.job_id]={threadId:target,formThreadId:target,formId:item.id,machine};saveTrackedJobs();if(machine===currentMachine)rememberSent(target,text,result.job_id);queueSync({jobs:true})}
         catch(error){postingForms.delete(item.id);for(const input of form.querySelectorAll('input,textarea,button'))input.disabled=false;feedback.textContent=uiText('提交失败：')+error.message}
       };
       node.append(form);
@@ -13628,6 +13646,35 @@ const uiText = initLanguage({
       if(request.path){const path=document.createElement('div');path.className='approval-path';path.textContent=request.path;card.append(path)}
       if(request.detail){const detail=document.createElement('pre');detail.className='approval-detail';detail.textContent=request.detail;card.append(detail)}
       if(request.note){const note=document.createElement('div');note.className='approval-note';note.textContent=request.note;card.append(note)}
+      if(request.kind==='question'&&Array.isArray(request.questions)){
+        const form=document.createElement('form');form.className='question-form';const fields=[];
+        for(const [questionIndex,question] of request.questions.entries()){
+          const field=document.createElement('fieldset'),legend=document.createElement('legend');
+          legend.textContent=question.header?question.header+(question.question?' · '+question.question:''):(question.question||question.title||uiText('请选择'));field.append(legend);
+          const multi=!!question.multiSelect;
+          for(const option of question.options||[]){
+            const value=typeof option==='string'?option:option.label;if(!value)continue;
+            const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
+            label.className='question-option';input.type=multi?'checkbox':'radio';input.name='approval-answer-'+questionIndex;input.value=value;text.textContent=value;
+            if(typeof option==='object'&&option.description){const small=document.createElement('small');small.textContent=option.description;text.append(small)}
+            label.append(input,text);field.append(label);
+          }
+          const custom=document.createElement('textarea');custom.placeholder=question.options?.length?uiText('也可以填写其他回答'):uiText('请输入你的回答');custom.setAttribute('aria-label',legend.textContent);
+          field.append(custom);form.append(field);fields.push({field,custom,question,multi});
+        }
+        const submit=document.createElement('button'),feedback=document.createElement('div');submit.type='submit';submit.className='primary';submit.textContent=uiText('提交回答');feedback.className='approval-feedback';feedback.setAttribute('aria-live','polite');
+        form.onsubmit=event=>{
+          event.preventDefault();const answers={};
+          for(const {field,custom,question,multi} of fields){
+            const picked=[...field.querySelectorAll('input:checked')].map(input=>input.value);
+            const customText=custom.value.trim(),answer=customText||(multi?picked.join('、'):(picked[0]||''));
+            if(!answer){feedback.textContent=uiText('请为每个问题选择或填写回答');return}
+            answers[question.id||'q']={answers:multi&&!customText?picked:[answer]};
+          }
+          void answerApproval(request.id,{answers},card);
+        };
+        form.append(feedback,submit);card.append(form);node.append(card);continue;
+      }
       const actions=document.createElement('div'),feedback=document.createElement('div');actions.className='approval-actions';feedback.className='approval-feedback';feedback.setAttribute('aria-live','polite');
       for(const [decision,label,kind] of [['allow',uiText('允许'),'primary'],['allow_session',uiText('本会话都允许'),'secondary'],['deny',uiText('拒绝'),'secondary']]){
         if(Array.isArray(request.decisions)&&!request.decisions.includes(decision))continue;
@@ -13648,13 +13695,14 @@ const uiText = initLanguage({
     }
   }
   async function answerApproval(approvalId,decision,card){
+    const answerBody=decision&&typeof decision==='object'?{answers:decision.answers}:{decision};
     const thread=selectedThread?.id,machine=currentMachine,buttons=[...card.querySelectorAll('button')],feedback=card.querySelector('.approval-feedback');
     if(!thread)return;
     for(const button of buttons)button.disabled=true;
     card.dataset.busy='1';feedback.textContent=uiText('正在提交…');
     try{
-      const receipt=await api('/api/codex/threads/'+thread+'/approvals/'+encodeURIComponent(approvalId),{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision})});
-      card.classList.add('answered');feedback.textContent=receipt?.submitted?uiText('决定已提交，等待执行端确认'):decision==='deny'?uiText('已拒绝'):decision==='allow_session'?uiText('已允许（这一轮里同类操作不再问）'):uiText('已允许');
+      const receipt=await api('/api/codex/threads/'+thread+'/approvals/'+encodeURIComponent(approvalId),{machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(answerBody)});
+      card.classList.add('answered');feedback.textContent=decision&&typeof decision==='object'?uiText('已回答'):receipt?.submitted?uiText('决定已提交，等待执行端确认'):decision==='deny'?uiText('已拒绝'):decision==='allow_session'?uiText('已允许（这一轮里同类操作不再问）'):uiText('已允许');
     }catch(error){
       // Answered elsewhere or the turn is over: the request leaves the cache and its card becomes a short note.
       if(error.data?.code==='approval_result_unconfirmed'){feedback.textContent=uiText('提交结果未确认，正在同步执行端状态');queueSync({projects:true});return}

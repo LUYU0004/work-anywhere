@@ -61,6 +61,8 @@ class GeminiAcpClient:
     MAX_OPEN_SESSIONS = 32
     INIT_TIMEOUT = 30.0
     SESSION_TIMEOUT = 30.0
+    FIRST_EVENT_TIMEOUT = 120.0
+    IDLE_TIMEOUT = 900.0
 
     def __init__(self, binary, cwd=None, env_fn=None, log_file=None, popen_fn=None):
         self.binary = binary
@@ -80,6 +82,7 @@ class GeminiAcpClient:
         self._pending = {}       # req_id -> {'event': Event, 'response': None, 'error': None}
         self._listeners = {}     # session_id -> queue.Queue
         self._sessions = {}      # session_id -> {'cwd': str, 'model': str|None, 'last_used': float}
+        self._default_models = {}  # session_id -> default model remembered across daemon restarts
         self._active_turns = {}  # session_id -> int count
         self._turn_states = {}   # session_id -> active run_prompt state for mid-turn steering
         self._stderr_tail = deque(maxlen=30)
@@ -255,6 +258,17 @@ class GeminiAcpClient:
         method = msg.get('method') or ''
         params = msg.get('params') or {}
         if method == 'session/request_permission':
+            sid = params.get('sessionId')
+            if sid:
+                with self._lock:
+                    state = self._turn_states.get(sid)
+                if state is not None and not state.get('open'):
+                    try:
+                        self._write_json(proc, {'jsonrpc': '2.0', 'id': rid,
+                            'result': {'outcome': {'outcome': 'cancelled'}}})
+                    except (OSError, AcpDisconnectedError):
+                        pass
+                    return
             options = params.get('options') or []
             picked = None
             for opt in options:
@@ -465,7 +479,7 @@ class GeminiAcpClient:
                 res = resp.get('result') or {}
                 sid = res.get('sessionId') or native_id
                 current_model = ((res.get('models') or {}).get('currentModelId')) or None
-                default_model = current_model
+                default_model = self._default_models.get(sid) or current_model
                 with self._lock:
                     self._sessions[sid] = {'cwd': target_cwd, 'model': current_model, 'default_model': default_model, 'last_used': time.monotonic()}
         else:
@@ -482,6 +496,7 @@ class GeminiAcpClient:
                 raise AcpError('ACP session/new returned no sessionId')
             current_model = ((res.get('models') or {}).get('currentModelId')) or None
             default_model = current_model
+            self._default_models[sid] = default_model
             with self._lock:
                 self._sessions[sid] = {'cwd': target_cwd, 'model': current_model, 'default_model': default_model, 'last_used': time.monotonic()}
 
@@ -635,6 +650,9 @@ class GeminiAcpClient:
             if callable(on_started):
                 on_started()
 
+            prompt_started = time.monotonic()
+            last_event = prompt_started
+            saw_event = False
             while True:
                 try:
                     kind, payload = turn_queue.get(timeout=5.0)
@@ -643,7 +661,17 @@ class GeminiAcpClient:
                         alive = (self._proc is proc and proc.poll() is None)
                     if not alive:
                         raise AcpDisconnectedError('Gemini ACP process exited during prompt')
+                    now = time.monotonic()
+                    limit = self.IDLE_TIMEOUT if saw_event else self.FIRST_EVENT_TIMEOUT
+                    if now - last_event > limit:
+                        try:
+                            self.cancel_session(session_id)
+                        except Exception:
+                            pass
+                        raise AcpError('Gemini ACP 响应超时')
                     continue
+                saw_event = True
+                last_event = time.monotonic()
                 if kind == 'update':
                     if callable(on_update):
                         on_update(payload)
@@ -664,33 +692,35 @@ class GeminiAcpClient:
                     with self._lock:
                         turn_state['rids'].discard(done_rid)
                         is_rpc_error = (done_err is not None) or (isinstance(done_resp, dict) and 'error' in done_resp)
-                        if done_steer_id is not None and is_rpc_error and turn_state['rids']:
-                            # Steered prompt was rejected while an earlier prompt is still running: keep earlier turn alive.
+                        stop_reason = ''
+                        if not is_rpc_error:
+                            stop_reason = str(((done_resp or {}).get('result') or {}).get('stopReason') or '').lower()
+                        if done_steer_id is not None and is_rpc_error:
                             turn_state['steer_ids'].pop(done_rid, None)
-                            turn_state['latest_rid'] = max(turn_state['rids'])
+                            if turn_state['rids']:
+                                turn_state['latest_rid'] = max(turn_state['rids'])
                             rejected_err = done_err if done_err is not None else _extract_error_message(done_resp.get('error'))
-                            still_waiting = True
-                        else:
-                            still_waiting = (done_rid != turn_state['latest_rid']) or bool(turn_state['rids'])
-                            if still_waiting:
-                                for active_rid in list(turn_state['rids']):
-                                    sid_val = turn_state['steer_ids'].get(active_rid)
-                                    if sid_val is not None and sid_val not in turn_state['accepted_steers']:
-                                        turn_state['accepted_steers'].add(sid_val)
-                                        newly_accepted.append(sid_val)
-                            else:
-                                turn_state['open'] = False
-                                if not is_rpc_error:
-                                    stop_reason = str(((done_resp or {}).get('result') or {}).get('stopReason') or '').lower()
-                                    if stop_reason != 'cancelled':
-                                        for sid_val in turn_state['steer_ids'].values():
-                                            if sid_val is not None and sid_val not in turn_state['accepted_steers']:
-                                                turn_state['accepted_steers'].add(sid_val)
-                                                newly_accepted.append(sid_val)
+                        # The turn ends only once every prompt request has answered, regardless of
+                        # whether the steer response arrived before the original prompt.
+                        still_waiting = bool(turn_state['rids'])
+                        if not still_waiting:
+                            turn_state['open'] = False
+                        if stop_reason != 'cancelled':
+                            active = ([turn_state['steer_ids'].get(rid) for rid in turn_state['rids']]
+                                      if still_waiting else list(turn_state['steer_ids'].values()))
+                            for sid_val in active:
+                                if sid_val is not None and sid_val not in turn_state['accepted_steers']:
+                                    turn_state['accepted_steers'].add(sid_val)
+                                    newly_accepted.append(sid_val)
                     if rejected_err is not None:
                         if callable(on_steer_rejected):
                             on_steer_rejected(done_steer_id, rejected_err)
-                        continue
+                        if still_waiting:
+                            continue
+                        # A steer rejected after the original prompt ended: let the caller see the error.
+                        if done_err is not None:
+                            raise done_err
+                        return done_resp
                     for sid_val in newly_accepted:
                         if callable(on_steer_accepted):
                             on_steer_accepted(sid_val)
