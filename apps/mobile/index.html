@@ -1081,6 +1081,8 @@ html.desktop-multi .compose-actions .draft-tool:not([data-state="undo"]) .draft-
 /* Keep notifications outside the recent-conversations dialog. */
 #activityDialog .done-dot{display:none}
 #activityDialog .completion-unread{flex:none;display:inline-flex;align-items:center;padding:3px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:11px;line-height:1.3;font-weight:600;white-space:nowrap}
+#activityDialog .completion-running{flex:none;display:inline-flex;align-items:center;padding:3px 7px;border-radius:999px;background:var(--running-bg);color:var(--running-ink);font-size:11px;line-height:1.3;font-weight:600;white-space:nowrap}
+@media(max-width:700px),(pointer:coarse) and (max-height:500px){#primaryPane #runningSummary.has-running .notification-count{top:-6px;right:-6px}}
 
 /* Trim transparent SVG sides without enlarging the chevron. */
 .compose-actions .model-caret{width:8px;height:8px}
@@ -2131,23 +2133,26 @@ html.chat-window #filePreviewSplit{display:inline-flex}
 }
 /* On phones the title and rename action share the first row. The device,
    project and remaining session controls share the second. */
+.chat-session-actions{display:contents}
+.chat-head-break{display:none}
 @media(max-width:700px) and (orientation:portrait){
   html:not(.chat-window) #primaryPane .chat-head{
-    display:grid;grid-template-columns:auto minmax(0,1fr) repeat(4,auto);
-    gap:0;padding:calc(4px + env(safe-area-inset-top)) 10px 0;
+    display:flex;flex-wrap:wrap;align-items:center;
+    gap:2px 4px;padding:calc(4px + env(safe-area-inset-top)) 10px 4px;
   }
   html:not(.chat-window) #primaryPane :is(.chat-heading,.chat-title-line){display:contents}
-  #back{grid-area:1/1}
-  html:not(.chat-window) #threadTitle{grid-area:1/2/2/-3;padding-inline:4px;font-size:16px;font-weight:600;text-wrap-style:balance}
-  #renameThread{grid-area:1/-3}
-  #primaryPane .chat-head-right{grid-area:1/-2}
-  html:not(.chat-window) #primaryPane .chat-meta{grid-area:2/1/3/3;flex-wrap:wrap;gap:0 6px;padding-left:6px}
-  .chat-meta :is(.chat-subtitle,.thread-activity){margin-top:0}
-  #deleteThread{grid-area:2/3}
-  #forkThread{grid-area:2/4}
-  #cliResumeButton{grid-area:2/5}
-  #pinThread{grid-area:2/6}
-  #activityDialog{top:calc(96px + env(safe-area-inset-top))}
+  #back{order:1;flex:none;width:34px;min-width:34px;height:38px;min-height:38px;padding:0}
+  html:not(.chat-window) #threadTitle{order:1;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-inline:2px;font-size:16px;font-weight:600}
+  #primaryPane .chat-head-right{order:1;flex:none;display:inline-flex;align-items:center;justify-content:flex-end;gap:4px}
+  #primaryPane #refreshThread{width:34px;min-width:34px;height:34px;min-height:34px;padding:0}
+  html:not(.chat-window) #primaryPane .chat-head-break{display:block;order:2;flex:0 0 100%;height:0}
+  html:not(.chat-window) #primaryPane .chat-meta{order:3;flex:1 1 0;min-width:0;display:flex;align-items:center;flex-wrap:nowrap;gap:6px;padding-left:6px}
+  html:not(.chat-window) #primaryPane .chat-meta .chat-subtitle{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:0}
+  html:not(.chat-window) #primaryPane .chat-meta .thread-activity{flex:none;white-space:nowrap;margin-top:0}
+  html:not(.chat-window) #primaryPane .chat-session-actions{order:4;flex:none;display:inline-flex;align-items:center;justify-content:flex-end;gap:2px}
+  html:not(.chat-window) #primaryPane .chat-session-actions > button{width:34px;min-width:34px;height:34px;min-height:34px;padding:7px;flex:none}
+  html:not(.chat-window) #primaryPane .chat-session-actions > button[hidden]{display:none!important}
+  #activityDialog{top:calc(86px + env(safe-area-inset-top))}
 }
 @media(max-width:700px),(pointer:coarse) and (max-height:500px){
   html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
@@ -2157,6 +2162,9 @@ html.chat-window #filePreviewSplit{display:inline-flex}
   html:not(.chat-window) #primaryPane .chat-title-line button svg,#runningSummary .recent-icon{width:19px;height:19px}
   #primaryPane #runningSummary{width:44px;min-width:44px;min-height:44px;justify-content:center;padding:8px}
   #primaryPane #refreshThread{width:40px;min-width:40px;height:40px;min-height:40px}
+  html:not(.chat-window) #primaryPane #back{width:34px;min-width:34px;height:36px;min-height:36px;padding:0}
+  html:not(.chat-window) #primaryPane .chat-title-line .chat-session-actions > button{width:34px;min-width:34px;height:34px;min-height:34px;padding:7px;flex:none}
+  html:not(.chat-window) #primaryPane .chat-head-right #refreshThread{width:34px;min-width:34px;height:34px;min-height:34px;padding:0}
   #primaryPane #runningSummary:not(.has-unread){background:transparent;color:var(--accent)}
   #primaryPane #runningLabel{display:none}
   #primaryPane .notification-count{top:0;right:0}
@@ -2396,6 +2404,39 @@ html:lang(ja) .bubble.assistant.streaming .role::after{content:"· 出力中"}
 html:not(:lang(zh)) .provider-switch button:has(.tool-state){flex-direction:column;gap:0;line-height:1.15}
 html:not(:lang(zh)) .provider-switch button .tool-state{font-size:10px}
 @media(prefers-reduced-motion:reduce){.avatar-swatch{transition:none}}
+/* Pure read-only reasoning effort indicator placed between model picker and weekly quota ring. */
+.effort-readout{display:inline-flex;align-items:center;flex:none;height:28px;font-size:12px;font-weight:500;line-height:1;color:var(--muted);white-space:nowrap;user-select:none}
+.effort-readout[hidden]{display:none!important}
+.compose-actions[data-compact] .effort-readout{display:none!important}
+/* Restore visible "运行中 N" pill in top-right whenever tasks are running (including mobile & split headers). */
+#primaryPane #runningSummary.has-running,#shell.split-open #primaryPane #runningSummary.has-running{width:auto;min-width:auto;max-width:none;padding:6px 10px;gap:5px;background:var(--running-bg);color:var(--running-ink);font-size:12px;font-weight:600}
+#primaryPane #runningSummary.has-running #runningLabel,#shell.split-open #primaryPane #runningSummary.has-running #runningLabel{display:inline}
+@media(max-width:700px),(pointer:coarse) and (max-height:500px){
+  .cli-mode:not(.desktop-multi) #runningSummary.has-running,#primaryPane #runningSummary.has-running{width:auto;min-width:auto;max-width:none;min-height:34px;height:34px;padding:0 10px;gap:4px;background:var(--running-bg);color:var(--running-ink);font-size:12px;font-weight:600}
+  .cli-mode:not(.desktop-multi) #runningSummary.has-running #runningLabel,#primaryPane #runningSummary.has-running #runningLabel{display:inline}
+  #primaryPane #runningSummary.has-running .recent-icon{display:none}
+  #composerWrap .compose-actions{gap:8px;padding-left:10px;padding-right:8px}
+  .quick-compose-actions{gap:6px!important;padding-left:10px!important;padding-right:8px!important}
+}
+@media(max-width:420px){
+  #composerWrap .compose-actions{gap:6px;padding-left:8px;padding-right:6px}
+  #composerWrap .compose-actions #attachmentAdd{width:32px;min-width:32px}
+  #composerWrap .compose-actions #clear{padding-left:4px;padding-right:4px}
+  #composerWrap .compose-actions #stop{width:34px;min-width:34px;height:34px;min-height:34px}
+  #composerWrap .compose-actions #send{padding-left:14px;padding-right:14px}
+}
+@media(max-width:360px){
+  html:not(.chat-window) #primaryPane .chat-session-actions{gap:1px}
+  html:not(.chat-window) #primaryPane .chat-title-line .chat-session-actions > button{width:30px;min-width:30px;height:32px;min-height:32px;padding:6px}
+  html:not(.chat-window) #primaryPane .chat-head-right #refreshThread{width:32px;min-width:32px;height:32px;min-height:32px}
+  #primaryPane #runningSummary.has-running{padding:0 8px;font-size:11px}
+  .effort-readout{font-size:11px}
+  html.desktop-multi #composerWrap .compose-actions,#composerWrap .compose-actions{gap:4px;padding-left:6px;padding-right:6px}
+  #composerWrap .compose-actions #attachmentAdd{width:28px;min-width:28px}
+  #composerWrap .compose-actions #modelButton{gap:3px;padding-left:2px;padding-right:2px;font-size:12px}
+  #composerWrap .compose-actions #stop{width:30px;min-width:30px;height:30px;min-height:30px}
+  #composerWrap .compose-actions #send{min-width:48px;padding-left:10px;padding-right:10px;font-size:13px}
+}
 </style>
 </head>
 <body>
@@ -2564,6 +2605,7 @@ SOFTWARE.
               <div id="quickEffortControls" class="gpt-effort-controls" hidden><div class="effort-heading">GPT 推理强度</div><div id="quickEffortButtons" class="gpt-effort-buttons" role="group" aria-label="GPT 推理强度"></div></div><div id="quickModelOptions" class="model-options" role="menu" aria-labelledby="quickModelMenuTitle"></div><div id="quickPermissionMenu" class="permission-menu"></div>
             </div>
           </div>
+          <span id="quickEffortReadout" class="effort-readout" hidden aria-label="推理强度"></span>
           <div id="quickUsage" class="usage-inline" role="status" aria-label="剩余额度"></div>
           <span class="compose-spacer"></span>
           <button id="quickClear" class="secondary" type="button">清空</button>
@@ -2580,7 +2622,7 @@ SOFTWARE.
     <div id="sidebarResizer" class="pane-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度" title="拖拽调整侧边栏宽度（双击恢复默认）" tabindex="0"></div>
   </aside>
   <main class="chat" id="primaryPane">
-    <header class="chat-head"><button id="back" class="secondary back" type="button" aria-label="返回会话列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><button id="cliResumeButton" type="button" hidden title="在终端继续当前会话" aria-label="在终端继续当前会话" aria-haspopup="dialog" aria-controls="cliResumeDialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg></button><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="pinThread" class="fork-thread pin-thread" type="button" hidden aria-pressed="false" title="置顶会话" aria-label="置顶会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button><button id="deleteThread" type="button" class="fork-thread delete-thread" title="删除会话" aria-label="删除会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button></div><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><div class="chat-head-right"><button id="refreshThread" class="pane-icon-btn refresh-thread" type="button" title="刷新当前会话" aria-label="刷新当前会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6"/><path d="M4.8 9a7.5 7.5 0 0 1 12.4-3L20 10M4 14l2.8 4A7.5 7.5 0 0 0 19.2 15"/></svg></button><button id="splitToggle" class="pane-icon-btn split-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="splitMenu" aria-label="分屏" title="选择分屏布局"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><span>分屏</span></button><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="最近会话"><svg class="recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="runningLabel"></span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></div></header>
+    <header class="chat-head"><button id="back" class="secondary back" type="button" aria-label="返回会话列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><div class="chat-heading"><div class="chat-title-line"><div id="threadTitle" class="chat-title">选择一条会话</div><span class="chat-session-actions"><button id="cliResumeButton" type="button" hidden title="在终端继续当前会话" aria-label="在终端继续当前会话" aria-haspopup="dialog" aria-controls="cliResumeDialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg></button><button id="renameThread" class="fork-thread" type="button" title="重命名会话" aria-label="重命名会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg></button><button id="pinThread" class="fork-thread pin-thread" type="button" hidden aria-pressed="false" title="置顶会话" aria-label="置顶会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button><button id="forkThread" type="button" class="fork-thread" title="从当前会话分叉" aria-label="从当前会话分叉"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M6 15c0-7 12-2 12-8"/></svg></button><button id="deleteThread" type="button" class="fork-thread delete-thread" title="删除会话" aria-label="删除会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button></span></div><span class="chat-head-break" aria-hidden="true"></span><div class="chat-meta"><div id="threadProject" class="chat-subtitle">从左侧打开 Codex 任务</div><span id="threadActivity" class="thread-activity hidden"></span></div></div><div class="chat-head-right"><button id="refreshThread" class="pane-icon-btn refresh-thread" type="button" title="刷新当前会话" aria-label="刷新当前会话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6"/><path d="M4.8 9a7.5 7.5 0 0 1 12.4-3L20 10M4 14l2.8 4A7.5 7.5 0 0 0 19.2 15"/></svg></button><button id="splitToggle" class="pane-icon-btn split-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="splitMenu" aria-label="分屏" title="选择分屏布局"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><span>分屏</span></button><button id="runningSummary" aria-haspopup="dialog" class="running-summary notifications" type="button" aria-live="polite" aria-label="最近会话"><svg class="recent-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span id="runningLabel"></span><span id="notificationCount" class="notification-count hidden" aria-hidden="true"></span></button></div></header>
 
     <div id="forwardSelectionBar" class="hidden" role="region" aria-label="选择要转发的消息"><span id="forwardSelectionCount" aria-live="polite"></span><button id="forwardSelectionCancel" class="secondary" type="button">取消多选</button><button id="forwardSelectionNext" class="primary" type="button">下一步</button></div>
     <div id="history" class="history"><div id="empty" class="empty"><strong>继续你的 Codex 工作</strong>打开一条会话，继续你的下一步。</div><button id="older" class="secondary older hidden" type="button" aria-live="polite">加载更早的消息</button><div id="messages"></div><div id="live"></div></div>
@@ -2602,7 +2644,7 @@ SOFTWARE.
         <div id="goalDetails" class="goal-details" role="region" aria-label="目标详情" hidden><div id="goalStats" class="goal-stats"></div><div id="goalFullObjective"></div><div id="goalRuntimeText" class="goal-stats" role="status"></div><button id="goalRefreshBtn" class="secondary " type="button" aria-label="刷新目标状态" title="刷新目标状态"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M18 18A8 8 0 0 1 4 12"/></svg></button></div>
       </section>
       <div class="composer"><span class="capy-pet capy-nap" aria-hidden="true"></span>
-        <textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="attachment-picker"><button id="attachmentAdd" type="button" aria-label="添加附件" title="添加附件" aria-haspopup="menu" aria-expanded="false" aria-controls="attachmentMenu">＋</button><div id="attachmentMenu" class="attachment-menu hidden" role="menu" aria-label="添加附件"><button id="attachmentScreenshot" type="button" role="menuitem" disabled>截图</button><small id="attachmentScreenshotHint"></small><button id="attachmentPhoto" type="button" role="menuitem">上传照片</button><button id="attachmentFile" type="button" role="menuitem">上传文件</button><small>任意类型文件；合计 20 MiB</small><div id="attachmentCodexModes"><hr><button id="attachmentGoal" type="button" role="menuitem">◎ Goal · 目标模式</button><button id="attachmentPlan" type="button" role="menuitem" disabled aria-describedby="attachmentPlanHint">☷ Plan mode · 计划模式</button><small id="attachmentPlanHint">当前桥接尚未接入原生计划模式切换</small></div><hr><button id="attachmentPlugins" type="button" role="menuitem">⊞ Add plugins</button></div><input id="attachmentPhotoInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden><input id="attachmentFileInput" type="file" multiple hidden></div><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg id="permissionIcon" class="permission-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="权限"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><button id="threadSpeedButton" class="codex-speed-button hidden" type="button" aria-pressed="false" aria-label="Codex Fast 加速未开启，点击开启" title="Codex Fast 加速：未开启"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7z"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="effortControls" hidden><div class="effort-heading">推理强度</div><div id="effortButtons" role="group" aria-label="推理强度"></div><select id="effortSelect" hidden aria-label="推理强度"></select></div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div><div id="permissionMenu" class="permission-menu"></div></div></div><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="draftActionsButton" class="draft-actions-button" type="button" aria-label="输入框操作" title="输入框操作" aria-haspopup="dialog" aria-controls="draftActionsDialog"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
+        <textarea id="reply" rows="1" aria-label="发送给当前 Codex 会话" placeholder="输入下一步…"></textarea><div class="compose-actions"><div class="attachment-picker"><button id="attachmentAdd" type="button" aria-label="添加附件" title="添加附件" aria-haspopup="menu" aria-expanded="false" aria-controls="attachmentMenu">＋</button><div id="attachmentMenu" class="attachment-menu hidden" role="menu" aria-label="添加附件"><button id="attachmentScreenshot" type="button" role="menuitem" disabled>截图</button><small id="attachmentScreenshotHint"></small><button id="attachmentPhoto" type="button" role="menuitem">上传照片</button><button id="attachmentFile" type="button" role="menuitem">上传文件</button><small>任意类型文件；合计 20 MiB</small><div id="attachmentCodexModes"><hr><button id="attachmentGoal" type="button" role="menuitem">◎ Goal · 目标模式</button><button id="attachmentPlan" type="button" role="menuitem" disabled aria-describedby="attachmentPlanHint">☷ Plan mode · 计划模式</button><small id="attachmentPlanHint">当前桥接尚未接入原生计划模式切换</small></div><hr><button id="attachmentPlugins" type="button" role="menuitem">⊞ Add plugins</button></div><input id="attachmentPhotoInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden><input id="attachmentFileInput" type="file" multiple hidden></div><div class="model-picker"><button id="modelButton" class="model-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modelOptions" title="切换模型"><span id="modelButtonIcon" class="model-button-icon" aria-hidden="true"></span><span id="modelButtonLabel" class="model-button-label">读取模型…</span><svg id="permissionIcon" class="permission-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="权限"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg><svg class="model-caret" viewBox="5 5 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><button id="threadSpeedButton" class="codex-speed-button hidden" type="button" aria-pressed="false" aria-label="Codex Fast 加速未开启，点击开启" title="Codex Fast 加速：未开启"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7z"/></svg></button><div id="modelBackdrop" class="model-backdrop hidden"></div><div id="modelMenu" class="model-menu hidden"><div id="usageDetail" class="usage-box" role="status"></div><div class="model-menu-title" id="modelMenuTitle">模型</div><div id="effortControls" hidden><div class="effort-heading">推理强度</div><div id="effortButtons" role="group" aria-label="推理强度"></div><select id="effortSelect" hidden aria-label="推理强度"></select></div><div id="modelOptions" class="model-options" role="menu" aria-labelledby="modelMenuTitle"></div><div id="permissionMenu" class="permission-menu"></div></div></div><span id="effortReadout" class="effort-readout" hidden aria-label="推理强度"></span><div id="usage" class="usage-inline" role="status" aria-label="本周剩余额度"></div><button id="quota" class="quota-inline" type="button" aria-haspopup="menu" aria-controls="modelMenu" aria-expanded="false"></button><span id="composeSpacer" class="compose-spacer"></span><button id="rewriteDraft" class="secondary draft-tool hidden" type="button" data-state="idle" aria-label="整理表达" title="整理表达：整理输入框里的文字，保留原意，不会发送"><svg class="draft-icon draft-icon-rewrite" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z"/><path d="M19 2.5v4M17 4.5h4"/></svg><svg class="draft-icon draft-icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span id="rewriteDraftLabel">整理</span></button><button id="clear" class="secondary" type="button">清空</button><button id="draftActionsButton" class="draft-actions-button" type="button" aria-label="输入框操作" title="输入框操作" aria-haspopup="dialog" aria-controls="draftActionsDialog"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button><button id="stop" class="icon stop-button hidden" type="button" aria-label="停止" title="停止"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button><button id="send" class="primary" type="button">发送</button></div></div><span id="draftStatus" class="visually-hidden" role="status"></span>
       <select id="modelSelect" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="" disabled>读取模型…</option></select>
       <div class="hint" id="jobStatus">可以用手机输入法的语音输入；发送前会显示确认。</div>
     </div>
@@ -5507,6 +5549,9 @@ const uiText = initLanguage({
   function awaitingApproval(id){return projects.some(project=>project.threads.some(thread=>thread.id===id&&thread.approvals_pending>0))}
   function isThreadUnread(id,mId=threadMachineOf(id)){const st=activityStateFor(mId);return Boolean(st?.unread[id]||(mId===currentMachine&&completionUnread[id]))}
   function hasThreadNotice(id,mId=threadMachineOf(id)){return isThreadUnread(id,mId)||hasPendingForm(id,mId)||awaitingApproval(id)}
+  function entryMachineId(project,thread){return thread?._machine??project?._machine??currentMachine}
+  function entryKey(project,thread){return sourceMachineId(project,thread)+'\u0000'+(thread?.id||'')}
+  function entryHasNotice(project,thread){const mId=entryMachineId(project,thread);return (!isRunning(thread)&&isThreadUnread(thread.id,mId))||hasPendingForm(thread.id,mId)||thread.approvals_pending>0||thread.questions_pending>0}
   // 待回答 on a row: the CLI workspace keeps it while the question waits, the desktop workspace until the session is seen.
   function awaitsAnswer(id,mId=threadMachineOf(id)){return cliBridge()?Boolean(formNotices[machineKey('form:'+id)]):hasPendingForm(id,mId)}
   function lastFormBoundary(messages){
@@ -8292,6 +8337,7 @@ const uiText = initLanguage({
     $('modelButton').setAttribute('aria-controls',dialog?'codexSettings':'modelOptions');
     if(icon.dataset.icon!==provider){icon.dataset.icon=provider;icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+(providerIcons[provider]||'')+'</svg>'}
     syncPermissionIcon();
+    syncEffortReadout();
     if(modelMenuOpen()){renderModelOptions();renderPermission()}
   }
   const effortChoices=readActivity('workanywhere-thinking');
@@ -8318,6 +8364,26 @@ const uiText = initLanguage({
     }
     if(dirty)try{localStorage.setItem('workanywhere-thinking',JSON.stringify(effortChoices))}catch{}
   }
+  function effortShortLabel(effort){
+    return effort?({none:'None',minimal:'Min',low:'Low',medium:'Med',high:'High',xhigh:'XHigh',max:'Max',ultra:'Ultra'}[effort]||effort):'';
+  }
+  function syncEffortReadout(){
+    const el=$('effortReadout');if(!el)return;
+    const provider=selectedThread?selectedThread.provider:(workspaceProvider==='multi'?activeProvider:workspaceProvider);
+    const local=localCodex(),shared=hasSharedSettings();
+    if(shared||(local&&!nextWebModel())){el.hidden=true;el.textContent='';return}
+    const modelId=$('modelSelect').value;
+    const model=(modelList||[]).find(m=>m.id===modelId&&(!m.provider||m.provider===provider));
+    const efforts=model?.reasoning_efforts||[];
+    if(!efforts.length){el.hidden=true;el.textContent='';return}
+    const saved=effortChoices[effortKey()]||syncedThinking(provider,modelId);
+    const effective=efforts.includes(saved)?saved:(efforts.includes(model?.default_effort)?model.default_effort:efforts[0]||'');
+    const text=effortShortLabel(effective);
+    el.textContent=text;
+    el.hidden=!text;
+    el.title=text?uiText('推理强度')+'：'+text:'';
+    el.setAttribute('aria-label',el.title||uiText('推理强度'));
+  }
   function renderEfforts(){
     const provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider);
     const model=(modelList||[]).find(m=>m.id===$('modelSelect').value&&(!m.provider||m.provider===selectedThread?.provider)),efforts=model?.reasoning_efforts||[],select=$('effortSelect');
@@ -8337,12 +8403,14 @@ const uiText = initLanguage({
       };
       buttons.append(button);
     }
+    syncEffortReadout();
   }
   $('effortSelect').onchange=()=>{
     effortChoices[effortKey()]=$('effortSelect').value;
     try{localStorage.setItem('workanywhere-thinking',JSON.stringify(effortChoices))}catch{}
     const provider=selectedThread?.provider||(workspaceProvider==='multi'?activeProvider:workspaceProvider),tKey=thinkingPrefKey(provider,$('modelSelect').value);
     if(tKey&&$('effortSelect').value)queuePreference(tKey,$('effortSelect').value);
+    syncEffortReadout();
   };
   function thinkingPayload(request){
     const machine=request.source?.machine??currentMachine;
@@ -9148,10 +9216,12 @@ const uiText = initLanguage({
     const fragment=document.createDocumentFragment();
     const entries=visibleThreadEntries();
     if($('settingsDialog').open)renderForwardSettings();
-    const running=entries.filter(({thread})=>isRunning(thread)),notices=entries.filter(({thread})=>hasThreadNotice(thread.id,thread._machine));
+    const uniqueEntries=[...new Map(entries.map(entry=>[entryKey(entry.project,entry.thread),entry])).values()];
+    const running=uniqueEntries.filter(({thread})=>isRunning(thread)),notices=uniqueEntries.filter(({project,thread})=>entryHasNotice(project,thread));
     $('taskAttention').hidden=!projects.some(p=>p.threads?.some(t=>t.approvals_pending>0||t.questions_pending>0));
     // 最近 (top right of a conversation, every workspace): recent sessions to jump between, with how many run and the news.
-    $('runningLabel').textContent=running.length?uiText('运行 ')+running.length:'';
+    $('runningLabel').textContent=running.length?uiText('运行中')+' '+running.length:'';
+    $('runningSummary').classList.toggle('has-running',running.length>0);
     $('runningSummary').setAttribute('aria-label',uiText('最近会话和任务中心')+(running.length?'，'+running.length+uiText(' 个任务正在运行'):'')+(notices.length?'，'+notices.length+uiText(' 个会话有新消息'):''));
     $('notificationCount').textContent=notices.length>99?'99+':String(notices.length);$('notificationCount').classList.toggle('hidden',!notices.length);$('runningSummary').classList.toggle('has-unread',notices.length>0);
     const {pins,rest}=sidebarSessions(entries),all=[...pins,...rest];
@@ -9499,8 +9569,8 @@ const uiText = initLanguage({
     const windows=limits.filter(limit=>!limit.extra).flatMap(limit=>[limit.primary,limit.secondary].filter(window=>typeof window?.usedPercent==='number'));
     const two=n=>String(n).padStart(2,'0'),resetText=seconds=>{const at=new Date(seconds*1000);return (at.toDateString()===new Date().toDateString()?'':(at.getMonth()+1)+uiText('月')+at.getDate()+uiText('日 '))+two(at.getHours())+':'+two(at.getMinutes())+uiText(' 重置')};
     const rows=[],tips=[];
-    // Two hollow rings in desktop mode: 周 and 5H centered inside each 32px ring, full details in tooltip.
-    for(const [minutes,shortLabel,fullLabel] of [[10080,uiText('周'),uiText('本周剩余额度')],[300,'5H',uiText('5 小时剩余额度')]]){
+    // Single weekly ring in composer bar (5H stays inside the model menu detail box).
+    for(const [minutes,shortLabel,fullLabel] of [[10080,uiText('周'),uiText('本周剩余额度')]]){
       const win=windows.find(window=>window.windowDurationMins===minutes&&Number.isFinite(window.usedPercent));
       if(!win)continue;
       const refilled=!!(win.resetsAt&&win.resetsAt*1000<=Date.now());
@@ -10510,21 +10580,29 @@ const uiText = initLanguage({
   let recentTimes='';
   function renderActivityPopup(onlyTimes=false){
     if($('activityItems').hidden)return;
-    const entries=[...new Map(visibleThreadEntries().filter(({project,thread})=>!thread.plain_chat&&!project?.plain_chat).map(entry=>[entry.thread.id,entry])).values()];
+    const allEntries=[...new Map(visibleThreadEntries().map(entry=>[entryKey(entry.project,entry.thread),entry])).values()];
+    const hasNotice=({project,thread})=>entryHasNotice(project,thread)||awaitsAnswer(thread.id,entryMachineId(project,thread));
+    const entries=allEntries.filter(entry=>(!entry.thread.plain_chat&&!entry.project?.plain_chat)||hasNotice(entry)||isRunning(entry.thread));
     entries.sort((a,b)=>lastMessageTime(b.thread)-lastMessageTime(a.thread));
-    const items=entries.filter(({thread},index)=>index<10||isRunning(thread)||hasThreadNotice(thread.id,thread._machine)||awaitsAnswer(thread.id,thread._machine));
-    const times=JSON.stringify(items.map(({thread})=>[thread.id,lastMessageTime(thread),thread.approvals_pending,thread.approval_at,thread.questions_pending,thread.question_at]));
+    const items=entries.filter((entry,index)=>index<10||isRunning(entry.thread)||hasNotice(entry));
+    const tier=entry=>hasNotice(entry)?0:isRunning(entry.thread)?1:2;
+    items.sort((a,b)=>(tier(a)-tier(b))||(lastMessageTime(b.thread)-lastMessageTime(a.thread)));
+    const times=JSON.stringify(items.map(entry=>{const {project,thread}=entry;return [entryKey(project,thread),lastMessageTime(thread),isRunning(thread),hasNotice(entry),thread.approvals_pending,thread.approval_at,thread.questions_pending,thread.question_at]}));
     if(onlyTimes&&times===recentTimes)return;
     recentTimes=times;
     const list=$('activityItems');list.replaceChildren();
-    for(const {project,thread} of items){
+    for(const entry of items){
+      const {project,thread}=entry;
       const button=threadButton(project,thread,true,lastMessageTime(thread));
       const label=button.querySelector('.task-label');
-      const mId=thread._machine??project?._machine??currentMachine;
-      const activityState=label?.textContent||(!isRunning(thread)&&isThreadUnread(thread.id,mId)?uiText('已完成'):'');
+      const mId=entryMachineId(project,thread);
+      const notice=hasNotice(entry),running=isRunning(thread);
+      const activityState=label?.textContent||(!running&&isThreadUnread(thread.id,mId)?uiText('已完成'):(hasPendingForm(thread.id,mId)?uiText('待回答'):(notice?uiText('已完成'):'')));
       label?.remove();button.querySelector('.done-dot')?.remove();
       if(activityState){
         const badge=document.createElement('span');badge.className='completion-unread';badge.textContent=activityState;button.append(badge);
+      }else if(running){
+        const badge=document.createElement('span');badge.className='completion-running';badge.textContent=uiText('运行中');button.append(badge);
       }
       button.onclick=()=>{$('activityDialog').close();openThread(project,thread)};list.append(button);
     }
@@ -13906,6 +13984,16 @@ const uiText = initLanguage({
     const effective=supported.includes(value)?value:(supported.includes(chosenModel?.default_effort)?chosenModel.default_effort:supported[0]);
     return effective?{thinking:effective}:{};
   }
+  function syncQuickEffortReadout(){
+    const el=$('quickEffortReadout');if(!el)return;
+    const model=quickSelectedModel(),efforts=quickScopedModels().find(m=>m.id===model)?.reasoning_efforts||[];
+    if(quickProvider()!=='codex'||!efforts.length){el.hidden=true;el.textContent='';return}
+    const text=effortShortLabel(quickThinking(model).thinking||'');
+    el.textContent=text;
+    el.hidden=!text;
+    el.title=text?uiText('推理强度')+'：'+text:'';
+    el.setAttribute('aria-label',el.title||uiText('推理强度'));
+  }
   function renderQuickEfforts(){
     const model=quickSelectedModel(),efforts=quickScopedModels().find(m=>m.id===model)?.reasoning_efforts||[],box=$('quickEffortControls'),buttons=$('quickEffortButtons');
     box.hidden=quickProvider()!=='codex'||!efforts.length;buttons.replaceChildren();
@@ -13915,6 +14003,7 @@ const uiText = initLanguage({
       button.setAttribute('aria-pressed',String(chosen===effort));
       button.onclick=()=>{try{localStorage.setItem(quickThinkingKey(model),effort)}catch{}renderQuickEfforts()};buttons.append(button);
     }
+    syncQuickEffortReadout();
   }
   function renderQuickModelOptions(){
     renderQuickEfforts();
@@ -13946,6 +14035,7 @@ const uiText = initLanguage({
       icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+(providerIcons[provider]||providerIcons.codex)+'</svg>';
     }
     renderQuickPermission();
+    syncQuickEffortReadout();
     if(quickModelMenuOpen())renderQuickModelOptions();
   }
   let quickMenuReturnFocus='quickModelButton';
