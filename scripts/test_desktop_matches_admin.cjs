@@ -1,16 +1,18 @@
 const fs=require('fs'),assert=require('assert'),{execFileSync}=require('child_process');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-// The desktop workspace (the admin's Windows bridge) must stay the admin's page: his commit ada3b8b on main
-// (2026-12-09, his last page commit: multi-select of tools and machines 190ee17, Team sharing, the always-shown device bar
-// e042f1d, per-machine models 5c8ad10). The CLI workspace keeps one tool and one machine (Jonty's decision), so his
-// multi-select is checked here, in the desktop workspace only. His bridge comes in two shapes: desktop_bridge.py lists no provider, and
-// his newer bridge lists several tools ('multi') but asks for his page (desktop_ui). Either way: his weekly ring with the 5H window
-// in the model menu, no 整理 button in the composer, sends through his confirmation dialog with 整理表达, no 近期会话
-// section in the list (2026-12-29: the latest sessions are read in the task dialog), no 运行中发送 setting, his
-// 重命名/分叉 in the header, his queue strip (取消排队/立即执行), 待回答 for a form to answer, and none of the CLI's #quota.
-// The page is also compared with his, side by side, in both shapes: that comparison is the guard; re-pin ADMIN_LIVE when he
-// changes his page.
-const ADMIN_LIVE='ada3b8b';
+// The desktop workspace (the admin's Windows bridge) must stay the admin's page. His last page commit was ada3b8b
+// (2026-12-09: multi-select of tools and machines 190ee17, Team sharing, the always-shown device bar e042f1d,
+// per-machine models 5c8ad10); his later edits were made straight on the cloud page and were merged into main at
+// 02fbde4 (2026-12-30), which is what ADMIN_LIVE pins. The CLI workspace keeps one tool and one machine (Jonty's
+// decision), so his multi-select is checked here, in the desktop workspace only. His bridge comes in two shapes:
+// desktop_bridge.py lists provider 'codex', and his newer bridge lists several tools ('multi') but asks for his page
+// (desktop_ui). Either way: his weekly ring with the 5H window in the model menu, no 整理 button in the composer,
+// sends through his confirmation dialog with 整理表达, no 近期会话 section in the list (2026-12-29: the latest
+// sessions are read in the task dialog), no 运行中发送 setting, his 重命名/分叉 in the header, his queue strip
+// (取消排队/立即执行), 待回答 for a form to answer, and none of the CLI's #quota.
+// The page is also compared with his, side by side, in both shapes: that comparison is the guard; re-pin ADMIN_LIVE when
+// the desktop page changes on purpose.
+const ADMIN_LIVE='02fbde4';
 (async()=>{
  const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
  try{
@@ -225,7 +227,7 @@ const ADMIN_LIVE='ada3b8b';
  await page.close();
 
  // Side by side with the admin's live page: what is on screen must be the same, in both shapes of his bridge.
- let admin=null;try{admin=execFileSync('git',['show',ADMIN_LIVE+':apps/mobile/index.html'],{encoding:'utf8',stdio:['ignore','pipe','ignore']})}catch{}
+ let admin=null;try{admin=execFileSync('git',['show',ADMIN_LIVE+':apps/mobile/index.html'],{encoding:'utf8',stdio:['ignore','pipe','ignore'],maxBuffer:16*1024*1024})}catch{}
  if(admin){
   const capture=async(html,listing,width)=>{
    usage=windows(35,62);await start(html,listing,{width,height:width<500?844:900});await page.waitForSelector('#runningTasks');await formNoticed();
