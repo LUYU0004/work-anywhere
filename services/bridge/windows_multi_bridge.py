@@ -19,9 +19,12 @@ native_sessions.CONFIGURED_PROJECT_ROOTS = [CONFIG['project_root']]
 import desktop_bridge as codex
 import claude_bridge as claude
 from image_attachments import MAX_REQUEST_BYTES
+from windows_codex_models import WindowsCodexModels
 
 # This adapter is the existing CBCR-C14 private endpoint, not the desktop default.
 codex.PORT = int(os.environ.get('VOICEIDE_DESKTOP_PORT', '19000'))
+codex_models = WindowsCodexModels(codex.CODEX_HOME, codex.CODEX, codex.model_catalog_entry)
+codex.TURN_MODEL_READER = codex_models.read
 
 
 def cached_account_threads(thread_id=None):
@@ -128,8 +131,8 @@ class Handler(codex.Handler):
                 tasks = parse_qs(urlsplit(self.path).query).get('tasks') == ['1']
                 return self.send_json(200, projects(tasks=tasks))
             if path == '/models':
-                models = codex.model_catalog()['models']
-                return self.send_json(200, {'models': models + claude.model_catalog()})
+                catalog = codex_models.read()
+                return self.send_json(200, {**catalog, 'models': catalog['models'] + codex.GEMINI.models() + claude.model_catalog()})
             if path == '/usage':
                 usage = {}
                 try:
