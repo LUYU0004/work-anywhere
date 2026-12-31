@@ -1,4 +1,5 @@
 """Gemini's independent persisted queue via real desktop HTTP; no actual CLI/model."""
+from copy import deepcopy
 import io
 import json
 import sys
@@ -59,27 +60,48 @@ class GeminiQueueEditTests(unittest.TestCase):
         with response:
             return response.status, json.load(response)
 
-    def test_delete_survives_restart_and_native_refresh(self):
+    def finish_fixture_queue(self):
+        with self.provider.lock:
+            for job in self.provider.state['jobs'].values():
+                job['status'] = 'completed'
+            self.provider._save()
+
+    def test_delete_rejects_active_or_retained_queue_without_changes(self):
+        for status in ('waiting', 'running', 'recovery_pending'):
+            with self.subTest(status=status):
+                with self.provider.lock:
+                    self.provider.state['jobs'][JOB]['status'] = status
+                    self.provider._save()
+                previous = deepcopy(self.provider.state)
+                saved = (self.root / 'gemini.json').read_bytes()
+                code, result = self.thread_post('delete')
+                self.assertEqual(code, 409, result)
+                self.assertIn('队列' if status == 'recovery_pending' else '空闲', result['error'])
+                self.assertEqual(self.provider.state, previous)
+                self.assertEqual((self.root / 'gemini.json').read_bytes(), saved)
+
+    def test_idle_delete_survives_restart_and_native_refresh(self):
         native = '22222222-2222-2222-2222-222222222222'
         self.provider.state['threads'][fixture.THREAD]['native_id'] = native
-        with self.provider.lock:
-            claimed = self.provider._claim_job()
+        self.finish_fixture_queue()
         self.assertEqual(self.thread_post('delete')[0], 200)
-        with patch.object(gemini.subprocess, 'Popen') as launch:
-            self.provider._execute(claimed)
-            launch.assert_not_called()
         loaded = gemini.GeminiProvider()
         with patch.object(gemini, 'is_ready', return_value=True), patch.object(
-                loaded, '_discover_native', return_value=[{'id': native, 'native_id': native}]):
+                loaded, '_discover_native', return_value=[{'id': native, 'native_id': native, 'provider': 'gemini'}]):
             loaded.refresh_native()
         self.assertFalse(loaded.state['threads'])
-        self.assertEqual(set(loaded.state['deleted_threads']), {fixture.THREAD, native})
-        self.assertEqual({job['status'] for job in loaded.state['jobs'].values()}, {'cancelled'})
+        self.assertEqual(loaded.state['deleted_sessions'][fixture.THREAD][2:4], ['gemini', native])
+        self.assertFalse(loaded.state['jobs'])
 
     def test_delete_save_failure_preserves_thread_and_queue(self):
-        with patch.object(self.provider, '_save', side_effect=OSError('disk full')):
+        self.finish_fixture_queue()
+        previous = deepcopy(self.provider.state)
+        saved = (self.root / 'gemini.json').read_bytes()
+        with patch.object(gemini.queue_recovery, 'atomic_json', side_effect=OSError('disk full')) as persist:
             self.assertEqual(self.thread_post('delete')[0], 503)
-        self.assertEqual(self.provider.state, gemini.GeminiProvider().state)
+            persist.assert_called_once()
+        self.assertEqual(self.provider.state, previous)
+        self.assertEqual((self.root / 'gemini.json').read_bytes(), saved)
 
     def test_external_stop_does_not_release_busy_thread(self):
         with self.provider.lock:
