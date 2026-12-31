@@ -30,7 +30,6 @@ import goal_control
 import plan_control
 import codex_shared
 import codex_plan
-import question_replies
 import forward_export
 from image_http import serve_image
 from file_http import serve_file
@@ -441,6 +440,12 @@ def recovery_controller(thread_id, *, provider=None):
 
 def asset_store():
     return AttachmentStore(STATE_FILE.parent / 'attachments')
+
+
+def _preview_question_reply(text):
+    # Imported inside the function so a bridge started on an older build can take this file as a hot update.
+    import question_replies
+    return question_replies.preview(text)
 
 
 def user_text(job):
@@ -1221,6 +1226,8 @@ def submit(thread_id, payload, project=None, *, delivery=None):
                                 'question': question, 'answer': value})
             if answers:
                 text = '<send_user_message_question_reply>\n' + json.dumps(answers, ensure_ascii=False) + '\n</send_user_message_question_reply>'
+                if len(text.encode()) > 32000:
+                    raise ValueError('任务内容为空或过长')
                 question_reply_sent = True
     mode = payload.get('mode', 'immediate')
     # An answer to a question the running Codex turn asked belongs to that turn: put it into the turn
@@ -1427,15 +1434,29 @@ def steer_running_job(thread_id, text, model, speed=None, thinking=None, permiss
     # Claude records the message under the id it was sent with, so history finds this copy in the session file.
     message_id, steer = str(uuid.uuid4()), handle['steer']
     append_message(STATE['threads'][thread_id], {'id': message_id, 'role': 'user',
-        'text': question_replies.preview(text if draft_text is None else draft_text), **({'attachments': attachments} if attachments else {})})
+        'text': _preview_question_reply(text if draft_text is None else draft_text), **({'attachments': attachments} if attachments else {})})
     item = STATE['threads'][thread_id]
     item['updated_at'] = item['last_message_at'] = time.time()
     running.setdefault('steers', []).append({'id': message_id, 'text': text, 'draft_text': text if draft_text is None else draft_text, 'attachments': attachments or [], 'image_paths': image_paths or [], 'mentions': mentions or [], 'model': model, 'at': time.time(), 'writing': True, **({'insert_only': True} if insert_only else {}),
                                              **({'speed': speed} if speed else {}),
                                              **({'thinking': thinking} if thinking else {}),
                                              **({'permission': permission} if permission else {})})
-    asset_store().bind(attachments or [], thread_id, message_id, message_id, text=text if draft_text is None else draft_text)
-    save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+    try:
+        asset_store().bind(attachments or [], thread_id, message_id, message_id, text=text if draft_text is None else draft_text)
+        save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
+    except Exception:
+        # A record left 'writing' would never be settled and would hold this turn's stdin open forever.
+        messages = STATE['threads'][thread_id].get('messages', [])
+        for index in range(len(messages) - 1, -1, -1):
+            if messages[index].get('id') == message_id:
+                del messages[index]
+                break
+        steers = running.get('steers') or []
+        for index in range(len(steers) - 1, -1, -1):
+            if steers[index].get('id') == message_id:
+                del steers[index]
+                break
+        raise
     return {'job_id': running['id'], 'thread_id': thread_id, 'status': 'steered', 'message_id': message_id, 'attachments': attachments or [], 'attachment_schema': 1,
             '_deliver': lambda: steer(text, message_id)}
 
@@ -1502,6 +1523,8 @@ def steer_outcome(response):
     if record and record.get('queued_as'):
         return {'job_id': record['queued_as'], 'thread_id': response['thread_id'], 'status': 'waiting', 'steer': 'queued',
                 'attachments': record.get('attachments', []), 'attachment_schema': 1}
+    if record and record.get('dropped') and not record.get('delivered'):
+        raise RuntimeError('这条消息随本轮停止一起取消了，未发送')
     return response
 
 
@@ -1924,7 +1947,7 @@ def execute(job):
         job['started_at'] = item['updated_at'] = time.time()
         if not compact_id:
             item['model'] = job['model']
-            append_message(item, {'id': job['id'] + ':user', 'role': 'user', 'text': question_replies.preview(user_text(job)), 'attachments': job.get('attachments', []), 'timestamp': job['created_at']})
+            append_message(item, {'id': job['id'] + ':user', 'role': 'user', 'text': _preview_question_reply(user_text(job)), 'attachments': job.get('attachments', []), 'timestamp': job['created_at']})
         resume = item['resumable']
         save({'projects': True, 'history': True, 'jobs': True}, thread_ids={thread_id})
     provider = item.get('provider', 'claude')
@@ -5112,7 +5135,7 @@ class Handler(BaseHTTPRequestHandler):
                     and latest_job.get('status') != 'waiting'
                     and (latest_job.get('status') != 'running' or not messages)):
                 uid = latest_job['id'] + ':user'
-                prompt = question_replies.preview(user_text(latest_job))
+                prompt = _preview_question_reply(user_text(latest_job))
                 if uid not in shown_ids and not any(m.get('role') == 'user' and m.get('text') == prompt for m in messages):
                     messages.append({'id': uid, 'role': 'user', 'text': prompt,
                                      'attachments': latest_job.get('attachments', []),
@@ -5120,7 +5143,7 @@ class Handler(BaseHTTPRequestHandler):
                     shown_ids.add(uid)
             # The bridge's own notes on its latest turn (a request it could not put to the user) are in no session file.
             messages += [n for n in notes if n['id'] not in shown_ids]
-            messages += [{'id': s['id'], 'role': 'user', 'text': question_replies.preview(user_text(s)), 'attachments': s.get('attachments', []), **native_sessions.message_time(s.get('at'))} for s in steering if s['id'] not in shown_ids]
+            messages += [{'id': s['id'], 'role': 'user', 'text': _preview_question_reply(user_text(s)), 'attachments': s.get('attachments', []), **native_sessions.message_time(s.get('at'))} for s in steering if s['id'] not in shown_ids]
             # What the running turn waits on: the page shows each as a card with 允许 / 本会话都允许 / 拒绝.
             messages += [{'id': 'approval:' + a['id'], 'role': 'approval', 'text': a['title'], 'approval': a} for a in approvals]
             # A question the running turn waits on: the page shows it as a card with options and a submit button.
@@ -5128,7 +5151,7 @@ class Handler(BaseHTTPRequestHandler):
             separate_queue = query.get('queue') == ['separate']
             if not separate_queue:
                 for job in waiting_jobs:
-                    messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': question_replies.preview(user_text(job)), 'attachments': job.get('attachments', []), **native_sessions.message_time(job.get('created_at'))},
+                    messages += [{'id': job['id'] + ':user', 'role': 'user', 'text': _preview_question_reply(user_text(job)), 'attachments': job.get('attachments', []), **native_sessions.message_time(job.get('created_at'))},
                                  {'id': job['id'] + ':waiting', 'role': 'system', 'text': '任务已收到，等待执行'}]
             # A session file has no record of a web stop or failure, so its latest such turn ends with the note here.
             note = (('turn_interrupted', '已停止') if latest_job and latest_job['status'] == 'cancelled' and latest_job.get('cancel_requested')
@@ -5140,7 +5163,7 @@ class Handler(BaseHTTPRequestHandler):
             page = {'messages': messages[start:end], 'next_cursor': str(start) if start else None}
             if separate_queue or item.get('provider') == 'codex':
                 # Every supported CLI exposes its whole queue, independent of history pagination.
-                page['queued_instructions'] = [{'id': j['id'], 'preview': question_replies.preview(user_text(j))[:240], 'attachments': j.get('attachments', []), 'version': j.get('edit_version', 0)}
+                page['queued_instructions'] = [{'id': j['id'], 'preview': _preview_question_reply(user_text(j))[:240], 'attachments': j.get('attachments', []), 'version': j.get('edit_version', 0)}
                                                for j in sorted(waiting_jobs, key=lambda j: j.get('created_at', 0))]
             try:
                 page['messages']=asset_store().enrich(match[1],page['messages'])

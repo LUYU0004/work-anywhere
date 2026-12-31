@@ -2498,6 +2498,43 @@ for line in sys.stdin:
         self.assertEqual([m['text'] for m in b.STATE['threads'][tid]['messages'] if m['role'] == 'user'],
                          ['Run sleep 4 three times', '问题：选哪个？\n你的回答：A'])
 
+    def test_a_steer_that_fails_to_save_is_withdrawn_not_left_writing(self):
+        b = self.bridge
+        tid, jid = str(uuid.uuid4()), uuid.uuid4().hex
+        with b.LOCK:
+            b.STATE['threads'][tid] = {'id': tid, 'title': 't', 'messages': [], 'provider': 'claude'}
+            b.STATE['jobs'][jid] = {'id': jid, 'thread_id': tid, 'status': 'running', 'model': 'default', 'permission': 'full'}
+        b.RUNNING[jid] = {'steer': lambda text, message_id: None}
+        class BrokenStore:
+            def bind(self, *args, **kwargs): raise OSError('disk full')
+        try:
+            with patch.object(b, 'asset_store', return_value=BrokenStore()):
+                with self.assertRaises(OSError):
+                    with b.LOCK:
+                        b.steer_running_job(tid, 'hello', 'default', permission='full')
+            self.assertEqual(b.STATE['threads'][tid]['messages'], [])
+            self.assertEqual(b.STATE['jobs'][jid].get('steers', []), [])
+        finally:
+            b.RUNNING.pop(jid, None)
+            with b.LOCK:
+                b.STATE['jobs'].pop(jid, None); b.STATE['threads'].pop(tid, None)
+
+    def test_a_dropped_steer_is_not_reported_as_steered(self):
+        b = self.bridge
+        tid, jid, mid = str(uuid.uuid4()), uuid.uuid4().hex, str(uuid.uuid4())
+        with b.LOCK:
+            b.STATE['threads'][tid] = {'id': tid, 'title': 't', 'messages': [], 'provider': 'claude'}
+            b.STATE['jobs'][jid] = {'id': jid, 'thread_id': tid, 'status': 'running', 'steers': [{'id': mid, 'text': 'x', 'dropped': True}]}
+        response = {'job_id': jid, 'thread_id': tid, 'status': 'steered', 'message_id': mid}
+        try:
+            with self.assertRaises(RuntimeError):
+                b.steer_outcome(response)
+            b.STATE['jobs'][jid]['steers'][0]['delivered'] = True
+            self.assertEqual(b.steer_outcome(response)['status'], 'steered')
+        finally:
+            with b.LOCK:
+                b.STATE['jobs'].pop(jid, None); b.STATE['threads'].pop(tid, None)
+
     def _codex_user_message(self, out, request, method='item/started'):
         # Codex puts a steered message into its turn as a userMessage item that carries the id it was sent with.
         out.put({'method': method, 'params': {'threadId': 'codex-t', 'item': {

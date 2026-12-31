@@ -7771,7 +7771,7 @@ const uiText = initLanguage({
   function connectionLabel(device){return multiMachine()||machines[0]?.default_label?machineLabel():device}
   function offlineMachineText(){const label=connectionLabel('');return label?label+uiText(' 未连接'):uiText('电脑未连接')}
   function saveMachineChoice(){try{currentMachine?paneSession.setItem('workanywhere-machine',currentMachine):paneSession.removeItem('workanywhere-machine')}catch{}try{currentMachine?navStorage.setItem('workanywhere-machine',currentMachine):navStorage.removeItem('workanywhere-machine')}catch{}}
-  function readActivity(key){try{return JSON.parse(localStorage.getItem(key)||'{}')}catch{return {}}}
+  function readActivity(key){try{const value=JSON.parse(localStorage.getItem(key)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return {}}}
   function loadActivity(id=currentMachine){return {seen:readActivity(machineKey('working996-seen',id)),unread:readActivity(machineKey('working996-unread',id)),runtime:new Map(Object.entries(readActivity(machineKey('working996-runtime',id))))}}
   function storeActivity(state,id=currentMachine){try{localStorage.setItem(machineKey('working996-seen',id),JSON.stringify(state.seen));localStorage.setItem(machineKey('working996-unread',id),JSON.stringify(state.unread));localStorage.setItem(machineKey('working996-runtime',id),JSON.stringify(Object.fromEntries(state.runtime)))}catch{}}
   function activityStateFor(id=currentMachine){
@@ -13434,7 +13434,7 @@ const uiText = initLanguage({
     startEvents();queueSync({jobs:true,projects:true});
   }
   const answeredQuestions=readActivity('workanywhere-answered-questions'),postingForms=new Set();
-  let trackedJobs={};try{trackedJobs=JSON.parse(paneSession.getItem('workanywhere-tracked-jobs')||'{}')}catch{}
+  let trackedJobs={};try{const saved=JSON.parse(paneSession.getItem('workanywhere-tracked-jobs')||'{}');trackedJobs=saved&&typeof saved==='object'&&!Array.isArray(saved)?saved:{}}catch{}
   function saveTrackedJobs(){try{paneSession.setItem('workanywhere-tracked-jobs',JSON.stringify(trackedJobs,(key,value)=>key==='actionPending'?undefined:value))}catch{}renderQueuedInstructions();renderCompactStatus()}
   function trackJob(id,info){trackedJobs[id]={...trackedJobs[id],...info,machine:info.machine??currentMachine};saveTrackedJobs()}
   function usesComposerQueue(id){
@@ -13687,8 +13687,8 @@ const uiText = initLanguage({
   function renderQuestions(){
     syncFormNotice(selectedThread?.id,cachedThreadEntry(selectedThread?.id));
     const messages=cachedThreadEntry(selectedThread?.id)?.messages||[];
-    // Completion clears the pending status, but leaves unanswered forms available.
-    const lastUser=messages.reduce((last,item,index)=>item.role==='user'&&!item.pending?index:last,-1);
+    // A form belongs to the turn that asked it: a later turn or the end of that turn removes it (same boundary as 待回答).
+    const lastUser=lastFormBoundary(messages);
     messages.forEach((item,index)=>{
       if(!item.questions?.length)return;
       const node=[...$('messages').children].find(node=>node.dataset.messageId===item.id);if(!node)return;
