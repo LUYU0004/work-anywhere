@@ -1783,6 +1783,8 @@ class Handler(BaseHTTPRequestHandler):
                     res = GEMINI.delete_thread(thread_id)
                 except KeyError:
                     return self.send_json(404, {"error": "会话不存在或已删除"})
+                except RuntimeError as error:
+                    return self.send_json(409, {"error": str(error)})
                 except OSError:
                     return self.send_json(503, {"error": "无法保存删除结果，请稍后重试"})
                 PROJECTS_SNAPSHOT_AT = 0.0
