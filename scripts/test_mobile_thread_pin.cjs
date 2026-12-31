@@ -132,7 +132,7 @@ const md = fs.readFileSync('apps/mobile/vendor/markdown-it.min.js', 'utf8');
       assert.equal(await pins.locator('.thread-project-name').innerText(), 'alpha');
       assert.equal(await page.locator('#projects ' + row(10)).count(), 1);
       assert.equal(await page.locator('#runningTasks .thread').count(), 0);
-      assert.equal(await page.locator('#runningLabel').textContent(), '运行 1');
+      assert.equal(await page.locator('#runningLabel').textContent(), '运行中 1');
       assert.deepEqual((await alpha.locator('.thread-title').allTextContents()).slice(0, 8), original);
 
       await rightClick(alpha.locator(row(5) + ' .thread'));
