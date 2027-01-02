@@ -13326,7 +13326,7 @@ const uiText = initLanguage({
       restart=true;
     }
     const poll=submissionReceiptPoll;
-    if(restart){poll.until=Date.now()+45000;poll.delay=3000}
+    if(restart){poll.until=Date.now()+120000;poll.delay=3000}
     if(poll.timer!==null||Date.now()+poll.delay>poll.until)return;
     poll.timer=setTimeout(()=>{
       poll.timer=null;
@@ -13334,7 +13334,7 @@ const uiText = initLanguage({
     },poll.delay);
     poll.delay=Math.min(12000,poll.delay*2);
   }
-  async function recoverSavedSubmission(onlyOnce=false){
+  async function recoverSavedSubmission(onlyOnce=false,restartPoll=false){
     const scope=currentSubmissionScope();
     if(!scope||submissionRecoveries.has(scope.key)||(onlyOnce&&restoredSubmissionScopes.has(scope.key)))return;
     submissionRecoveries.add(scope.key);
@@ -13353,7 +13353,7 @@ const uiText = initLanguage({
         if(!(['cancelled','rejected'].includes(receipt?.state)||
           (receipt?.state==='native_received'&&receipt.native_item_id&&receipt.native_turn_id)))pendingReceipt=true;
       }
-      if(pendingReceipt)scheduleSubmissionReceiptPoll(scope,onlyOnce);
+      if(pendingReceipt)scheduleSubmissionReceiptPoll(scope,onlyOnce||restartPoll);
     }catch{if(currentSubmissionScope()?.key===scope.key)showSubmissionReceipt('无法恢复原发送记录，请先核对原会话。')}
     finally{submissionRecoveries.delete(scope.key)}
   }
@@ -13440,7 +13440,11 @@ const uiText = initLanguage({
       if(webModel(request.provider,m)&&request.model!==webModel(request.provider,m))setManualModel(request.provider,m,data.thread_id,request.model);
     }
   }
-  function submissionFailure(error){return error.status>=400&&error.status<500?uiText('发送失败：')+error.message:uiText('发送状态未确认：')+error.message+uiText('；请先同步原会话，避免重复发送。')}
+  function submissionFailure(error){
+    if(error.ordinarySubmissionRejected)return uiText('消息未提交：')+error.message;
+    if(error.status>=400&&error.status<500)return uiText('发送失败：')+error.message;
+    return uiText('发送状态未确认：')+error.message+uiText('；请先同步原会话，避免重复发送。');
+  }
   function acceptedViewFailure(request,showError=composeError){
     if(submissionCurrent(request))showError(uiText('消息已受理，正在恢复执行状态；请勿重复发送。'));
     try{queueSync({jobs:true,projects:true,history:true})}catch{}
@@ -13528,7 +13532,8 @@ const uiText = initLanguage({
     }
     catch(error){
       if(tracked){
-        if((!error.status||error.status>=500)&&error.data?.submitted!==false)error.uncertain=true;
+        if(error.data?.submitted===false)error.ordinarySubmissionRejected=true;
+        else if(!error.status||error.status>=500)error.uncertain=true;
         if(currentSubmissionScope()?.key===tracked.scope.key){
           if(error.data?.code==='submission_receipts_read_only'&&error.data.submitted===false&&!tracked.retry){
             saveSubmissions(tracked.scope,savedSubmissions(tracked.scope).filter(item=>item.id!==tracked.record.id));
@@ -14163,7 +14168,7 @@ const uiText = initLanguage({
     if(document.hidden){cancelSuspendedReads();eventStream?.close();eventStream=null;streamNeedCatchup=true}
     else{
       // resumeEvents cancels suspended reads. Start fresh checks only after that cleanup.
-      resumeEvents();void pollOtherMachines();
+      resumeEvents();void pollOtherMachines();void recoverSavedSubmission(false,true);
     }
   });
   window.addEventListener('pagehide',()=>{cancelSuspendedReads();eventStream?.close();eventStream=null;streamNeedCatchup=true});
