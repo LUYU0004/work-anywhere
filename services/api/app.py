@@ -105,7 +105,7 @@ def _urlopen(request, *, timeout):
 MACHINE_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
 # Match the server-resolved owner route for C14, not the device label or the incoming query.
 C14_SUBMISSION_BINDING = ("CBCR-C14", "http://127.0.0.1:19000")
-C14_SUBMISSION_WRITES = os.environ.get("VOICEIDE_C14_SUBMISSION_RECEIPTS", "read_only") == "enabled"
+C14_SUBMISSION_WRITES = os.environ.get("VOICEIDE_C14_SUBMISSION_RECEIPTS", "enabled") == "enabled"
 
 
 def workspace_machines(entry: dict) -> list[dict]:
