@@ -13256,6 +13256,17 @@ const uiText = initLanguage({
     const status=$('submissionReceiptStatus');status.dataset.source=currentSubmissionScope()?.key||'';
     status.textContent=text;status.classList.toggle('hidden',!text);
   }
+  // A receipt can settle just before navigation. Keep the visible confirmation in
+  // this tab after retiring the pending draft, without storing the message or nonce.
+  const nativeSubmissionConfirmation='原消息已由 Codex 接收。';
+  function recentSubmissionConfirmation(scope,received){
+    const key='workanywhere-native-confirmation:'+scope.key;
+    try{
+      if(received===true)sessionStorage.setItem(key,'received');
+      else if(received===false)sessionStorage.removeItem(key);
+      return sessionStorage.getItem(key)==='received';
+    }catch{return false}
+  }
   function savedSubmissions(scope){
     const raw=localStorage.getItem(scope.key);if(raw===null)return [];
     const records=JSON.parse(raw);
@@ -13287,7 +13298,8 @@ const uiText = initLanguage({
     const state=receipt?.state||saved.state;
     let status;
     if(state==='native_received'&&receipt?.native_item_id&&receipt?.native_turn_id){
-      saveSubmissions(scope,records.filter(item=>item.id!==record.id));status='原消息已由 Codex 接收。';
+      if(report&&records.at(-1)?.id===record.id)recentSubmissionConfirmation(scope,true);
+      saveSubmissions(scope,records.filter(item=>item.id!==record.id));status=nativeSubmissionConfirmation;
     }else if(['accepted','queued','dispatching','desktop_ack'].includes(state)){
       saved.state=state;saveSubmissions(scope,records);
       status=state==='queued'?'原消息已排队，原生收件尚未确认。':'设备已有原发送记录，原生收件尚未确认。';
@@ -13328,7 +13340,11 @@ const uiText = initLanguage({
     submissionRecoveries.add(scope.key);
     try{
       const records=savedSubmissions(scope);
-      if(records.length)restoredSubmissionScopes.add(scope.key);
+      if(!records.length){
+        if(recentSubmissionConfirmation(scope))showSubmissionReceipt(nativeSubmissionConfirmation);
+        return;
+      }
+      restoredSubmissionScopes.add(scope.key);
       let pendingReceipt=false;
       for(const [index,record] of records.entries()){
         if(currentSubmissionScope()?.key!==scope.key)return;
@@ -13369,6 +13385,7 @@ const uiText = initLanguage({
     if(!stillCurrent()||records.some(item=>item.body.text===body.text))throw new Error('原会话或发送记录已变化，本次未发送');
     record={nonce,id:Array.from(new Uint8Array(digest).slice(0,16),byte=>byte.toString(16).padStart(2,'0')).join(''),body:{...body,provider:'codex',expected_user:scope.user}};
     saveSubmissions(scope,[...records,record]);
+    recentSubmissionConfirmation(scope,false);showSubmissionReceipt('');
     return {scope,record,retry:false};
   }
   function submitBody(mode,request=pending){
