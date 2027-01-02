@@ -2635,6 +2635,7 @@ SOFTWARE.
       <div id="loginNotice" class="handoff-note hidden" role="status"><span id="loginNoticeText"></span><button type="button" id="loginNoticeButton" aria-haspopup="dialog" aria-controls="accountsDialog">登录</button></div>
       <div id="agentUpdateNotice" class="handoff-note hidden" role="status"><span id="agentUpdateNoticeText"></span><div class="agent-notice-actions"><button type="button" id="agentUpdateDismiss" class="secondary">稍后</button><button type="button" id="agentUpdateNoticeButton" aria-haspopup="dialog" aria-controls="agentUpdatesDialog">查看升级</button></div></div>
       <div id="composeError" class="compose-error hidden" role="alert"></div><div id="queuedInstructions" class="queued-instructions hidden" aria-label="排队中的指令" aria-live="polite"></div>
+      <div id="submissionReceiptStatus" class="hidden" role="status"></div>
       <div id="compactStatus" class="model-status hidden" role="status">正在压缩上下文…</div>
       <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="会话快捷指令"></div>
       <div id="attachedMentions" class="attached-mentions hidden" aria-label="已引用的插件"></div>
@@ -10164,6 +10165,7 @@ const uiText = initLanguage({
       const remembered=rememberedPrimaryThreadId(),found=findThread(selectedThread?.id||remembered);
       if(found){
         selectedProject=found.project;selectedThread=found.thread;configureProvider({provider:selectedThread.provider});
+        void recoverSavedSubmission(true);
         if(background||hydratedFromSwr){renderThreadTitle();renderThreadSubtitle()}
         if($('shell').classList.contains('chat-open')){
           const nowUpdated=activityTime(found.thread),nowStatus=found.thread.status?.type;
@@ -10300,6 +10302,8 @@ const uiText = initLanguage({
       composeError(failed.error);
     }
     renderImageAttachments();refreshComposerMode();// the box was just cleared or refilled, and an empty box on a running session offers 停止
+    if($('submissionReceiptStatus').dataset.source!==currentSubmissionScope()?.key)showSubmissionReceipt('');
+    void recoverSavedSubmission();
     if(listFailureThread===selectedThread.id)showListFailure(null,'');
     flushDeferredPersist();messagesRenderEpoch++;pendingDeferredIds.clear();
     $('messages').replaceChildren();$('live').replaceChildren();
@@ -11532,6 +11536,7 @@ const uiText = initLanguage({
         queueSync({projects:true,history:true});
       }
       if(previousAttachmentUser!==data.user){
+        void recoverSavedSubmission(true);
         // Bind this page's initial draft scope once; pending pickers/readers keep stable keys.
         if(!previousAttachmentUser){
           attachmentAccountScopes.set(data.user,'');
@@ -13239,6 +13244,133 @@ const uiText = initLanguage({
   $('confirmBack').onclick=()=>$('confirmDialog').close();
   $('confirmSend').onclick=async()=>{if(!pending||$('confirmSend').disabled||!confirmationCurrent())return;cancelRewrite();rewriteError('');const editor=$('confirmText');pending.text=editor.value;if(!pending.text.trim()&&!pending.images?.length&&!pending.files?.length){editor.setCustomValidity(uiText('请输入任务内容'));editor.reportValidity();editor.focus();return}const request=pending,button=$('confirmSend'),origLabel=button.textContent;button.disabled=true;button.textContent=uiText('发送中…');editor.disabled=true;$('confirmBack').disabled=true;$('rewrite').disabled=true;try{const data=await submitTurn(request,request.kind==='new'?'immediate':document.querySelector('input[name=deliveryMode]:checked').value);if(pending===request){pending=null;$('confirmDialog').close()}if(submissionCurrent(request))$('newDialog').close();await afterSubmit(data,request)}catch(error){if(request.accepted)acceptedViewFailure(request);else if(submissionCurrent(request))rewriteError(submissionFailure(error))}finally{button.disabled=false;button.textContent=origLabel;editor.disabled=false;$('confirmBack').disabled=false;$('rewrite').disabled=false;refreshComposerMode()}}
   function submitPath(request=pending){return request.kind==='new'?'/api/codex/projects/'+request.projectId+'/threads':'/api/codex/threads/'+request.threadId+'/turns'}
+  function ordinarySubmissionScope(source){
+    const user=source?.user,machine=normalizeSourceMachine(source?.machine),thread=source?.thread;
+    if(!user||!machine||source.provider!=='codex'||!thread)return null;
+    return {user,machine,thread,key:'workanywhere-ordinary-submission:'+JSON.stringify([user,machine,'codex',thread])};
+  }
+  function currentSubmissionScope(){
+    return ordinarySubmissionScope({user:accountPreferencesUser,machine:sourceMachineId(selectedProject,selectedThread),provider:selectedThread?.provider,thread:selectedThread?.id});
+  }
+  function showSubmissionReceipt(text){
+    const status=$('submissionReceiptStatus');status.dataset.source=currentSubmissionScope()?.key||'';
+    status.textContent=text;status.classList.toggle('hidden',!text);
+  }
+  function savedSubmissions(scope){
+    const raw=localStorage.getItem(scope.key);if(raw===null)return [];
+    const records=JSON.parse(raw);
+    if(!Array.isArray(records)||records.some(record=>!record||!/^[0-9a-f]{32}$/.test(record.id)
+      ||!/^[0-9a-f]{32}$/.test(record.nonce)||typeof record.body?.text!=='string'))
+      throw new Error('无法读取原发送标识，请先核对原会话');
+    return records;
+  }
+  function saveSubmissions(scope,records){
+    if(records.length)localStorage.setItem(scope.key,JSON.stringify(records));
+    else localStorage.removeItem(scope.key);
+  }
+  function submissionReceiptRequest(scope,record,body){
+    const path=`/api/codex/threads/${scope.thread}/submissions/${record.id}?provider=codex`;
+    const headers={'X-WorkAnywhere-Submission-Nonce':record.nonce};
+    return body?api(path,{machine:scope.machine,method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)}):
+      api(path,{machine:scope.machine,headers});
+  }
+  async function readSubmissionReceipt(scope,record){
+    try{
+      const receipt=await submissionReceiptRequest(scope,record);
+      return receipt?.request_id===record.id?receipt:null;
+    }catch{return null}
+  }
+  function applySubmissionReceipt(scope,record,receipt,report=true){
+    if(currentSubmissionScope()?.key!==scope.key)return;
+    const records=savedSubmissions(scope),saved=records.find(item=>item.id===record.id);
+    if(!saved)return;
+    const state=receipt?.state||saved.state;
+    let status;
+    if(state==='native_received'&&receipt?.native_item_id&&receipt?.native_turn_id){
+      saveSubmissions(scope,records.filter(item=>item.id!==record.id));status='原消息已由 Codex 接收。';
+    }else if(['accepted','queued','dispatching','desktop_ack'].includes(state)){
+      saved.state=state;saveSubmissions(scope,records);
+      status=state==='queued'?'原消息已排队，原生收件尚未确认。':'设备已有原发送记录，原生收件尚未确认。';
+    }else if(state==='cancelled'){
+      saveSubmissions(scope,records.filter(item=>item.id!==record.id));
+      if(report)showSubmissionReceipt('原消息已取消。');
+      return;
+    }else{
+      const reply=$('reply');if(!reply.value){reply.value=record.body.text;resizeReply();refreshComposerMode()}
+      if(report)showSubmissionReceipt(state==='rejected'?'原消息明确未提交，可再次确认同一发送。':'发送状态仍待核实，已保留原发送标识和草稿。');
+      return;
+    }
+    if(report)showSubmissionReceipt(status);
+    const reply=$('reply');if(reply.value===record.body.text){reply.value='';resizeReply();refreshComposerMode()}
+    queueSync({jobs:true,history:true});
+  }
+  const submissionRecoveries=new Set(), restoredSubmissionScopes=new Set();
+  let submissionReceiptPoll=null;
+  function scheduleSubmissionReceiptPoll(scope,restart=false){
+    if(currentSubmissionScope()?.key!==scope.key||document.hidden)return;
+    if(submissionReceiptPoll?.key!==scope.key){
+      clearTimeout(submissionReceiptPoll?.timer);
+      submissionReceiptPoll={key:scope.key,until:0,delay:3000,timer:null};
+      restart=true;
+    }
+    const poll=submissionReceiptPoll;
+    if(restart){poll.until=Date.now()+45000;poll.delay=3000}
+    if(poll.timer!==null||Date.now()+poll.delay>poll.until)return;
+    poll.timer=setTimeout(()=>{
+      poll.timer=null;
+      if(submissionReceiptPoll===poll&&currentSubmissionScope()?.key===scope.key&&!document.hidden)void recoverSavedSubmission();
+    },poll.delay);
+    poll.delay=Math.min(12000,poll.delay*2);
+  }
+  async function recoverSavedSubmission(onlyOnce=false){
+    const scope=currentSubmissionScope();
+    if(!scope||submissionRecoveries.has(scope.key)||(onlyOnce&&restoredSubmissionScopes.has(scope.key)))return;
+    submissionRecoveries.add(scope.key);
+    try{
+      const records=savedSubmissions(scope);
+      if(records.length)restoredSubmissionScopes.add(scope.key);
+      let pendingReceipt=false;
+      for(const [index,record] of records.entries()){
+        if(currentSubmissionScope()?.key!==scope.key)return;
+        const receipt=await readSubmissionReceipt(scope,record);
+        applySubmissionReceipt(scope,record,receipt,index===records.length-1);
+        if(!(['cancelled','rejected'].includes(receipt?.state)||
+          (receipt?.state==='native_received'&&receipt.native_item_id&&receipt.native_turn_id)))pendingReceipt=true;
+      }
+      if(pendingReceipt)scheduleSubmissionReceiptPoll(scope,onlyOnce);
+    }catch{if(currentSubmissionScope()?.key===scope.key)showSubmissionReceipt('无法恢复原发送记录，请先核对原会话。')}
+    finally{submissionRecoveries.delete(scope.key)}
+  }
+  async function prepareOrdinarySubmission(request,body){
+    if(request.kind!=='reply'||request.provider!=='codex'||!body.text.trim()||body.images||body.files||body.mentions)return null;
+    const scope=ordinarySubmissionScope({user:accountPreferencesUser,machine:request.source.machine,thread:request.threadId,provider:request.provider});
+    const catalog=machinePayloads.get(scope?.machine)||machinePayloads.get(request.source.machine);
+    const advertised=catalog?.data?.providers?.some(p=>p.id==='codex'&&p.submission_receipts_version===1);
+    if(!scope){
+      if(advertised)throw new Error('当前账号或设备身份尚未确认，请刷新原会话');
+      return null;
+    }
+    const stillCurrent=()=>submissionCurrent(request)&&currentSubmissionScope()?.key===scope.key;
+    if(!stillCurrent())throw new Error('原会话来源已变化，本次未发送');
+    let record=savedSubmissions(scope).find(item=>item.body.text===body.text);
+    if(record){
+      const receipt=await readSubmissionReceipt(scope,record);
+      if(!stillCurrent()||!savedSubmissions(scope).some(item=>item.id===record.id))throw new Error('原发送记录已变化，请重新核对会话');
+      applySubmissionReceipt(scope,record,receipt);
+      if(receipt?.state!=='rejected')throw new Error('已查询原发送标识，本次没有再次提交');
+      if(!advertised)throw new Error('设备当前仅可查询原发送回执，本次未发送');
+      return {scope,record,retry:true};
+    }
+    if(!advertised)return null;
+    const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const identity=JSON.stringify([scope.user,scope.machine,'codex',scope.thread,nonce]);
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity));
+    const records=savedSubmissions(scope);
+    if(!stillCurrent()||records.some(item=>item.body.text===body.text))throw new Error('原会话或发送记录已变化，本次未发送');
+    record={nonce,id:Array.from(new Uint8Array(digest).slice(0,16),byte=>byte.toString(16).padStart(2,'0')).join(''),body:{...body,provider:'codex',expected_user:scope.user}};
+    saveSubmissions(scope,[...records,record]);
+    return {scope,record,retry:false};
+  }
   function submitBody(mode,request=pending){
     if(request.imageKey&&draftDiskLoads.get(request.imageKey)==='loading')throw new Error(uiText('附件草稿仍在恢复，请稍候再发送'));
     if(request.files?.some(file=>!file.data))throw new Error(uiText('文件仍在读取，请稍候再发送'));if(request.files?.length&&!fileAttachmentsSupported)throw new Error(uiText('当前电脑的桥接尚不支持文件附件，请先更新桥接后重试'));if(request.images?.some(image=>!image.data))throw new Error(uiText('图片仍在读取，请稍候再发送'));if(request.images?.length&&!imagePasteSupported)throw new Error(uiText('当前电脑的桥接尚不支持图片，请先更新桥接后重试'));
@@ -13359,15 +13491,34 @@ const uiText = initLanguage({
     // Inserting into a running turn cannot switch its model or permission mode.
     if(request.localCodex||(request.kind==='reply'&&(modelSwitchPending(target,request.model,request.source.machine)||permissionSwitchPending(target))
       &&isRunning(target)&&['steer','insert','immediate'].includes(mode)))mode='queue';
-    const path=submitPath(request),body=JSON.parse(submitBody(mode,request));
-    const send=nextMode=>api(path,{machine:request.source.machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,mode:nextMode})});
+    let path,body,tracked;
+    try{
+      path=submitPath(request);body=JSON.parse(submitBody(mode,request));
+      tracked=await prepareOrdinarySubmission(request,body);
+    }catch(error){error.notSent=true;throw error}
+    const send=nextMode=>tracked?submissionReceiptRequest(tracked.scope,tracked.record,{
+      ...tracked.record.body,submission_id:tracked.record.id,...(tracked.retry?{retry_submission:true}:{})
+    }):api(path,{machine:request.source.machine,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,mode:nextMode})});
     const submittedEditor=$(request.source.editor);
     if(submittedEditor?.id==='reply'&&submissionCurrent(request)&&submittedEditor.value===request.source.editorText){
       submittedEditor.value='';request._draftClearedOnSubmit=true;resizeReply();refreshComposerMode();
     }
     let data;
-    try{data=await send(mode)}
+    try{
+      const result=await send(mode);
+      if(tracked&&result?.submission_id!==tracked.record.id)throw new Error('未取得与原标识匹配的发送回包');
+      data=result;
+    }
     catch(error){
+      if(tracked){
+        if((!error.status||error.status>=500)&&error.data?.submitted!==false)error.uncertain=true;
+        if(currentSubmissionScope()?.key===tracked.scope.key){
+          if(error.data?.code==='submission_receipts_read_only'&&error.data.submitted===false&&!tracked.retry){
+            saveSubmissions(tracked.scope,savedSubmissions(tracked.scope).filter(item=>item.id!==tracked.record.id));
+          }else{scheduleSubmissionReceiptPoll(tracked.scope,true);void recoverSavedSubmission()}
+        }
+        throw error;
+      }
       if(error.status!==400||!/执行模式/.test(error.message))throw error;
       if(mode==='insert'){error.message=uiText('桥接不支持当前模型或直接插入方式。消息未排队，请检查桥接版本或手动选择排队。');throw error}
       if(mode!=='steer')throw error;
@@ -13384,6 +13535,13 @@ const uiText = initLanguage({
       }
     }
     recordAcceptedSubmission(data,request);
+    if(tracked)try{
+      const records=savedSubmissions(tracked.scope),record=records.find(item=>item.id===tracked.record.id);
+      if(record&&!record.state){record.state=data.status==='waiting'?'queued':'accepted';saveSubmissions(tracked.scope,records)}
+      if(currentSubmissionScope()?.key===tracked.scope.key&&record)showSubmissionReceipt(
+        record.state==='queued'?'消息已排队，原生收件尚未确认。':'设备已受理，原生收件尚未确认。');
+      if(record)scheduleSubmissionReceiptPoll(tracked.scope,true);
+    }catch{}
     // Clearing a successfully submitted editor must not depend on a background
     // refresh changing machineEpoch. Preserve any draft typed while awaiting acceptance.
     const editor=$(request.source?.editor||(request.kind==='new'?'newTask':'reply'));

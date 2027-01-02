@@ -103,6 +103,9 @@ def _urlopen(request, *, timeout):
         return urllib.request.urlopen(request, timeout=timeout)
     return _NO_REDIRECT_OPENER.open(request, timeout=timeout)
 MACHINE_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
+# Match the server-resolved owner route for C14, not the device label or the incoming query.
+C14_SUBMISSION_BINDING = ("CBCR-C14", "http://127.0.0.1:19000")
+C14_SUBMISSION_WRITES = os.environ.get("VOICEIDE_C14_SUBMISSION_RECEIPTS", "read_only") == "enabled"
 
 
 def workspace_machines(entry: dict) -> list[dict]:
@@ -608,6 +611,46 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
         if thread_id and isinstance(machine, dict) and thread_id in self.team_store.host_hidden_thread_ids(login, machine.get("id")):
             return (404, {"error": "会话不存在"})
         return None
+
+    def submission_target(self, route):
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        machines = query.get('machine', [])
+        nonce = self.headers.get_all('X-WorkAnywhere-Submission-Nonce', [])
+        if (len(machines) != 1 or not machines[0] or query.get('provider') != ['codex']
+                or len(nonce) != 1 or not re.fullmatch(r'[0-9a-f]{32}', nonce[0])):
+            return None, (400, {'error': '发送回执需要明确的设备、来源和请求标识'})
+        thread, request_id = route.groups()
+        login = self.workspace()[0]
+        identity = json.dumps([login, machines[0], 'codex', thread, nonce[0]],
+                              ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        if not login or hashlib.sha256(identity).hexdigest()[:32] != request_id:
+            return None, (404, {'error': '未找到该来源的发送记录'})
+        machine, _, error = self.machine_target(machines[0])
+        if error:
+            return None, error
+        mode = self.submission_receipt_mode(machine)
+        if mode is None:
+            return None, (404, {'error': '设备未启用发送回执'})
+        if self.command == 'POST' and mode != 'enabled':
+            return None, (409, {'error': '设备发送回执当前仅可查询', 'code': 'submission_receipts_read_only'})
+        if thread in self.team_store.host_hidden_thread_ids(login, machine['id']):
+            return None, (403, {'error': '无权访问此会话'})
+        return machine, None
+
+    def submission_receipt_mode(self, machine):
+        if not machine or machine.get("shared_share") or machine.get("relayed"):
+            return None
+        if (machine["id"], machine["base"]) != C14_SUBMISSION_BINDING:
+            return None
+        workspace = self.workspace()
+        entries = self._load_workspaces()
+        if not workspace or not isinstance(entries, dict):
+            return None
+        owners = [(owner, item["id"]) for owner, entry in entries.items() if isinstance(entry, dict)
+                  for item in workspace_machines(entry) if item["base"] == C14_SUBMISSION_BINDING[1]]
+        if owners != [(workspace[0], C14_SUBMISSION_BINDING[0])]:
+            return None
+        return "enabled" if C14_SUBMISSION_WRITES else "read_only"
 
     def _check_shared_job(self, machine, job_id):
         share = machine.get("shared_share") if isinstance(machine, dict) else None
@@ -1278,6 +1321,14 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
         recovery = re.fullmatch(r'/api/codex/threads/([0-9a-f-]{36})/recovery', path)
         if recovery:
             return self.queue_recovery_request(recovery)
+        submission = re.fullmatch(r'/api/codex/threads/([0-9a-f-]{36})/submissions/([0-9a-f]{32})', path)
+        if submission:
+            machine, error = self.submission_target(submission)
+            if error:
+                return self.send_json(*error)
+            thread, request_id = submission.groups()
+            return self.send_json(*bridge_request(f'/threads/{thread}/submissions/{request_id}?provider=codex',
+                                                  base=machine['base'], token_file=machine['token_file']))
         if self.push_get(path):
             return
         if self.team_work.handle(self, path, ROOT):
@@ -1511,6 +1562,20 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                     data["machine"] = machine["id"]
                 elif machine:
                     data = self._filter_host_projects(user, machine["id"], data)
+                receipt_mode = self.submission_receipt_mode(machine)
+                providers = data.get("providers")
+                data.pop("codex_submission_receipts_read_only", None)
+                if receipt_mode == "read_only" and isinstance(providers, list) and any(
+                    isinstance(provider, dict) and provider.get("id") == "codex"
+                    and provider.get("submission_receipts_version") == 1 for provider in providers
+                ):
+                    data["codex_submission_receipts_read_only"] = True
+                if receipt_mode != "enabled" and isinstance(providers, list):
+                    data["providers"] = [
+                        {key: value for key, value in provider.items() if key != "submission_receipts_version"}
+                        if isinstance(provider, dict) else provider
+                        for provider in providers
+                    ]
                 data["archived_projects"] = self.archive_store.get(user)
                 data["pinned_threads"] = self.pin_store.get(user)
                 data["pinned_projects"] = self.project_pin_store.get(user)
@@ -2188,15 +2253,19 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
             return self.send_json(code, data)
         quick_chat = path == "/api/codex/quick-chat"
         new_match = re.fullmatch(r"/api/codex/projects/([0-9a-f-]{36})/threads", path)
-        match = re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", path)
+        submission = re.fullmatch(r'/api/codex/threads/([0-9a-f-]{36})/submissions/([0-9a-f]{32})', path)
+        match = submission or re.fullmatch(r"/api/codex/threads/([0-9a-f-]{36})/turns", path)
         if quick_chat or match or new_match:
             if self.headers.get("Origin") not in (None, ALLOWED_ORIGIN):
                 return self.send_json(403, {"error": "Invalid origin"})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.send_json(415, {"error": "JSON required"})
-            m_chk, _, m_err = self.machine_target()
+            if submission:
+                m_chk, m_err = self.submission_target(submission)
+            else:
+                m_chk, _, m_err = self.machine_target()
             if m_err:
-                return self.send_json(*m_err)
+                return self.send_json(m_err[0], {**m_err[1], 'submitted': False} if submission else m_err[1])
             upload_slot = False
             try:
                 try:
@@ -2222,6 +2291,15 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                         raise ValueError("Confirmation required")
                 except (ValueError, TypeError):
                     return self.send_json(400, {"error": "Invalid task"})
+                if submission:
+                    if payload.get('expected_user') not in (None, self.workspace()[0]):
+                        return self.send_json(409, {'error': '账号已切换，请核对原会话后重新操作', 'submitted': False})
+                    if (payload.get('provider') != 'codex' or payload.get('submission_id') != submission[2]
+                            or type(payload.get('retry_submission', False)) is not bool
+                            or not payload['text'].strip() or any(payload.get(key) for key in ('images', 'files', 'mentions'))):
+                        return self.send_json(400, {'error': '仅支持绑定原会话的普通文本发送', 'submitted': False})
+                elif 'submission_id' in payload or 'retry_submission' in payload:
+                    return self.send_json(400, {'error': '稳定发送标识须使用对应回执入口', 'submitted': False})
                 share = m_chk.get("shared_share")
                 chosen_provider = share["providers"][0] if share else "codex"
                 bridge_path = ("/quick-chat" if quick_chat else
@@ -2279,7 +2357,11 @@ class Handler(FeishuMixin, SectionMixin, PreferenceMixin, PlanMixin, SuperAgentM
                         existing_prov = self.team_store.thread_provider(self.workspace()[0], share["id"], match.group(1))
                         if existing_prov:
                             chosen_provider = existing_prov
-                code, data = self.bridge_request(bridge_path, payload)
+                if submission:
+                    bridge_path = f'/threads/{submission[1]}/submissions/{submission[2]}'
+                    code, data = bridge_request(bridge_path, payload, base=m_chk['base'], token_file=m_chk['token_file'])
+                else:
+                    code, data = self.bridge_request(bridge_path, payload)
                 if share and code == 404 and bridge_path == "/quick-chat":
                     return self.send_json(400, {"error": "对方电脑的桥接版本较旧，请提醒对方更新并重启桥接后再新建团队会话"})
                 if share and code in (200, 201, 202) and isinstance(data, dict):
