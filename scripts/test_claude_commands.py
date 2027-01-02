@@ -56,6 +56,22 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(json.loads(kwargs['input'])['type'], 'control_request')
             self.assertEqual(kwargs['timeout'], 15)
 
+    def test_expired_catalog_is_served_while_it_refreshes_in_the_background(self):
+        catalog = commands.Catalog()
+        response = {'type': 'control_response', 'response': {'request_id': 'commands', 'subtype': 'success',
+                    'response': {'commands': [{'name': 'compact'}]}}}
+        def run(argv, **kwargs):
+            return type('Result', (), {'stdout': json.dumps(response)})()
+        with patch.object(commands.subprocess, 'run', side_effect=run) as read:
+            catalog.remember('claude', '/one', response['response']['response'])
+            catalog.entries[('claude', '/one')]['expires'] = 0
+            self.assertEqual(catalog.snapshot('claude', '/one')['state'], 'ready')
+            deadline = time.monotonic() + 2
+            while read.call_count < 1 and time.monotonic() < deadline: time.sleep(.01)
+            while catalog.entries[('claude', '/one')].get('loading') and time.monotonic() < deadline: time.sleep(.01)
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(catalog.snapshot('claude', '/one')['state'], 'ready')
+
     def test_read_failure_is_sanitized_and_retried_after_cooldown(self):
         catalog = commands.Catalog()
         with patch.object(commands.subprocess, 'run', side_effect=RuntimeError('private key secret')) as run:

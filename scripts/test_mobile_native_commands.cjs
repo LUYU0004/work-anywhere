@@ -27,7 +27,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
      if(state==='delayed'){delay=true;await new Promise(r=>release=r)}
      if(state==='old')return route.fulfill({json:{messages:[]}});
      if(state==='offline')return route.fulfill({status:503,json:{error:'机器离线'}});
-     const loading=state==='loading'&&reads===1;
+     const loading=state==='loading';
      return route.fulfill({json:{native_commands:{state:loading?'loading':'ready',commands:loading?[]:commands}}});
     }
     return route.fulfill({json:{messages:[],next_cursor:null,queued_instructions:[]}});
@@ -37,7 +37,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   });
   await page.goto('http://workanywhere.test');await page.waitForFunction(()=>projects.length>0);
   await page.evaluate(id=>openThread(projects[0],projects[0].threads.find(t=>t.id===id)),tid);
+  while(!reads)await page.waitForTimeout(10); // opening the session already reads its commands
   await page.fill('#reply','/');await page.waitForSelector('.slash-notice');assert.match(await page.locator('#slashMenu').innerText(),/读取/);
+  state='normal';
   await page.waitForSelector('.slash-item');assert.equal(await page.locator('.slash-item').count(),5);
   assert.equal(sent.length,0,'opening and selecting commands never sends a task');
   await page.locator('.slash-item').filter({hasText:'压缩上下文'}).click();assert.equal(await page.inputValue('#reply'),'/compact ');assert.equal(sent.length,0);

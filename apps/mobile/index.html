@@ -10286,7 +10286,7 @@ const uiText = initLanguage({
     $('history').dataset.tool=Object.hasOwn(providerIcons,paneTool)?paneTool:'';
     if(paneHost)paneHost.remember(paneTarget(selectedProject,selectedThread));
     else if(paneWorkspace)layoutPanes();
-    historyVersion++;startEvents();renderActivity();clearAttachedMentions();renderGoalCard(selectedThread.goal||null);void refreshThreadGoal(selectedThread.id);void loadCapabilities(false);
+    historyVersion++;startEvents();renderActivity();clearAttachedMentions();renderGoalCard(selectedThread.goal||null);void refreshThreadGoal(selectedThread.id);void loadCapabilities(false);void loadNativeCommands();
     refreshModelPicker();void loadModels();
     $('shell').classList.add('chat-open');renderThreadTitle();
     $('threadProject').textContent=threadSubtitle(selectedProject,selectedThread,uiText('自动同步中'));
@@ -15812,14 +15812,14 @@ const uiText = initLanguage({
     if(!isNativeCommandThread())return;
     const id=selectedThread.id,provider=selectedThread.provider,machine=currentMachine,key=nativeCommandKey(),old=nativeCommandCatalogs.get(key);
     if(old?.loading||(!force&&old&&Date.now()-old.at<(old.data?.state==='ready'?300000:30000)))return;
-    const entry={at:Date.now(),loading:true,data:{state:'loading',commands:[]}};nativeCommandCatalogs.set(key,entry);
+    const entry={at:Date.now(),loading:true,data:old?.data?.state==='ready'?old.data:{state:'loading',commands:[]}};nativeCommandCatalogs.set(key,entry);
     try{
       for(let attempt=0;attempt<12;attempt++){
-        if(currentMachine!==machine||selectedThread?.id!==id||selectedThread?.provider!==provider||!$('reply').value.startsWith('/'))break;
+        if(currentMachine!==machine||selectedThread?.id!==id||selectedThread?.provider!==provider)break;
         const result=await api('/api/codex/threads/'+id+'?commands=1&limit=1',{machine});
         entry.data=result.native_commands||{state:'unsupported',commands:[],error:uiText('当前机器尚未支持原生指令，请更新桥接。')};
         if(entry.data.state!=='loading')break;
-        await new Promise(resolve=>setTimeout(resolve,1500));
+        await new Promise(resolve=>setTimeout(resolve,Math.min(150*2**attempt,1500)));
       }
       if(entry.data.state==='loading')entry.data={state:'error',commands:[],error:uiText('指令读取尚未完成，请稍后重试。')};
     }catch(error){entry.data={state:'error',commands:[],error:error.message||uiText('无法读取指令')}}

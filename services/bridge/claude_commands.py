@@ -85,14 +85,16 @@ class Catalog:
             entry = self.entries.get(key)
             if entry and (entry.get('loading') or time.monotonic() < entry['expires']):
                 return entry['value']
+            # A list already shown stays available while it is refreshed in the background.
+            previous = entry['value'] if entry and entry['value'].get('state') == 'ready' else None
             if not self.slots.acquire(blocking=False):
-                return {'state': 'loading', 'commands': []}
-            if len(self.entries) >= 32:
+                return previous or {'state': 'loading', 'commands': []}
+            if previous is None and len(self.entries) >= 32:
                 old = next((k for k, v in self.entries.items() if not v.get('loading')), None)
                 if old is not None:
                     self.entries.pop(old)
-            self.entries[key] = {'loading': True, 'expires': 0, 'value': {'state': 'loading', 'commands': []}}
-            threading.Thread(target=self._read, args=(key,), daemon=True).start()
+            self.entries[key] = {'loading': True, 'expires': 0, 'value': previous or {'state': 'loading', 'commands': []}}
+            threading.Thread(target=self._read, args=(key, previous), daemon=True).start()
             return self.entries[key]['value']
 
     def remember(self, binary, cwd, data):
@@ -101,7 +103,7 @@ class Catalog:
             self.entries[(binary, cwd)] = {'expires': time.monotonic() + 300, 'value': value}
         return value
 
-    def _read(self, key):
+    def _read(self, key, previous=None):
         binary, cwd = key
         try:
             request = {'type': 'control_request', 'request_id': 'commands', 'request': {'subtype': 'initialize'}}
@@ -120,7 +122,8 @@ class Catalog:
             raise ValueError('missing command surface')
         except Exception:
             with self.lock:
-                self.entries[key] = {'expires': time.monotonic() + 30, 'value': {
+                # A failed refresh keeps the last list; with nothing to show, report the error.
+                self.entries[key] = {'expires': time.monotonic() + 30, 'value': previous or {
                     'state': 'error', 'commands': [], 'error': '无法读取本机 Claude 指令，请稍后重试。'}}
         finally:
             self.slots.release()
