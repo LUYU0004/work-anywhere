@@ -156,9 +156,20 @@ def _deploy(stage, mode, lock):
                    else ['systemctl', '--user', 'restart', 'workanywhere-claude.service'])
         subprocess.run(command, check=True, timeout=30)
 
+    pending_cache = {'stamp': None, 'count': 0}
+
     def pending_jobs():
-        return sum(job.get('status') in ('running', 'waiting')
-                   for job in json.loads(state_path.read_text()).get('jobs', {}).values())
+        try:
+            st = state_path.stat()
+            stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            return 0
+        if pending_cache['stamp'] == stamp:
+            return pending_cache['count']
+        count = sum(job.get('status') in ('running', 'waiting')
+                    for job in json.loads(state_path.read_text()).get('jobs', {}).values())
+        pending_cache['stamp'], pending_cache['count'] = stamp, count
+        return count
 
     def install(source, target):
         temporary = target.with_name(target.name + '.bridge-staged')

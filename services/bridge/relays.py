@@ -186,7 +186,11 @@ class Relays:
             item = {'id': relay_id, 'label': label, 'user': user, 'host': host, 'port': port,
                     'remote_port': remote_port, 'local_port': self.port(), 'token': token, 'added_at': time.time()}
             self.items[relay_id] = item
-            self.save()
+            try:
+                self.save()
+            except BaseException:
+                self.items.pop(relay_id, None)
+                raise
         started_event = threading.Event()
         threading.Thread(target=self.keep, args=(item, started_event), daemon=True).start()
         started_event.wait(timeout=2)
@@ -222,10 +226,15 @@ class Relays:
         with self.lock:
             item = self.items.pop(relay_id, None)
             proc = self.procs.pop(relay_id, None)
-            if item is not None:
-                self.save()
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
+            try:
+                if item is not None:
+                    self.save()
+            finally:
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
         return item is not None
 
     def proxy(self, handler, method):

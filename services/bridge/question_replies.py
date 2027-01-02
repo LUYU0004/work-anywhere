@@ -166,7 +166,7 @@ def _remember(context, item, wanted, found):
 
 
 @lru_cache(maxsize=8)
-def _native_context(home, thread_id, db_stamp, wal_stamp, rollout, rollout_stamp, wanted):
+def _native_context(home, thread_id, db_stamp, wal_stamp, rollout, rollout_stamp):
     # Store verified presentations, not every call forever. Each reply is matched
     # at its original ordinal, so future calls cannot rewrite an earlier record.
     found = {}
@@ -178,7 +178,7 @@ def _native_context(home, thread_id, db_stamp, wal_stamp, rollout, rollout_stamp
                 for raw, in db.execute('SELECT item_json FROM thread_items WHERE thread_id=? AND item_json LIKE ? ORDER BY rollout_ordinal',
                                       (thread_id, '%request_user_input_async%')):
                     if len(raw) <= 64000:
-                        try: _remember(context, json.loads(raw), wanted, found)
+                        try: _remember(context, json.loads(raw), (), found)
                         except ValueError: continue
         except (OSError, sqlite3.Error): pass
     if rollout and rollout_stamp:
@@ -189,7 +189,7 @@ def _native_context(home, thread_id, db_stamp, wal_stamp, rollout, rollout_stamp
                     try: row = json.loads(line)
                     except ValueError: continue
                     if isinstance(row, dict) and row.get('type') in ('response_item', 'event_msg'):
-                        _remember(context, row.get('payload'), wanted, found)
+                        _remember(context, row.get('payload'), (), found)
         except (OSError, UnicodeError): pass
     return found
 
@@ -210,8 +210,9 @@ def from_codex(home, thread_id, needed=()):
     dbpath = home / 'thread_history_1.sqlite'
     context = QuestionReplies()
     wanted = tuple(sorted({raw for raw in needed if is_reply(raw) and len(raw) <= 30000}))
-    context.renderings = dict(_native_context(str(home), thread_id, _stamp(dbpath), _stamp(Path(str(dbpath) + '-wal')),
-                                         str(rollout) if rollout else None, _stamp(rollout) if rollout else None, wanted))
+    found = _native_context(str(home), thread_id, _stamp(dbpath), _stamp(Path(str(dbpath) + '-wal')),
+                            str(rollout) if rollout else None, _stamp(rollout) if rollout else None)
+    context.renderings = {raw: shown for raw, shown in found.items() if not wanted or raw in wanted}
     return context
 
 

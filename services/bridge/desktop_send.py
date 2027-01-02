@@ -86,10 +86,19 @@ def statuses(thread_id: str) -> dict:
 if __name__ == "__main__":
     try:
         request = json.loads(sys.stdin.buffer.read())
-        result = (create(request["thread_id"], request["cwd"], request["text"], request.get("model"), request.get('title')) if request.get("action") == "create"
-                  else rename(request["thread_id"], request["title"]) if request.get("action") == "rename"
-                  else statuses(request["thread_id"]) if request.get("action") == "statuses"
-                  else send(request["thread_id"], request["text"], request.get("model")))
+        action = request.get("action", "send")
+        if action == "create":
+            result = create(request["thread_id"], request["cwd"], request["text"], request.get("model"), request.get('title'))
+        elif action == "rename":
+            result = rename(request["thread_id"], request["title"])
+        elif action == "statuses":
+            result = statuses(request["thread_id"])
+        elif action == "send":
+            result = send(request["thread_id"], request["text"], request.get("model"))
+        elif action == "fork":
+            result = {"error": "Codex 桌面端暂不支持从网页分叉会话"}
+        else:
+            result = {"error": "不支持的操作"}
     except Exception as error:
         result = {"error": str(error)}
     sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))

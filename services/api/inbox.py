@@ -111,12 +111,25 @@ def _save_inbox(user: str, messages: list[dict]) -> None:
         _forward_store().update_messages(user, forward_msgs)
 
 
+_KNOWN_USERS_CACHE: tuple = (None, {})
+
+
 def _known_users() -> dict[str, dict]:
+    global _KNOWN_USERS_CACHE
+    try:
+        st = WORKSPACES_FILE.stat()
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return {}
+    if _KNOWN_USERS_CACHE[0] == stamp:
+        return _KNOWN_USERS_CACHE[1]
     try:
         raw = json.loads(WORKSPACES_FILE.read_text(encoding="utf-8"))
-        return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)}
+        users = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)}
     except (OSError, ValueError):
         return {}
+    _KNOWN_USERS_CACHE = (stamp, users)
+    return users
 
 
 def deliver_inbox_message(

@@ -41,7 +41,15 @@ class AttachmentStore:
             self.directory.mkdir(parents=True,exist_ok=True,mode=0o700)
             db=sqlite3.connect(self.database,timeout=10)
             db_key=str(self.database.resolve())
-            if db_key not in _SCHEMA_INITIALIZED:
+            initialized = db_key in _SCHEMA_INITIALIZED
+            if initialized:
+                try:
+                    initialized = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assets'").fetchone() is not None
+                except sqlite3.Error:
+                    initialized = False
+                if not initialized:
+                    _SCHEMA_INITIALIZED.discard(db_key)
+            if not initialized:
                 with _schema_lock():
                     if db_key not in _SCHEMA_INITIALIZED:
                         try:

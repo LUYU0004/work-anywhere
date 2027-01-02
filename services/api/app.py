@@ -39,14 +39,12 @@ import sprout_auth
 import hosted_encryption
 from feishu import FeishuMixin, FeishuService
 from team_share import (
-    SHARED_MACHINE_PREFIX,
     TeamShareMixin,
     TeamShareStore,
     display_guest_project_name,
     effective_project_name,
     guest_subproject_name,
     is_exclusive_guest_sandbox_project,
-    is_guest_sandbox_project,
     virtual_team_project_id,
 )
 from urllib.parse import parse_qs, urlencode, urlsplit

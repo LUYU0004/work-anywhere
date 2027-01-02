@@ -7,6 +7,7 @@ import shutil
 import uuid
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_FILE_COUNT = 20
 MAX_IMAGE_BYTES = MAX_FILE_BYTES
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 IMAGE_TYPES = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp'}
@@ -61,6 +62,8 @@ def decode_attachments(images, files=None, *, forwarded=False):
         files = []
     if not isinstance(files, list):
         raise ValueError('文件附件格式无效')
+    if len(files) > MAX_FILE_COUNT:
+        raise ValueError(f'每条消息最多添加 {MAX_FILE_COUNT} 个文件')
     decoded_files = []
     file_total = 0
     image_count = len(images)

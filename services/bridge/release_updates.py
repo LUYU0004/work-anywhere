@@ -301,7 +301,7 @@ class Installation:
         folder = self.directory/folder_name
         if transaction.get('phase') == 'prepared':
             self.journal.unlink()  # nothing was installed; retain any intervening local edit
-            return transaction
+            return None
         for name, wanted in transaction['existing'].items():
             if self.kind == 'bridge': safe_name(name, self.kind)
             elif name != 'program': raise UpdateError('更新恢复记录无效')

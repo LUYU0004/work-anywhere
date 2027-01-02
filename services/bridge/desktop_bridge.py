@@ -1871,6 +1871,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, GEMINI.rename_thread(thread_id, title))
             if not visible_thread(thread_id):
                 return self.send_json(404, {'error': '会话不存在或不可访问'})
+            if action == 'fork':
+                return self.send_json(501, {'error': 'Codex 桌面端暂不支持从网页分叉会话'})
             try:
                 result = subprocess.run([sys.executable, str(Path(__file__).with_name('desktop_send.py'))],
                     input=json.dumps({'action': action, 'thread_id': thread_id, 'title': title}).encode(),

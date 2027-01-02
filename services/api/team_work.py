@@ -294,7 +294,11 @@ class TeamWork:
                 row['state']='ending'
             if suggesting:
                 row.pop('package_error',None)
-            self.save(db,row)
+            try:
+                self.save(db,row)
+            except BaseException:
+                self.room_slots.release()
+                raise
         self.start_worker(self.room_slots,self.room_generation,row,kind,assistant,handler)
         return {'busy':True}
 

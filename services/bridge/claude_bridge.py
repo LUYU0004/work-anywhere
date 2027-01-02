@@ -7,7 +7,6 @@ import copy
 import gzip
 import hmac
 import json
-import atexit
 import os
 from pathlib import Path
 import queue
@@ -217,7 +216,10 @@ class _Subscriber:
                 self.queue[-1][1]['delta'] += payload['delta']
             else:
                 if len(self.queue) >= 256:
-                    self.queue.popleft()
+                    # Prefer dropping the oldest incremental stream delta over control events the page needs.
+                    drop = next((i for i, (k, p) in enumerate(self.queue)
+                                 if k == 'stream' and p.get('op') == 'delta'), 0)
+                    del self.queue[drop]
                 self.queue.append((kind, dict(payload)))
             self.cond.notify()
 
@@ -370,7 +372,8 @@ def live_stream_snapshot(thread_id):
 
 
 def prune_jobs():
-    finished = [j for j in STATE['jobs'].values() if j.get('status') in ('completed', 'failed', 'cancelled')]
+    finished = [j for j in STATE['jobs'].values() if j.get('status') in ('completed', 'failed', 'cancelled')
+                and not j.get('_forward_delivery')]
     if len(finished) <= MAX_FINISHED_JOBS:
         return
     finished.sort(key=lambda j: j.get('created_at', 0))
@@ -400,11 +403,13 @@ def append_message(item, message):
     item['messages'].append(message)
 
 
-def save(changes=None, thread_ids=None, *, preserve_history=False):
+_LAST_SAVE = {'stamp': None, 'state': None, 'revision': None, 'jobs': frozenset(), 'threads': frozenset()}
+
+
+def save(changes=None, thread_ids=None):
     global _SOURCE_MIGRATION_PENDING
     if _SOURCE_MIGRATION_PENDING:
         queue_recovery.backup_file(STATE_FILE)
-        preserve_history = True
     prune_jobs()
     trim_messages()
     STATE['revision'] += 1
@@ -421,6 +426,12 @@ def save(changes=None, thread_ids=None, *, preserve_history=False):
         temporary.unlink(missing_ok=True)
         raise
     _SOURCE_MIGRATION_PENDING = False
+    try:
+        st = STATE_FILE.stat()
+        _LAST_SAVE.update(stamp=(st.st_mtime_ns, st.st_size, st.st_ino), state=STATE, revision=STATE['revision'],
+                          jobs=frozenset(STATE['jobs']), threads=frozenset(STATE['threads']))
+    except OSError:
+        _LAST_SAVE['stamp'] = None
     LOCK.notify_all()
     publish_changes(changes, thread_ids=thread_ids)
 
@@ -586,29 +597,44 @@ def existing_project_path(path):
         return None
 
 
+_CODEX_REGISTRATIONS_CACHE = {'stamp': None, 'rows': ()}
+
+
+def _codex_registration_rows(db):
+    try:
+        stamp = db.stat()
+    except OSError:
+        return ()
+    key = (str(db), stamp.st_mtime_ns, stamp.st_size, stamp.st_ino)
+    cached = _CODEX_REGISTRATIONS_CACHE
+    if cached['stamp'] == key:
+        return cached['rows']
+    rows = []
+    try:
+        with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as connection:
+            rows = [(project_id, name, existing_project_path(path)) for project_id, name, path in connection.execute(
+                'SELECT p.id, p.name, r.path FROM projects p JOIN project_roots r ON r.project_id=p.id '
+                'ORDER BY p.position, r.position, p.id'
+            ) if isinstance(project_id, str) and project_id and isinstance(path, str)]
+    except (OSError, sqlite3.Error):
+        return ()
+    cached['stamp'], cached['rows'] = key, rows
+    return rows
+
+
 def codex_project_registrations(roots):
     if not roots:
         return {}
+    roots = {r if isinstance(r, Path) else existing_project_path(r) for r in roots} - {None}
     db = Path(os.environ.get('CODEX_HOME') or native_sessions.HOME / '.codex') / 'state_5.sqlite'
     registrations = {}
     ambiguous = set()
-    try:
-        with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as connection:
-            rows = connection.execute(
-                'SELECT p.id, p.name, r.path FROM projects p JOIN project_roots r ON r.project_id=p.id '
-                'ORDER BY p.position, r.position, p.id'
-            )
-            for project_id, name, path in rows:
-                if not isinstance(project_id, str) or not project_id or not isinstance(path, str):
-                    continue
-                root = existing_project_path(path)
-                if root not in roots:
-                    continue
-                if root in registrations and registrations[root][0] != project_id:
-                    ambiguous.add(root)
-                registrations.setdefault(root, (project_id, name if isinstance(name, str) else ''))
-    except (OSError, sqlite3.Error):
-        return {}
+    for project_id, name, root in _codex_registration_rows(db):
+        if root not in roots:
+            continue
+        if root in registrations and registrations[root][0] != project_id:
+            ambiguous.add(root)
+        registrations.setdefault(root, (project_id, name if isinstance(name, str) else ''))
     return {root: entry for root, entry in registrations.items() if root not in ambiguous}
 
 
@@ -897,6 +923,9 @@ def refresh_native():
             queue_recovery.atomic_json(STATE_FILE, value)
         found, changed_threads = session_policy.select_native(STATE, found, persist=_persist_restored)
         by_native = {session_policy.identity_key(item): item for item in STATE['threads'].values()}
+        running_threads = {j['thread_id'] for j in STATE['jobs'].values()
+                           if j['status'] == 'running' and not j.get('codex_local')}
+        waiting_threads = {j['thread_id'] for j in STATE['jobs'].values() if j['status'] == 'waiting'}
         for source in found:
             key = session_policy.identity_key(source)
             item = by_native.get(key)
@@ -906,10 +935,8 @@ def refresh_native():
                 by_native[key] = item
                 changed_threads.add(item['id'])
             else:
-                active = any(j['thread_id'] == item['id'] and j['status'] == 'running' and not j.get('codex_local')
-                             for j in STATE['jobs'].values())
-                waiting = any(j['thread_id'] == item['id'] and j['status'] == 'waiting'
-                              for j in STATE['jobs'].values())
+                active = item['id'] in running_threads
+                waiting = item['id'] in waiting_threads
                 # Ignore scans started before the write. A later CLI rename may already
                 # have replaced our name by the first scan after a successful write.
                 if source.get('codex_named') and not item.get('codex_name_pending'):
@@ -968,7 +995,7 @@ def refresh_native():
                 if item.get('native_path'):
                     dropped_paths.append(item['native_path'])
         if changed_threads:
-            save({'projects': True, 'history': True}, thread_ids=changed_threads, preserve_history=True)
+            save({'projects': True, 'history': True}, thread_ids=changed_threads)
     # Outside LOCK: closing waits for any read of that session in progress.
     for path in dropped_paths:
         native_sessions.forget(path)
@@ -2115,9 +2142,7 @@ def execute(job):
                 reused_gemini = True
             else:
                 process, handle, stderr_tail, stderr_thread = spawn_process()
-        if acp_handled:
-            pass
-        elif gemini_query:
+        if not acp_handled and gemini_query:
             process.stdin.close()
             expired = threading.Event()
             def expire_report():
@@ -2131,7 +2156,7 @@ def execute(job):
             if len(raw) > 65536: raise RuntimeError('Gemini 查询结果过长，请在设备终端查看')
             code = process.wait(timeout=5)
             result = gemini_commands.report(raw) if not code else {'is_error': True}
-        elif provider == 'codex':
+        elif not acp_handled and provider == 'codex':
             rpc_lock = threading.Lock()
             def send_rpc(message):
                 # The stop request writes from another thread.
@@ -2849,7 +2874,7 @@ def execute(job):
                 if hasattr(process, 'terminate'):
                     process.terminate()
                 code = 0 if result and not result.get('is_error') else 1
-        elif provider == 'gemini':
+        elif not acp_handled and provider == 'gemini':
             gemini_status_id = job['id'] + ':status'
             gemini_status_active = True
             def clear_gemini_status():
@@ -3084,7 +3109,7 @@ def execute(job):
                                 append_message(item, {'id': f"{job['id']}:{'step' if role == 'assistant' else 'cmd'}:{index}", 'role': role,
                                                          'phase': 'commentary' if role == 'assistant' else 'command', 'text': text.strip()[:30000]})
                 code = process.wait()
-        else:
+        elif not acp_handled:
             steer_lock = threading.Lock()
             input_open = [True]
             def end_input():
@@ -4459,12 +4484,18 @@ def interrupt_current_turn(thread_id, payload):
         if provider == 'codex' and handle.get('current_interrupt'):
             captured['interrupt'] = handle['current_interrupt']
         old_cancel = job.get('cancel_requested')
+        dropped_steers = []
+        messages = STATE['threads'][thread_id]['messages']
+        old_messages = None
         if provider != 'codex':
             job['cancel_requested'] = True
-            messages = STATE['threads'][thread_id]['messages']
-            for record in unsettled_steers(job):
+            dropped_steers = list(unsettled_steers(job))
+            for record in dropped_steers:
                 record['dropped'] = True
-                messages[:] = [m for m in messages if m['id'] != record['id']]
+            if dropped_steers:
+                old_messages = list(messages)
+                dropped_ids = {m['id'] for m in dropped_steers}
+                messages[:] = [m for m in messages if m['id'] not in dropped_ids]
         job['interrupt_request'] = {'turn_id': token, 'status': 'requested'}
         try:
             save({'jobs': True, 'history': provider != 'codex'}, thread_ids={thread_id})
@@ -4472,6 +4503,10 @@ def interrupt_current_turn(thread_id, payload):
             job['interrupt_request'] = previous
             if old_cancel is None: job.pop('cancel_requested', None)
             else: job['cancel_requested'] = old_cancel
+            for record in dropped_steers:
+                record.pop('dropped', None)
+            if old_messages is not None:
+                messages[:] = old_messages
             raise
     try:
         # Never kill Codex's persistent app-server: its native Goal may already be in a new turn.
@@ -4619,7 +4654,14 @@ def forward_delivery_receipt(ident, intent):
     # Memory alone is not proof: a failed state write must not turn into a
     # confirmed receipt that disappears after a restart.
     with LOCK:
-        try: saved = json.loads(STATE_FILE.read_text(encoding='utf-8'))
+        try:
+            st = STATE_FILE.stat()
+            if (_LAST_SAVE['stamp'] == (st.st_mtime_ns, st.st_size, st.st_ino)
+                    and _LAST_SAVE['state'] is STATE and _LAST_SAVE['revision'] == STATE.get('revision')
+                    and ident in _LAST_SAVE['jobs']):
+                saved = STATE
+            else:
+                saved = json.loads(STATE_FILE.read_text(encoding='utf-8'))
         except FileNotFoundError: return None
         except (ValueError, UnicodeError): raise RuntimeError('目标任务状态文件不可用') from None
         if not isinstance(saved, dict) or not isinstance(saved.get('jobs'), dict) or not isinstance(saved.get('threads'), dict):
@@ -5267,6 +5309,9 @@ class Handler(BaseHTTPRequestHandler):
             if match and match[1] in STATE['jobs']:
                 job = STATE['jobs'][match[1]]
                 data = {**job, 'events': [], 'next': 0}
+                for key in ('approvals', 'questions', 'steers', 'notes', 'attachments'):
+                    if isinstance(job.get(key), list):
+                        data[key] = copy.deepcopy(job[key])
                 if job.get('attachment_schema'):
                     data.pop('image_paths',None);data['input_text']=user_text(job)
                     data['steers']=[{key:value for key,value in record.items() if key not in ('image_paths','text')}|{'text':user_text(record)} for record in job.get('steers',[])]

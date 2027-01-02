@@ -58,12 +58,26 @@ def run_task(
     if not re.fullmatch(r"[0-9a-f]{32}", task_id):
         raise ValueError("Invalid task ID")
     branch = f"codex/task-{task_id}"
+    container_name = f"voiceide-{task_id}" if container_image else None
+    container_codex_home = container_binary_path = container_runtime_dir = None
+    if container_image:
+        if os.name == "nt" or not container_runtime_dir:
+            raise ValueError("Container execution requires Linux and a runtime directory")
+        container_codex_home = Path(os.environ["CODEX_HOME"]).resolve(strict=True)
+        container_binary_path = Path(binary).resolve(strict=True)
+        if not container_binary_path.is_relative_to(container_codex_home):
+            raise ValueError("Container Codex binary must reside under CODEX_HOME")
+        container_runtime_dir = container_runtime_dir.resolve(strict=True)
     runtime = runtime.resolve()
     worktree = runtime / "workspaces" / task_id
     artifact = runtime / "artifacts" / task_id
     worktree.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     artifact.mkdir(parents=True, exist_ok=False, mode=0o700)
-    git("-C", str(repo), "worktree", "add", "--quiet", "-b", branch, str(worktree), "HEAD")
+    try:
+        git("-C", str(repo), "worktree", "add", "--quiet", "-b", branch, str(worktree), "HEAD")
+    except BaseException:
+        artifact.rmdir()
+        raise
 
     result = {
         "task_id": task_id,
@@ -86,15 +100,9 @@ def run_task(
                   "--ignore-user-config", "--json", "-"]
     command = [binary, *codex_args]
     child_env = os.environ.copy()
-    container_name = f"voiceide-{task_id}" if container_image else None
     if container_image:
-        if os.name == "nt" or not container_runtime_dir:
-            raise ValueError("Container execution requires Linux and a runtime directory")
-        codex_home = Path(child_env["CODEX_HOME"]).resolve(strict=True)
-        binary_path = Path(binary).resolve(strict=True)
-        if not binary_path.is_relative_to(codex_home):
-            raise ValueError("Container Codex binary must reside under CODEX_HOME")
-        container_runtime_dir = container_runtime_dir.resolve(strict=True)
+        codex_home = container_codex_home
+        binary_path = container_binary_path
         child_env["XDG_RUNTIME_DIR"] = str(container_runtime_dir)
         command = ["podman", "run", "--rm", "-i", "--name", container_name,
                    "--userns=keep-id",
@@ -129,27 +137,33 @@ def run_task(
     stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
     stderr_thread.start()
     assert process.stdin is not None and process.stdout is not None
-    process.stdin.write(task)
-    process.stdin.close()
-
     timed_out = threading.Event()
 
     def stop_process() -> None:
         if process.poll() is None:
             if container_name:
-                subprocess.run(["podman", "stop", "--time", "5", container_name],
-                               env=child_env, capture_output=True, timeout=10, check=False)
+                try:
+                    subprocess.run(["podman", "stop", "--time", "5", container_name],
+                                   env=child_env, capture_output=True, timeout=10, check=False)
+                except (OSError, subprocess.SubprocessError):
+                    pass
             if os.name == "nt":
                 process.terminate()
             else:
-                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except OSError:
+                    pass
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 if os.name == "nt":
                     process.kill()
                 else:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
                 process.wait()
 
     def on_timeout() -> None:
@@ -159,6 +173,17 @@ def run_task(
     timer = threading.Timer(timeout_seconds, on_timeout)
     timer.start()
     try:
+        try:
+            process.stdin.write(task)
+        except (OSError, ValueError):
+            result["status"] = "failed"
+            result["error"] = "Codex 进程未能接收任务"
+            stop_process()
+        finally:
+            try:
+                process.stdin.close()
+            except (OSError, ValueError):
+                pass
         with events_path.open("w", encoding="utf-8") as events:
             for line in process.stdout:
                 try:

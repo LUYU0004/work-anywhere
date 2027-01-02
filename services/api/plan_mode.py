@@ -800,6 +800,8 @@ def execute_plan_tasks(
             else:
                 err = data.get("error") if isinstance(data, dict) else f"HTTP {code}"
                 plan_store.update_task(user, t["id"], status="failed", error=f"新建会话失败：{err}")
+        else:
+            plan_store.update_task(user, t["id"], status="failed", error="无法识别的任务动作或缺少目标会话")
 
     return plan_store.list_tasks(user, plan_id)
 

@@ -163,9 +163,11 @@ class Web(PreferenceMixin, SectionMixin, bridge.Handler):
         return super().do_POST() if post else super().do_GET()
 
     def do_GET(self):
+        self.new_session = ''
         return self.dispatch(False)
 
     def do_POST(self):
+        self.new_session = ''
         try:
             with bridge.UPDATES.writer():
                 return self._personal_post()
