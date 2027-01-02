@@ -13258,7 +13258,7 @@ const uiText = initLanguage({
   }
   // A receipt can settle just before navigation. Keep the visible confirmation in
   // this tab after retiring the pending draft, without storing the message or nonce.
-  const nativeSubmissionConfirmation='原消息已由 Codex 接收。';
+  const nativeSubmissionConfirmation='已送达';
   function recentSubmissionConfirmation(scope,received){
     const key='workanywhere-native-confirmation:'+scope.key;
     try{
@@ -13296,20 +13296,19 @@ const uiText = initLanguage({
     const records=savedSubmissions(scope),saved=records.find(item=>item.id===record.id);
     if(!saved)return;
     const state=receipt?.state||saved.state;
-    let status;
+    let status='';
     if(state==='native_received'&&receipt?.native_item_id&&receipt?.native_turn_id){
       if(report&&records.at(-1)?.id===record.id)recentSubmissionConfirmation(scope,true);
       saveSubmissions(scope,records.filter(item=>item.id!==record.id));status=nativeSubmissionConfirmation;
     }else if(['accepted','queued','dispatching','desktop_ack'].includes(state)){
       saved.state=state;saveSubmissions(scope,records);
-      status=state==='queued'?'原消息已排队，原生收件尚未确认。':'设备已有原发送记录，原生收件尚未确认。';
     }else if(state==='cancelled'){
       saveSubmissions(scope,records.filter(item=>item.id!==record.id));
       if(report)showSubmissionReceipt('原消息已取消。');
       return;
     }else{
       const reply=$('reply');if(!reply.value){reply.value=record.body.text;resizeReply();refreshComposerMode()}
-      if(report)showSubmissionReceipt(state==='rejected'?'原消息明确未提交，可再次确认同一发送。':'发送状态仍待核实，已保留原发送标识和草稿。');
+      if(report&&state==='rejected')showSubmissionReceipt('消息未提交。请核对原因后再试。');
       return;
     }
     if(report)showSubmissionReceipt(status);
@@ -13318,7 +13317,7 @@ const uiText = initLanguage({
   }
   const submissionRecoveries=new Set(), restoredSubmissionScopes=new Set();
   let submissionReceiptPoll=null;
-  function scheduleSubmissionReceiptPoll(scope,restart=false){
+  function scheduleSubmissionReceiptPoll(scope,restart=false,knownQueued=false){
     if(currentSubmissionScope()?.key!==scope.key||document.hidden)return;
     if(submissionReceiptPoll?.key!==scope.key){
       clearTimeout(submissionReceiptPoll?.timer);
@@ -13327,11 +13326,16 @@ const uiText = initLanguage({
     }
     const poll=submissionReceiptPoll;
     if(restart){poll.until=Date.now()+120000;poll.delay=3000}
-    if(poll.timer!==null||Date.now()+poll.delay>poll.until)return;
+    if(poll.timer!==null)return;
+    const remaining=poll.until-Date.now();
+    if(remaining<=0){
+      if(!knownQueued)showSubmissionReceipt('暂无法确认是否送达。请刷新原会话核对，避免重复发送。');
+      return;
+    }
     poll.timer=setTimeout(()=>{
       poll.timer=null;
       if(submissionReceiptPoll===poll&&currentSubmissionScope()?.key===scope.key&&!document.hidden)void recoverSavedSubmission();
-    },poll.delay);
+    },Math.min(poll.delay,remaining));
     poll.delay=Math.min(12000,poll.delay*2);
   }
   async function recoverSavedSubmission(onlyOnce=false,restartPoll=false){
@@ -13345,15 +13349,16 @@ const uiText = initLanguage({
         return;
       }
       restoredSubmissionScopes.add(scope.key);
-      let pendingReceipt=false;
+      let pendingReceipt=false,lastState;
       for(const [index,record] of records.entries()){
         if(currentSubmissionScope()?.key!==scope.key)return;
         const receipt=await readSubmissionReceipt(scope,record);
+        if(index===records.length-1)lastState=receipt?.state;
         applySubmissionReceipt(scope,record,receipt,index===records.length-1);
         if(!(['cancelled','rejected'].includes(receipt?.state)||
           (receipt?.state==='native_received'&&receipt.native_item_id&&receipt.native_turn_id)))pendingReceipt=true;
       }
-      if(pendingReceipt)scheduleSubmissionReceiptPoll(scope,onlyOnce||restartPoll);
+      if(pendingReceipt)scheduleSubmissionReceiptPoll(scope,onlyOnce||restartPoll,lastState==='queued');
     }catch{if(currentSubmissionScope()?.key===scope.key)showSubmissionReceipt('无法恢复原发送记录，请先核对原会话。')}
     finally{submissionRecoveries.delete(scope.key)}
   }
@@ -13442,6 +13447,7 @@ const uiText = initLanguage({
   }
   function submissionFailure(error){
     if(error.ordinarySubmissionRejected)return uiText('消息未提交：')+error.message;
+    if(error.ordinarySubmissionAwaitingReceipt)return '';
     if(error.status>=400&&error.status<500)return uiText('发送失败：')+error.message;
     return uiText('发送状态未确认：')+error.message+uiText('；请先同步原会话，避免重复发送。');
   }
@@ -13533,7 +13539,7 @@ const uiText = initLanguage({
     catch(error){
       if(tracked){
         if(error.data?.submitted===false)error.ordinarySubmissionRejected=true;
-        else if(!error.status||error.status>=500)error.uncertain=true;
+        else if(!error.status||error.status>=500)error.ordinarySubmissionAwaitingReceipt=true;
         if(currentSubmissionScope()?.key===tracked.scope.key){
           if(error.data?.code==='submission_receipts_read_only'&&error.data.submitted===false&&!tracked.retry){
             saveSubmissions(tracked.scope,savedSubmissions(tracked.scope).filter(item=>item.id!==tracked.record.id));
@@ -13560,8 +13566,6 @@ const uiText = initLanguage({
     if(tracked)try{
       const records=savedSubmissions(tracked.scope),record=records.find(item=>item.id===tracked.record.id);
       if(record&&!record.state){record.state=data.status==='waiting'?'queued':'accepted';saveSubmissions(tracked.scope,records)}
-      if(currentSubmissionScope()?.key===tracked.scope.key&&record)showSubmissionReceipt(
-        record.state==='queued'?'消息已排队，原生收件尚未确认。':'设备已受理，原生收件尚未确认。');
       if(record)scheduleSubmissionReceiptPoll(tracked.scope,true);
     }catch{}
     // Clearing a successfully submitted editor must not depend on a background
